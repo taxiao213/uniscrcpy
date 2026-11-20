@@ -1,0 +1,43 @@
+package com.hnscrcpy.adapter;
+
+/**
+ * 一次投屏会话的连接面：视频流通道 + 控制通道 + 文本通道 + 会话期探活。
+ * 由 {@link DeviceAdapter#open} 创建，生命周期由 core 层 MirrorSession 编排。
+ *
+ * <p>实现注意：所有方法都可能在重连/看门狗线程被调用；实现需自行保证线程安全
+ * （现有 HosScrcpyBridge/HosScrcpyStream 已满足）。</p>
+ *
+ * @Author: taxiao
+ * Github: https://github.com/taxiao213
+ */
+public interface DeviceConnection extends AutoCloseable {
+
+    String serial();
+
+    Platform platform();
+
+    DeviceCaps caps();
+
+    /** 视频流通道（每平台各自的分帧/传输细节都藏在实现里，吐统一 FrameSink）。 */
+    StreamProvider video();
+
+    /** 请求关键帧（看门狗保活/花屏恢复）。 */
+    void requestKeyFrame();
+
+    /**
+     * 探活：验证设备侧守护进程/通道仍然活着（看门狗静默判死决策用）。
+     * 阻塞上限应有限（实现内控制超时）。
+     */
+    boolean probeAlive();
+
+    ControlChannel control();
+
+    TextChannel text();
+
+    /** 设备屏幕物理分辨率 [宽, 高]（坐标映射初始化）。 */
+    int[] screenSize();
+
+    /** 释放连接与设备端资源；幂等。 */
+    @Override
+    void close();
+}

@@ -154,7 +154,10 @@
                         <exclude>com/hnscrcpy/App.class</exclude>
                         <exclude>com/hnscrcpy/Launcher.class</exclude>
                         <exclude>com/hnscrcpy/ui/*</exclude>
-                        <exclude>com/hnscrcpy/session/*</exclude>
+                        <exclude>com/hnscrcpy/ui/spike/*</exclude>
+                        <exclude>com/hnscrcpy/core/session/*</exclude>
+                        <!-- 平台适配层：真机依赖（hdc/hosScrcpy 桥），由真机冒烟覆盖 -->
+                        <exclude>com/hnscrcpy/adapter/harmony/*</exclude>
                         <!-- JDK 内部类，jacoco 在 JDK 25 下无法插桩，静默 -->
                         <exclude>sun/util/resources/cldr/**</exclude>
                         <!-- 测试期动态编译的 hosScrcpy 桩类（JDK 25 字节码），不插桩 -->

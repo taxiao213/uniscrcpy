@@ -2,9 +2,10 @@ package com.hnscrcpy;
 
 import com.hnscrcpy.cli.CliOptions;
 import com.hnscrcpy.device.DeviceInfo;
-import com.hnscrcpy.device.DeviceMonitor;
-import com.hnscrcpy.device.HdcClient;
-import com.hnscrcpy.stream.VideoConfig;
+import com.hnscrcpy.adapter.harmony.DeviceMonitor;
+import com.hnscrcpy.adapter.harmony.HdcClient;
+import com.hnscrcpy.adapter.VideoConfig;
+import com.hnscrcpy.core.session.SessionManager;
 import com.hnscrcpy.ui.MainView;
 import com.hnscrcpy.ui.MirrorWindow;
 import com.hnscrcpy.util.AppConfig;
@@ -57,6 +58,8 @@ public class App extends Application {
     private HdcClient hdc;
     private boolean noControl;
     private boolean autoConnectDone;
+    /** 会话注册表（平台:序列号 → 会话）；窗口级"同设备单会话"策略仍由 mirrorWindows 承担。 */
+    private final SessionManager sessions = new SessionManager();
     /** serial → 已打开的投屏窗口；同设备只允许一个会话（设备侧 scrcpy 单例）。 */
     private final Map<String, MirrorWindow> mirrorWindows = new HashMap<>();
 
@@ -154,7 +157,7 @@ public class App extends Application {
         MirrorWindow window = new MirrorWindow();
         mirrorWindows.put(device.serial(), window);
         window.setOnClosed(() -> mirrorWindows.remove(device.serial()));
-        window.open(device, mainView.videoConfig(), !noControl);
+        window.open(device, mainView.videoConfig(), !noControl, sessions);
     }
 
     public static void main(String[] args) {

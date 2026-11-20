@@ -1,9 +1,11 @@
 package com.hnscrcpy.ui;
 
-import com.hnscrcpy.control.InputForwarder;
+import com.hnscrcpy.adapter.harmony.HarmonyDeviceAdapter;
+import com.hnscrcpy.core.control.InputForwarder;
 import com.hnscrcpy.device.DeviceInfo;
-import com.hnscrcpy.session.MirrorSession;
-import com.hnscrcpy.stream.VideoConfig;
+import com.hnscrcpy.core.session.MirrorSession;
+import com.hnscrcpy.core.session.SessionManager;
+import com.hnscrcpy.adapter.VideoConfig;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
@@ -50,13 +52,17 @@ public final class MirrorWindow {
     private DeviceInfo device;
     private boolean alwaysOnTop;
     private Runnable onClosed;
+    /** 会话注册表（App 注入；M2 多平台/多开锚点）。可空便于离屏测试。 */
+    private SessionManager sessions;
 
-    public void open(DeviceInfo device, VideoConfig config, boolean controlEnabled) {
+    public void open(DeviceInfo device, VideoConfig config, boolean controlEnabled,
+                     SessionManager sessions) {
         this.device = device;
+        this.sessions = sessions;
         // 渲染器预建：窗口立即上屏（状态栏显示连接进度），会话在后台异步建立。
         // 会话构造含 hdc 调用、startCaptureScreen 设备握手最长 5s+，放 FX 线程会
         // 把主窗口一起冻结（v1.0.3 修复「双击后 10 秒黑屏」的观感问题）
-        com.hnscrcpy.render.FrameRenderer renderer = new com.hnscrcpy.render.FrameRenderer();
+        com.hnscrcpy.core.render.FrameRenderer renderer = new com.hnscrcpy.core.render.FrameRenderer();
         ImageView view = renderer.getView();
         view.setPreserveRatio(true);
         // 圆角裁剪 + 投影，营造设备悬浮感
@@ -128,11 +134,12 @@ public final class MirrorWindow {
 
     /** 后台线程：构造会话（hdc/桥初始化）→ 启动流 → 回 FX 线程挂载输入转发。 */
     private void startSession(DeviceInfo device, VideoConfig config, boolean controlEnabled,
-                              com.hnscrcpy.render.FrameRenderer renderer, ImageView view, Scene scene) {
+                              com.hnscrcpy.core.render.FrameRenderer renderer, ImageView view, Scene scene) {
         MirrorSession s;
         try {
-            s = new MirrorSession(device.serial(), config, msg ->
-                    javafx.application.Platform.runLater(() -> statusBar.setText(msg)), renderer);
+            s = new MirrorSession(new HarmonyDeviceAdapter().open(device.serial(), config),
+                    msg -> javafx.application.Platform.runLater(() -> statusBar.setText(msg)),
+                    renderer);
         } catch (RuntimeException e) {
             log.error("session init failed", e);
             javafx.application.Platform.runLater(() -> statusBar.setText("启动失败: " + e.getMessage()));
@@ -156,6 +163,9 @@ public final class MirrorWindow {
             s.close();
             return;
         }
+        if (sessions != null) {
+            sessions.register(s);
+        }
         javafx.application.Platform.runLater(() -> attachControl(s, view, scene, controlEnabled));
     }
 
@@ -175,8 +185,8 @@ public final class MirrorWindow {
             forwarder.setTouchListener(s.textInjector()::setAnchor);
             forwarder.setActivityHook(s::noteInputActivity);
             // 键盘输入：可打印字符攒批注入，控制键走 uinput
-            com.hnscrcpy.control.KeyInputForwarder keyForwarder =
-                    new com.hnscrcpy.control.KeyInputForwarder(s.controller(),
+            com.hnscrcpy.core.control.KeyInputForwarder keyForwarder =
+                    new com.hnscrcpy.core.control.KeyInputForwarder(s.controller(),
                             s.textInjector(), s.controlExecutor());
             keyForwarder.setActivityHook(s::noteInputActivity);
             keyForwarder.attach(scene);
@@ -441,6 +451,9 @@ public final class MirrorWindow {
         MirrorSession s = session;
         session = null;
         if (s != null) {
+            if (sessions != null) {
+                sessions.unregister(s.platform(), s.serial());
+            }
             Thread cleaner = new Thread(s::close, "mirror-close-" + (device != null ? device.serial() : ""));
             cleaner.setDaemon(false); // 非守护：应用退出也要把设备侧流停干净
             cleaner.start();

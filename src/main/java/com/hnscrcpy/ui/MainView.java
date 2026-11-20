@@ -3,7 +3,7 @@ package com.hnscrcpy.ui;
 import com.hnscrcpy.diag.DiagnosticExportService;
 import com.hnscrcpy.diag.DiagnosticRegistry;
 import com.hnscrcpy.device.DeviceInfo;
-import com.hnscrcpy.stream.VideoConfig;
+import com.hnscrcpy.adapter.VideoConfig;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.collections.FXCollections;
