@@ -1,39 +1,48 @@
 package com.hnscrcpy;
 
 import com.hnscrcpy.adapter.AdapterRegistry;
+import com.hnscrcpy.adapter.DeviceAdapter;
 import com.hnscrcpy.adapter.DeviceEnumerator;
 import com.hnscrcpy.adapter.Platform;
 import com.hnscrcpy.adapter.android.AdbClient;
 import com.hnscrcpy.adapter.android.AdbDeviceMonitor;
 import com.hnscrcpy.adapter.android.AndroidDeviceAdapter;
 import com.hnscrcpy.adapter.android.AdbLocator;
+import com.hnscrcpy.adapter.android.ScrcpyServerLocator;
 import com.hnscrcpy.adapter.harmony.DeviceMonitor;
 import com.hnscrcpy.adapter.harmony.HarmonyDeviceAdapter;
-import com.hnscrcpy.adapter.harmony.HdcClient;
+import com.hnscrcpy.adapter.harmony.HdcLocator;
 import com.hnscrcpy.cli.CliOptions;
-import com.hnscrcpy.device.DeviceInfo;
 import com.hnscrcpy.core.session.SessionManager;
-import com.hnscrcpy.adapter.VideoConfig;
-import com.hnscrcpy.ui.MainView;
+import com.hnscrcpy.device.DeviceInfo;
+import com.hnscrcpy.ui.ControlCenterView;
 import com.hnscrcpy.ui.MirrorWindow;
+import com.hnscrcpy.ui.UiLog;
 import com.hnscrcpy.util.AppConfig;
+import javafx.animation.PauseTransition;
 import javafx.application.Application;
 import javafx.scene.Scene;
+import javafx.scene.SnapshotParameters;
 import javafx.stage.Stage;
+import javafx.util.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * hnscrcpy 入口。双击设备启动投屏会话；支持 CLI 自动连接（--serial）。
+ * hnscrcpy 入口：控制中心（设备 Hub）+ 投屏窗口 ×N。
+ * 双平台装配（鸿蒙 hdc/hosScrcpy + Android adb/scrcpy-server），双击设备发起投屏；
+ * 支持 CLI 自动连接（--serial）。
  *
  * @Author: taxiao
  * WeChat：他晓
  * CSDN:http://blog.csdn.net/yin13753884368/article
- * Github:https://github.com/taxiao213
+ * Github: https://github.com/taxiao213
  */
 
 public class App extends Application {
@@ -58,23 +67,23 @@ public class App extends Application {
         }
         return "0.0.0-dev";
     }
+
     private static CliOptions cliOptions = CliOptions.defaults();
 
-    private DeviceMonitor harmonyMonitor;
-    private AdbDeviceMonitor androidMonitor;
-    private MainView mainView;
+    private DeviceEnumerator harmonyMonitor;
+    private DeviceEnumerator androidMonitor;
+    private ControlCenterView controlCenter;
     private AppConfig config;
-    private HdcClient hdc;
+    private com.hnscrcpy.adapter.harmony.HdcClient hdc;
     private boolean noControl;
     private boolean autoConnectDone;
-    /** 各平台设备列表（合并后下发 MainView）。 */
-    private final Map<Platform, List<DeviceInfo>> platformDevices = new java.util.EnumMap<>(Platform.class);
-    /** 会话注册表（平台:序列号 → 会话）；窗口级"同设备单会话"策略仍由 mirrorWindows 承担。 */
+    /** 会话注册表（平台:序列号[:槽位] → 会话）。 */
     private final SessionManager sessions = new SessionManager();
-    /** 平台适配器注册表（open 路由）。 */
-    private AdapterRegistry registry;
-    /** serial → 已打开的投屏窗口；同设备只允许一个会话（设备侧 scrcpy 单例）。 */
+    /** 窗口注册表：key = serial[:槽位] → 投屏窗口。 */
     private final Map<String, MirrorWindow> mirrorWindows = new HashMap<>();
+    private AdapterRegistry registry;
+    /** 最近一次合并的设备列表（合并回调的交叉读取用）。 */
+    private volatile List<DeviceInfo> lastDevices = List.of();
 
     @Override
     public void start(Stage stage) {
@@ -84,34 +93,90 @@ public class App extends Application {
         config = AppConfig.load();
         applyCliToConfig();
 
-        HdcClient hdc = new HdcClient();
-        this.hdc = hdc;
-        mainView = new MainView(this::onDeviceSelected, this::connectWireless, this::disconnectWireless);
-        mainView.applyConfig(config.bitRateMbps(), config.fps());
-        mainView.setWirelessAddr(config.lastWirelessAddr());
-
-        // 双平台装配：鸿蒙（hdc/hosScrcpy）+ Android（adb/scrcpy-server）
-        AdapterRegistry registry = new AdapterRegistry()
+        hdc = new com.hnscrcpy.adapter.harmony.HdcClient();
+        registry = new AdapterRegistry()
                 .register(new HarmonyDeviceAdapter())
                 .register(new AndroidDeviceAdapter());
-        this.registry = registry;
 
+        controlCenter = new ControlCenterView(this::onDeviceSelected,
+                this::connectWireless, this::disconnectWireless,
+                this::closeSessionsOf, this::focusSessionsOf,
+                sessions, config);
+        controlCenter.applyConfig(config.bitRateMbps(), config.fps());
+        controlCenter.setWirelessAddr(config.lastWirelessAddr());
+
+        // 工具可用性探测（状态栏如实显示 + 日志）
+        boolean adbOk = toolAvailable(() -> com.hnscrcpy.adapter.android.AdbLocator.locate());
+        boolean hdcOk = toolAvailable(() -> HdcLocator.locate());
+        boolean serverOk = ScrcpyServerLocator.locate().isPresent();
+        controlCenter.setToolStatus(adbOk, hdcOk, serverOk);
+        UiLog.info("hnscrcpy 控制中心启动：adb=" + (adbOk ? "可用" : "未找到")
+                + " hdc=内置 server=" + (serverOk ? "就绪" : "未放置（见引导）"));
+
+        // 双平台设备发现：鸿蒙 2s 轮询 + Android 2s 轮询，合并下发
         harmonyMonitor = new DeviceMonitor(hdc, list -> onPlatformDevices(Platform.HARMONY, list));
         harmonyMonitor.start();
         try {
-            androidMonitor = new AdbDeviceMonitor(new AdbClient(AdbLocator.locate()),
+            androidMonitor = new AdbDeviceMonitor(
+                    new AdbClient(AdbLocator.locate()),
                     list -> onPlatformDevices(Platform.ANDROID, list));
             androidMonitor.start();
         } catch (IllegalStateException e) {
-            log.warn("Android 平台不可用（未找到 adb）：{}", e.getMessage());
+            UiLog.warn("Android 平台不可用（未找到 adb）：" + e.getMessage());
         }
 
-        stage.setTitle("hnscrcpy — 鸿蒙 NEXT 投屏");
+        Scene scene = new Scene(controlCenter.getRoot(), 1180, 780);
+        scene.getStylesheets().add(getClass().getResource("/css/unified-theme.css").toExternalForm());
         stage.getIcons().add(new javafx.scene.image.Image(
                 getClass().getResourceAsStream("/icon.png")));
-        stage.setScene(new Scene(mainView.getRoot(), 420, 400));
-        stage.setOnCloseRequest(e -> stopMonitors());
+        stage.setTitle("hnscrcpy 控制中心");
+        stage.setMinWidth(900);
+        stage.setMinHeight(600);
+        stage.setScene(scene);
+        stage.setOnCloseRequest(e -> {
+            stopMonitors();
+            sessions.close();
+        });
         stage.show();
+        stage.centerOnScreen();
+
+        // UI 自查快照（写 target/，便于离屏比对）
+        PauseTransition pt = new PauseTransition(Duration.seconds(2));
+        pt.setOnFinished(e -> snapshotControlCenter());
+        pt.play();
+
+        UiLog.info("双平台设备发现已启动：鸿蒙轮询 + Android 轮询（每 2s）");
+    }
+
+    private void snapshotControlCenter() {
+        try {
+            SnapshotParameters sp = new SnapshotParameters();
+            sp.setTransform(javafx.scene.transform.Transform.scale(2, 2));
+            var img = controlCenter.getRoot().snapshot(sp, null);
+            int w = (int) img.getWidth();
+            int h = (int) img.getHeight();
+            var bi = new java.awt.image.BufferedImage(w, h,
+                    java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    bi.setRGB(x, y, img.getPixelReader().getArgb(x, y));
+                }
+            }
+            javax.imageio.ImageIO.write(bi, "png",
+                    Path.of("target", "control-center.png").toFile());
+            log.info("control-center snapshot saved to target/control-center.png");
+        } catch (Exception ex) {
+            log.debug("snapshot failed: {}", ex.toString());
+        }
+    }
+
+    private boolean toolAvailable(java.util.function.Supplier<Path> locator) {
+        try {
+            locator.get();
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private void applyCliToConfig() {
@@ -127,16 +192,19 @@ public class App extends Application {
         noControl = cliOptions.noControl() || config.noControl();
     }
 
-    /** 各平台设备列表合并下发（鸿蒙在前，Android 在后；仅变化时刷新）。 */
+    /** 各平台设备列表合并下发（回调顺序即合并顺序：鸿蒙在前、Android 在后）。 */
     private void onPlatformDevices(Platform platform, List<DeviceInfo> devices) {
         javafx.application.Platform.runLater(() -> {
-            platformDevices.put(platform, devices);
-            List<DeviceInfo> merged = new java.util.ArrayList<>(
-                    platformDevices.getOrDefault(Platform.HARMONY, List.of()));
-            merged.addAll(platformDevices.getOrDefault(Platform.ANDROID, List.of()));
-            mainView.setDevices(merged);
-            // 仅当 CLI 显式指定 --serial 时自动投屏；普通使用一律由用户双击设备发起，
-            // 避免打开 app 就自动连上上次的设备
+            List<DeviceInfo> merged = new ArrayList<>();
+            for (DeviceInfo d : lastDevices) {
+                if (d.platform() != platform) {
+                    merged.add(d);
+                }
+            }
+            merged.addAll(devices);
+            lastDevices = merged;
+            controlCenter.setDevices(merged);
+            // 仅当 CLI 显式指定 --serial 时自动投屏；普通使用一律由用户双击设备发起
             String want = cliOptions.serial();
             if (!autoConnectDone && want != null && !want.isEmpty()) {
                 merged.stream().filter(d -> d.serial().equals(want)).findFirst()
@@ -155,73 +223,132 @@ public class App extends Application {
         if (androidMonitor != null) {
             androidMonitor.stop();
         }
+        UiLog.info("已停止双平台设备发现");
     }
 
     /**
-     * 无线连接回调（MainView 后台线程调用）：执行 hdc tconn。
+     * 无线连接回调（控制中心后台线程调用）：按所选平台路由。
      * 成功返回 null 并记住地址；失败返回错误信息。
      */
-    /**
-     * 无线连接回调（MainView 后台线程调用）：双栈尝试——先鸿蒙 tconn，失败再 adb connect。
-     * 任一成功即刷新列表并记住地址；都失败返回拼接错误信息。
-     */
-    private String connectWireless(String addr) {
-        HdcClient.TconnResult h = hdc.tconn(addr);
-        if (h.ok()) {
+    private String connectWireless(String addr, Platform platform) {
+        String result;
+        if (platform == Platform.ANDROID) {
+            result = androidMonitor != null ? androidMonitor.connectWireless(addr) : "adb 未就绪";
+            if (result == null) {
+                androidMonitor.refreshNow();
+            }
+        } else {
+            var r = hdc.tconn(addr);
+            result = r.ok() ? null : r.message();
+            if (result == null) {
+                harmonyMonitor.refreshNow();
+            }
+        }
+        if (result == null) {
             config.setLastWirelessAddr(addr);
             config.save();
-            harmonyMonitor.refreshNow();
-            return null;
+            UiLog.info("无线连接成功[" + platform.displayName() + "]: " + addr);
+        } else {
+            UiLog.warn("无线连接失败[" + platform.displayName() + "]: " + addr + " - " + result);
         }
-        if (androidMonitor != null) {
-            String err = androidMonitor.connectWireless(addr);
-            if (err == null) {
-                config.setLastWirelessAddr(addr);
-                config.save();
-                androidMonitor.refreshNow();
-                return null;
-            }
-            return "鸿蒙: " + h.message() + "；Android: " + err;
-        }
-        return h.message();
+        return result;
     }
 
-    /** 无线断开回调（MainView 后台线程调用）：双栈尝试。成功返回 null 并立即刷新列表。 */
-    private String disconnectWireless(String addr) {
-        HdcClient.TconnResult h = hdc.tdisconnect(addr);
-        if (h.ok()) {
-            harmonyMonitor.refreshNow();
-            return null;
-        }
-        if (androidMonitor != null) {
-            String err = androidMonitor.disconnectWireless(addr);
-            if (err == null) {
+    /** 无线断开回调：按所选平台路由。成功返回 null。 */
+    private String disconnectWireless(String addr, Platform platform) {
+        String result;
+        if (platform == Platform.ANDROID) {
+            result = androidMonitor != null ? androidMonitor.disconnectWireless(addr) : "adb 未就绪";
+            if (result == null) {
                 androidMonitor.refreshNow();
-                return null;
             }
-            return "鸿蒙: " + h.message() + "；Android: " + err;
+        } else {
+            var r = hdc.tdisconnect(addr);
+            result = r.ok() ? null : r.message();
+            if (result == null) {
+                harmonyMonitor.refreshNow();
+            }
         }
-        return h.message();
+        UiLog.info(result == null ? "无线断开[" + platform.displayName() + "]: " + addr
+                : "无线断开失败[" + platform.displayName() + "]: " + addr);
+        return result;
     }
 
     private void onDeviceSelected(DeviceInfo device) {
         log.info("opening mirror for {}", device.displayName());
         config.setLastSerial(device.serial());
-        config.setBitRateMbps(mainView.videoConfig().bitRateMbps());
-        config.setFps(mainView.videoConfig().fps());
+        config.setBitRateMbps(controlCenter.videoConfig().bitRateMbps());
+        config.setFps(controlCenter.videoConfig().fps());
         config.save();
-        // 设备侧 scrcpy 是单例：同设备第二个会话会把第一个踢断流，两边陷入重连互踢。
-        // 已有同设备投屏窗口时只聚焦，不再开会话
-        MirrorWindow existing = mirrorWindows.get(device.serial());
-        if (existing != null) {
-            existing.requestFocus();
-            return;
+
+        Platform platform = device.platform();
+        String serial = device.serial();
+        DeviceAdapter adapter = registry.adapterFor(platform);
+
+        // 鸿蒙设备侧 scrcpy 单例：已有窗口只聚焦，不开新会话
+        if (platform == Platform.HARMONY) {
+            MirrorWindow existing = findWindow(serial);
+            if (existing != null) {
+                existing.requestFocus();
+                return;
+            }
         }
+        // Android 多开：已有窗口时分配下一个槽位（#2/#3…）
+        String slot = nextSlot(serial, platform);
+        String windowKey = serial + slot;
+
         MirrorWindow window = new MirrorWindow();
-        mirrorWindows.put(device.serial(), window);
-        window.setOnClosed(() -> mirrorWindows.remove(device.serial()));
-        window.open(device, mainView.videoConfig(), !noControl, sessions,
-                registry.adapterFor(device.platform()));
+        mirrorWindows.put(windowKey, window);
+        window.setOnClosed(() -> mirrorWindows.remove(windowKey));
+        window.open(device, controlCenter.videoConfig(), !noControl, sessions, adapter, slot);
+        UiLog.info("发起投屏[" + platform.displayName() + "]: " + serial
+                + (slot.isEmpty() ? "" : "（槽位 " + slot + "）"));
+    }
+
+    private String nextSlot(String serial, Platform platform) {
+        if (platform == Platform.HARMONY) {
+            return ""; // 鸿蒙单实例
+        }
+        int n = 1;
+        while (mirrorWindows.containsKey(serial + (n == 1 ? "" : "#" + n))) {
+            n++;
+        }
+        return n == 1 ? "" : "#" + n;
+    }
+
+    private MirrorWindow findWindow(String serial) {
+        MirrorWindow w = mirrorWindows.get(serial);
+        if (w != null) {
+            return w;
+        }
+        int n = 2;
+        while (mirrorWindows.containsKey(serial + "#" + n)) {
+            w = mirrorWindows.get(serial + "#" + n);
+            if (w != null) {
+                return w;
+            }
+            n++;
+        }
+        return null;
+    }
+
+    /** 结束该设备的全部投屏会话（关闭对应窗口 → 触发会话清理）。 */
+    private void closeSessionsOf(String serial) {
+        for (Map.Entry<String, MirrorWindow> e : new ArrayList<>(mirrorWindows.entrySet())) {
+            String key = e.getKey();
+            if (key.equals(serial) || key.startsWith(serial + "#")) {
+                e.getValue().closeSession();
+            }
+        }
+        UiLog.info("已请求结束设备会话: " + serial);
+    }
+
+    /** 聚焦该设备的投屏窗口。 */
+    private void focusSessionsOf(String serial) {
+        MirrorWindow w = findWindow(serial);
+        if (w != null) {
+            w.requestFocus();
+        }
     }
 
     public static void main(String[] args) {

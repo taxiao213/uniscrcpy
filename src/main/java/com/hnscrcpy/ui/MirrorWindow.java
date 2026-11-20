@@ -56,12 +56,20 @@ public final class MirrorWindow {
     private SessionManager sessions;
     /** 平台适配器（App 按 device.platform 路由注入）。 */
     private DeviceAdapter adapter;
+    /** 会话槽位（""=首会话；Android 多开 "#2"/"#3"…）。 */
+    private String slot = "";
 
     public void open(DeviceInfo device, VideoConfig config, boolean controlEnabled,
                      SessionManager sessions, DeviceAdapter adapter) {
+        open(device, config, controlEnabled, sessions, adapter, "");
+    }
+
+    public void open(DeviceInfo device, VideoConfig config, boolean controlEnabled,
+                     SessionManager sessions, DeviceAdapter adapter, String sessionSlot) {
         this.device = device;
         this.sessions = sessions;
         this.adapter = adapter;
+        this.slot = sessionSlot == null ? "" : sessionSlot;
         // 渲染器预建：窗口立即上屏（状态栏显示连接进度），会话在后台异步建立。
         // 会话构造含 hdc 调用、startCaptureScreen 设备握手最长 5s+，放 FX 线程会
         // 把主窗口一起冻结（v1.0.3 修复「双击后 10 秒黑屏」的观感问题）
@@ -167,7 +175,7 @@ public final class MirrorWindow {
             return;
         }
         if (sessions != null) {
-            sessions.register(s);
+            sessions.register(s, slot);
         }
         javafx.application.Platform.runLater(() -> attachControl(s, view, scene, controlEnabled));
     }
@@ -455,7 +463,7 @@ public final class MirrorWindow {
         session = null;
         if (s != null) {
             if (sessions != null) {
-                sessions.unregister(s.platform(), s.serial());
+                sessions.unregister(s.platform(), s.serial(), slot);
             }
             Thread cleaner = new Thread(s::close, "mirror-close-" + (device != null ? device.serial() : ""));
             cleaner.setDaemon(false); // 非守护：应用退出也要把设备侧流停干净

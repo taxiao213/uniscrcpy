@@ -29,21 +29,38 @@ public final class SessionManager implements AutoCloseable {
         return platform.name() + ":" + serial;
     }
 
-    /** 会话成功建立后注册；重复注册同一 key 覆盖旧值并告警（正常策略下不应发生）。 */
+    /** 会话成功建立后注册（slot 空串=首会话；Android 多开 slot 形如 "#2"）。 */
     public void register(MirrorSession session) {
-        MirrorSession prev = sessions.put(keyOf(session.platform(), session.serial()), session);
+        register(session, "");
+    }
+
+    public void register(MirrorSession session, String slot) {
+        String key = keyOf(session.platform(), session.serial()) + (slot == null ? "" : slot);
+        MirrorSession prev = sessions.put(key, session);
         if (prev != null) {
-            log.warn("session key {} overwritten; closing previous", keyOf(session.platform(), session.serial()));
+            log.warn("session key {} overwritten; closing previous", key);
             prev.close();
         }
     }
 
     public void unregister(Platform platform, String serial) {
-        sessions.remove(keyOf(platform, serial));
+        unregister(platform, serial, "");
+    }
+
+    public void unregister(Platform platform, String serial, String slot) {
+        sessions.remove(keyOf(platform, serial) + (slot == null ? "" : slot));
     }
 
     public MirrorSession get(Platform platform, String serial) {
         return sessions.get(keyOf(platform, serial));
+    }
+
+    /** 同设备会话数（含各槽位；卡片「投屏中 ×N」用）。 */
+    public long countBy(Platform platform, String serial) {
+        String prefix = keyOf(platform, serial);
+        return sessions.keySet().stream()
+                .filter(k -> k.equals(prefix) || k.startsWith(prefix + "#"))
+                .count();
     }
 
     /** 当前活跃会话快照（批量控制/状态聚合用）。 */

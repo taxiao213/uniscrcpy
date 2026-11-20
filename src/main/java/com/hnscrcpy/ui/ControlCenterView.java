@@ -1,0 +1,1017 @@
+package com.hnscrcpy.ui;
+
+import com.hnscrcpy.adapter.DeviceCaps;
+import com.hnscrcpy.adapter.Platform;
+import com.hnscrcpy.adapter.VideoConfig;
+import com.hnscrcpy.core.session.MirrorSession;
+import com.hnscrcpy.core.session.SessionManager;
+import com.hnscrcpy.device.DeviceInfo;
+import com.hnscrcpy.ui.UiLog.Entry;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
+import javafx.geometry.HPos;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Node;
+import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.ContextMenu;
+import javafx.scene.control.Label;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Separator;
+import javafx.scene.control.Slider;
+import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
+import javafx.scene.control.Tooltip;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Pane;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
+import javafx.scene.text.Text;
+import javafx.scene.text.TextFlow;
+import javafx.util.Duration;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
+
+/**
+ * 控制中心主窗口视图（设计稿 design/ui-mockup-v1.html v4 的 JavaFX 实现）：
+ * 设备卡片按平台分组（卡片/紧凑列表双视图、分组折叠、平台筛选、搜索）+
+ * 右栏（无线连接 / 投屏参数 / 批量控制 / 运行日志）+ 状态栏。
+ *
+ * <p>样式来自 css/unified-theme.css；功能按钮按平台能力矩阵（DeviceCaps）裁剪；
+ * 批量控制作用于当前全部活跃会话（SessionManager）。</p>
+ *
+ * @Author: taxiao
+ * WeChat：他晓
+ * Github: https://github.com/taxiao213
+ */
+public final class ControlCenterView {
+
+    private static final String WEB_TXT = "#e8eaf0";
+    private static final String WEB_TXT2 = "#9aa3b2";
+    private static final String WEB_TXT3 = "#6b7484";
+    private static final String WEB_ACCENT = "#5b8cff";
+    private static final String WEB_ANDROID = "#34d399";
+    private static final String WEB_HARMONY = "#38bdf8";
+    private static final String WEB_IOS = "#d1d5db";
+
+    /** 无线地址校验（自 MainView 移植，纯静态便于单测）。 */
+    public static String validateAddr(String addr) {
+        if (addr == null || addr.isBlank()) {
+            return "请输入 IP:端口";
+        }
+        int idx = addr.lastIndexOf(':');
+        if (idx <= 0 || idx == addr.length() - 1) {
+            return "格式应为 IP:端口";
+        }
+        String host = addr.substring(0, idx);
+        String port = addr.substring(idx + 1);
+        if (host.isBlank() || host.contains(" ") || !host.matches("[A-Za-z0-9.\\-]+")) {
+            return "主机名不合法";
+        }
+        if (!port.matches("\\d{1,5}") || Integer.parseInt(port) < 1
+                || Integer.parseInt(port) > 65535) {
+            return "端口应为 1-65535";
+        }
+        return null;
+    }
+
+    private final Consumer<DeviceInfo> onDeviceSelected;
+    private final BiFunction<String, Platform, String> connectWireless;
+    private final BiFunction<String, Platform, String> disconnectWireless;
+    private final Consumer<String> onCloseSessions;
+    private final Consumer<String> onFocusSessions;
+    private final SessionManager sessions;
+    private final com.hnscrcpy.util.AppConfig config;
+
+    private final BorderPane root = new BorderPane();
+    private final VBox groupsBox = new VBox(4);
+    private final VBox logBox = new VBox(2);
+    private final FlowPane batchChips = new FlowPane(6, 6);
+    private final TextField searchField = new TextField();
+    private final TextField wirelessField = new TextField();
+    private final Label wirelessResult = new Label();
+    private final Label batchHint = new Label();
+    private final Label devCounts = new Label();
+    private final Label statusCounts = new Label();
+    private final Label statusTools = new Label();
+    private final ToggleGroup chipGroup = new ToggleGroup();
+    private final ToggleGroup viewGroup = new ToggleGroup();
+    private final ToggleGroup platGroup = new ToggleGroup();
+    private final ComboBox<String> resolutionBox = new ComboBox<>();
+    private final Slider bitRateSlider = new Slider(2, 40, 12);
+    private final Label bitRateValue = new Label("12 Mbps");
+    private final ComboBox<String> fpsBox = new ComboBox<>();
+
+    private volatile String filter = "all";
+    private volatile boolean listMode;
+    private final Map<Platform, Boolean> folded = new LinkedHashMap<>();
+    private final Map<Platform, Pane> chevPanes = new LinkedHashMap<>();
+    private final Map<Platform, VBox> rowBoxes = new LinkedHashMap<>();
+    private volatile List<DeviceInfo> devices = List.of();
+
+    public ControlCenterView(Consumer<DeviceInfo> onDeviceSelected,
+                             BiFunction<String, Platform, String> connectWireless,
+                             BiFunction<String, Platform, String> disconnectWireless,
+                             Consumer<String> onCloseSessions,
+                             Consumer<String> onFocusSessions,
+                             SessionManager sessions,
+                             com.hnscrcpy.util.AppConfig config) {
+        this.onDeviceSelected = onDeviceSelected;
+        this.connectWireless = connectWireless;
+        this.disconnectWireless = disconnectWireless;
+        this.onCloseSessions = onCloseSessions;
+        this.onFocusSessions = onFocusSessions;
+        this.sessions = sessions;
+        this.config = config;
+
+        build();
+        refreshDevices(); // 初始渲染空分组（监视器仅在列表变化时回调）
+        Timeline logTimer = new Timeline(new KeyFrame(Duration.seconds(1.5), e -> refreshLog()));
+        logTimer.setCycleCount(Timeline.INDEFINITE);
+        logTimer.play();
+        Timeline sessionTimer = new Timeline(new KeyFrame(Duration.seconds(3), e -> refreshLive()));
+        sessionTimer.setCycleCount(Timeline.INDEFINITE);
+        sessionTimer.play();
+    }
+
+    public Region getRoot() {
+        return root;
+    }
+
+    // ================= 骨架 =================
+
+    private void build() {
+        root.getStyleClass().add("app-bg");
+        root.setTop(buildToolbar());
+
+        VBox devColumn = new VBox(6, buildDevTools(), groupsBox);
+        devColumn.setPadding(new Insets(14, 16, 14, 16));
+        ScrollPane devScroll = wrap(devColumn);
+        HBox.setHgrow(devScroll, Priority.ALWAYS);
+
+        VBox side = buildSide();
+        side.setPrefWidth(340);
+        side.setMinWidth(340);
+        side.setBorder(new javafx.scene.layout.Border(new javafx.scene.layout.BorderStroke(
+                Color.web("#ffffff14"), javafx.scene.layout.BorderStrokeStyle.SOLID,
+                null, new javafx.scene.layout.BorderWidths(0, 0, 0, 1))));
+        ScrollPane sideScroll = wrap(side);
+        sideScroll.setPrefWidth(340);
+        sideScroll.setMinWidth(340);
+
+        HBox body = new HBox(devScroll, sideScroll);
+        root.setCenter(body);
+        root.setBottom(buildStatusbar());
+    }
+
+    private ScrollPane wrap(Node content) {
+        ScrollPane sp = new ScrollPane(content);
+        sp.setFitToWidth(true);
+        sp.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        sp.getStyleClass().add("surface");
+        return sp;
+    }
+
+    // ================= 工具栏 =================
+
+    private HBox buildToolbar() {
+        HBox box = new HBox(10);
+        box.getStyleClass().add("main-toolbar");
+        box.setAlignment(Pos.CENTER_LEFT);
+
+        HBox search = new HBox(8);
+        search.getStyleClass().add("search-pill");
+        search.setAlignment(Pos.CENTER_LEFT);
+        search.setPrefWidth(220);
+        search.getChildren().add(Icons.icon("search", 14, WEB_TXT3));
+        searchField.setPromptText("搜索设备 / 序列号 / IP");
+        search.getChildren().add(searchField);
+        searchField.textProperty().addListener((o, ov, nv) -> refreshDevices());
+        box.getChildren().add(search);
+
+        String[][] chips = {{"all", "全部"}, {"android", "Android"},
+                {"harmony", "HarmonyOS"}, {"ios", "iOS"}};
+        for (int i = 0; i < chips.length; i++) {
+            ToggleButton c = new ToggleButton(chips[i][1]);
+            c.getStyleClass().add("chip");
+            c.setToggleGroup(chipGroup);
+            c.setSelected(i == 0);
+            String key = chips[i][0];
+            c.setOnAction(e -> {
+                filter = key;
+                refreshDevices();
+            });
+            box.getChildren().add(c);
+        }
+
+        Region grow = new Region();
+        HBox.setHgrow(grow, Priority.ALWAYS);
+        Button wireless = ghostBtn("无线连接", "wifi", "accent");
+        wireless.setOnAction(e -> wirelessField.requestFocus());
+        Button refresh = ghostBtn("刷新设备", "refresh", "");
+        refresh.setOnAction(e -> UiLog.info("手动刷新：各平台轮询每 2s 自动进行，无需手动"));
+        Button batch = primaryBtn("一键批量投屏", "monitor");
+        batch.setOnAction(e -> openAllIdleDevices());
+        box.getChildren().addAll(grow, wireless, refresh, batch);
+        return box;
+    }
+
+    /** 一键批量投屏：对每台空闲设备发起会话（跨平台）。 */
+    private void openAllIdleDevices() {
+        int opened = 0;
+        for (DeviceInfo d : devices) {
+            if (sessions.countBy(d.platform(), d.serial()) == 0) {
+                onDeviceSelected.accept(d);
+                opened++;
+            }
+        }
+        UiLog.info(opened > 0 ? "批量投屏：已对 " + opened + " 台空闲设备发起会话"
+                : "没有空闲设备（全部投屏中或列表为空）");
+    }
+
+    // ================= 设备区 =================
+
+    private HBox buildDevTools() {
+        HBox box = new HBox(10);
+        box.setPadding(new Insets(0, 0, 10, 0));
+        box.setAlignment(Pos.CENTER_LEFT);
+        devCounts.getStyleClass().add("muted");
+        box.getChildren().add(devCounts);
+        Label stat = label("分组可折叠 · 支持卡片/列表双视图", "faint");
+        Region grow = new Region();
+        HBox.setHgrow(grow, Priority.ALWAYS);
+        HBox right = new HBox(stat);
+        right.setAlignment(Pos.CENTER_RIGHT);
+        HBox.setHgrow(right, Priority.ALWAYS);
+
+        ToggleButton cards = segToggle("recents", "卡片", viewGroup, true);
+        ToggleButton list = segToggle("list", "列表", viewGroup, false);
+        cards.setOnAction(e -> {
+            listMode = false;
+            refreshDevices();
+        });
+        list.setOnAction(e -> {
+            listMode = true;
+            refreshDevices();
+        });
+        HBox seg = new HBox(cards, list);
+        seg.getStyleClass().add("seg");
+        applySegEnds(seg);
+        box.getChildren().addAll(grow, right, seg);
+        return box;
+    }
+
+    private ToggleButton segToggle(String icon, String text, ToggleGroup tg, boolean selected) {
+        ToggleButton b = new ToggleButton(text);
+        b.setToggleGroup(tg);
+        b.setSelected(selected);
+        if (icon != null) {
+            b.setGraphic(Icons.icon(icon, 12, WEB_TXT2));
+            b.setGraphicTextGap(5);
+        }
+        return b;
+    }
+
+    private static void applySegEnds(HBox seg) {
+        List<Node> kids = seg.getChildren();
+        if (kids.isEmpty()) {
+            return;
+        }
+        kids.get(0).getStyleClass().add("seg-first");
+        kids.get(kids.size() - 1).getStyleClass().add("seg-last");
+    }
+
+    // ---- 设备列表重建（筛选 + 分组 + 卡片/列表） ----
+
+    public void setDevices(List<DeviceInfo> devices) {
+        this.devices = List.copyOf(devices);
+        if (javafx.application.Platform.isFxApplicationThread()) {
+            refreshDevices();
+        } else {
+            javafx.application.Platform.runLater(this::refreshDevices);
+        }
+    }
+
+    private void refreshDevices() {
+        String q = searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase();
+        groupsBox.getChildren().clear();
+        chevPanes.clear();
+        rowBoxes.clear();
+
+        Map<Platform, List<DeviceInfo>> byPlatform = new LinkedHashMap<>();
+        int live = 0;
+        for (DeviceInfo d : devices) {
+            if (!platformMatches(d.platform()) || !searchMatches(d, q)) {
+                continue;
+            }
+            byPlatform.computeIfAbsent(d.platform(), k -> new ArrayList<>()).add(d);
+            live += sessions.countBy(d.platform(), d.serial());
+        }
+        devCounts.setText("在线 " + devices.size() + " · 投屏中 " + live);
+
+        addGroup(Platform.HARMONY, byPlatform.getOrDefault(Platform.HARMONY, List.of()),
+                "HarmonyOS NEXT", "hdc（四平台内置）· hosScrcpy 1.0.20-beta");
+        addGroup(Platform.ANDROID, byPlatform.getOrDefault(Platform.ANDROID, List.of()),
+                "Android", "adb · scrcpy-server v3.3.4");
+        addIosGroup();
+
+        refreshBatchChips();
+    }
+
+    private boolean platformMatches(Platform p) {
+        return filter.equals("all") || filter.equals(p.name().toLowerCase());
+    }
+
+    private boolean searchMatches(DeviceInfo d, String q) {
+        return q.isEmpty() || (d.model() + " " + d.serial()).toLowerCase().contains(q);
+    }
+
+    private void addGroup(Platform platform, List<DeviceInfo> devs, String title, String hint) {
+        boolean foldedNow = Boolean.TRUE.equals(folded.get(platform));
+        HBox head = groupHead(platform, title, devs.size(), hint, foldedNow);
+        VBox cardBox = new VBox();
+        VBox rowBox = new VBox(6);
+        rowBox.setVisible(false);
+        rowBox.setManaged(false);
+
+        if (!devs.isEmpty()) {
+            GridPane grid = new GridPane(10, 10);
+            for (int i = 0; i < 3; i++) {
+                ColumnConstraints cc = new ColumnConstraints();
+                cc.setHgrow(Priority.ALWAYS);
+                cc.setHalignment(HPos.LEFT);
+                grid.getColumnConstraints().add(cc);
+            }
+            int col = 0, row = 0;
+            for (DeviceInfo d : devs) {
+                grid.add(deviceCard(d), col, row);
+                col++;
+                if (col == 3) {
+                    col = 0;
+                    row++;
+                }
+                rowBox.getChildren().add(deviceRow(d));
+            }
+            cardBox.getChildren().add(grid);
+        }
+
+        VBox group = new VBox(6, head, cardBox, rowBox);
+        group.setPadding(new Insets(0, 0, 12, 0));
+        head.setOnMouseClicked(e -> {
+            boolean show = !cardBox.isVisible();
+            cardBox.setVisible(show);
+            cardBox.setManaged(show);
+            rowBox.setVisible(show && listMode);
+            rowBox.setManaged(rowBox.isVisible());
+            folded.put(platform, !show);
+            Node chev = chevPanes.get(platform).getChildren().isEmpty()
+                    ? null : chevPanes.get(platform).getChildren().get(0);
+            if (chev != null) {
+                chev.setRotate(show ? 0 : -90);
+            }
+        });
+
+        if (!foldedNow) {
+            cardBox.setVisible(true);
+            cardBox.setManaged(true);
+        } else {
+            cardBox.setVisible(false);
+            cardBox.setManaged(false);
+            Node chev = chevPanes.get(platform).getChildren().isEmpty()
+                    ? null : chevPanes.get(platform).getChildren().get(0);
+            if (chev != null) {
+                chev.setRotate(-90);
+            }
+        }
+        groupsBox.getChildren().add(group);
+    }
+
+    private HBox groupHead(Platform platform, String title, int count, String hint,
+                           boolean foldedNow) {
+        HBox head = new HBox(8);
+        head.setAlignment(Pos.CENTER_LEFT);
+        Pane chev = Icons.icon("chev", 13, WEB_TXT3);
+        chevPanes.put(platform, chev);
+        Node chevPath = chev.getChildren().isEmpty() ? null : chev.getChildren().get(0);
+        if (chevPath != null && foldedNow) {
+            chevPath.setRotate(-90);
+        }
+        Pane dot = coloredDot(platformColor(platform));
+        head.getChildren().addAll(chev, dot, label(title, "muted", "group-title"),
+                label("· " + count + " 台在线", "faint"));
+        Region grow = new Region();
+        HBox.setHgrow(grow, Priority.ALWAYS);
+        head.getChildren().addAll(grow, label(hint, "faint"));
+        head.setPadding(new Insets(2, 0, 2, 0));
+        head.setCursor(javafx.scene.Cursor.HAND);
+        return head;
+    }
+
+    private void addIosGroup() {
+        HBox head = groupHead(Platform.IOS, "iOS", 0, "预留槽位（AirPlay 只读投屏，见架构文档 §4.3）", false);
+        HBox card = new HBox(10);
+        card.setPadding(new Insets(12, 13, 12, 13));
+        card.getStyleClass().addAll("card", "dashed");
+        Button wait = primaryBtn("等待适配", null);
+        wait.setDisable(true);
+        card.getChildren().addAll(Icons.icon("apple", 18, WEB_IOS),
+                new VBox(2, label("iOS 适配器 · 规划中", "dev-name"),
+                        label("USB 只读投屏（QuickTime over usbmuxd）· 远控无公开 API，届时按能力矩阵仅开放观看",
+                                "dev-sub")),
+                new VBox(wait));
+        groupsBox.getChildren().add(new VBox(6, head, new VBox(card)));
+    }
+
+    // ---- 卡片 ----
+
+    private Node deviceCard(DeviceInfo d) {
+        int liveCount = (int) sessions.countBy(d.platform(), d.serial());
+        boolean live = liveCount > 0;
+        boolean wireless = isWireless(d);
+
+        VBox card = new VBox(8);
+        card.getStyleClass().add("card");
+        if (live) {
+            card.getStyleClass().add("live");
+        }
+        card.setMaxWidth(Double.MAX_VALUE);
+
+        HBox top = new HBox(9);
+        top.setAlignment(Pos.CENTER_LEFT);
+        top.getChildren().addAll(
+                Icons.icon(platformIcon(d.platform()), 18, platformColor(d.platform())),
+                new VBox(2, label(d.model().isBlank() ? d.serial() : d.model(), "dev-name"),
+                        label(linkType(d) + " · " + d.serial(), "dev-sub")));
+
+        HBox meta = new HBox(6);
+        meta.setAlignment(Pos.CENTER_LEFT);
+        Label state = label(live ? "投屏中 ×" + liveCount : "已连接 · 空闲",
+                "badge", live ? "badge-live" : "badge-idle");
+        meta.getChildren().add(state);
+        DeviceCaps caps = capsFor(d.platform());
+        if (caps.audio()) {
+            meta.getChildren().add(label("音频 AAC", "tag"));
+        }
+        if (!caps.multiOpen()) {
+            meta.getChildren().add(label("同设备单会话", "tag"));
+        }
+
+        HBox ops = new HBox(8);
+        ops.setAlignment(Pos.CENTER_LEFT);
+        if (live && caps.multiOpen()) {
+            Button p = primaryBtn("再开一窗", "plus");
+            p.setTooltip(new Tooltip("同一设备可开多个窗口（独立端口 + scid）"));
+            p.setOnAction(e -> onDeviceSelected.accept(d));
+            ops.getChildren().add(p);
+        } else if (live) {
+            Button p = primaryBtn("再开一窗", "plus");
+            p.setDisable(true);
+            p.setTooltip(new Tooltip("同设备多开受设备侧单例限制，验证通过后放开"));
+            ops.getChildren().add(p);
+        } else {
+            Button p = primaryBtn("投屏", "monitor");
+            p.setOnAction(e -> onDeviceSelected.accept(d));
+            ops.getChildren().add(p);
+        }
+        if (live) {
+            Button focus = ghostBtn("聚焦", "pin", "");
+            focus.setOnAction(e -> onFocusSessions.accept(d.serial()));
+            ops.getChildren().add(focus);
+        }
+        if (wireless) {
+            Button disconnect = ghostBtn("断开", "x", "");
+            disconnect.setTooltip(new Tooltip("断开无线连接（设备将从列表移除）"));
+            disconnect.setOnAction(e -> disconnectWireless.apply(d.serial(), d.platform()));
+            ops.getChildren().add(disconnect);
+        }
+        Region grow = new Region();
+        HBox.setHgrow(grow, Priority.ALWAYS);
+        Button more = iconBtn("more", "更多操作");
+        more.setOnAction(e -> deviceMenu(d, live, wireless)
+                .show(more, javafx.geometry.Side.BOTTOM, 0, 4));
+        ops.getChildren().addAll(grow, more);
+
+        card.getChildren().addAll(top, meta, ops);
+        card.setOnMouseClicked(e -> {
+            if (e.getClickCount() == 2) {
+                onDeviceSelected.accept(d);
+            }
+        });
+        return card;
+    }
+
+    private ContextMenu deviceMenu(DeviceInfo d, boolean live, boolean wireless) {
+        ContextMenu menu = new ContextMenu();
+        if (live) {
+            MenuItem focus = menuItem("pin", "聚焦窗口");
+            focus.setOnAction(e -> onFocusSessions.accept(d.serial()));
+            MenuItem close = menuItem("x", "结束投屏会话");
+            close.setOnAction(e -> onCloseSessions.accept(d.serial()));
+            menu.getItems().addAll(focus, close);
+        }
+        if (wireless) {
+            MenuItem disc = menuItem("wifi", "断开无线连接");
+            disc.setOnAction(e -> disconnectWireless.apply(d.serial(), d.platform()));
+            menu.getItems().add(disc);
+        }
+        if (menu.getItems().isEmpty()) {
+            MenuItem none = new MenuItem("（该设备暂无可用操作）");
+            none.setDisable(true);
+            menu.getItems().add(none);
+        }
+        return menu;
+    }
+
+    private MenuItem menuItem(String icon, String text) {
+        MenuItem mi = new MenuItem(text);
+        mi.setGraphic(Icons.icon(icon, 13, WEB_TXT2));
+        return mi;
+    }
+
+    private String platformIcon(Platform platform) {
+        return switch (platform) {
+            case ANDROID -> "android";
+            case HARMONY -> "harmony";
+            default -> "apple";
+        };
+    }
+
+    private boolean isWireless(DeviceInfo d) {
+        return d.serial().matches("\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+");
+    }
+
+    private String linkType(DeviceInfo d) {
+        return isWireless(d) ? "WLAN" : "USB";
+    }
+
+    private DeviceCaps capsFor(Platform platform) {
+        return switch (platform) {
+            case ANDROID -> DeviceCaps.android();
+            case IOS -> DeviceCaps.iosViewOnly();
+            default -> DeviceCaps.harmony();
+        };
+    }
+
+    // ---- 紧凑列表行 ----
+
+    private Node deviceRow(DeviceInfo d) {
+        int liveCount = (int) sessions.countBy(d.platform(), d.serial());
+        boolean live = liveCount > 0;
+        HBox row = new HBox(10);
+        row.getStyleClass().add("drow");
+        if (live) {
+            row.getStyleClass().add("live");
+        }
+        row.setAlignment(Pos.CENTER_LEFT);
+        Label name = label(d.model().isBlank() ? d.serial() : d.model(), "dev-name");
+        name.setPrefWidth(104);
+        name.setMinWidth(104);
+        Label addr = label(d.serial(), "addr");
+        addr.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(addr, Priority.ALWAYS);
+        Label state = label(live ? "投屏中 ×" + liveCount : "已连接 · 空闲",
+                "badge", live ? "badge-live" : "badge-idle");
+        HBox ops = new HBox(6);
+        ops.setAlignment(Pos.CENTER_RIGHT);
+        boolean multiOpen = capsFor(d.platform()).multiOpen();
+        Button p;
+        if (live && multiOpen) {
+            p = primaryBtn("再开一窗", "plus");
+            p.setOnAction(e -> onDeviceSelected.accept(d));
+        } else if (live) {
+            p = primaryBtn("聚焦", "pin");
+            p.setOnAction(e -> onFocusSessions.accept(d.serial()));
+        } else {
+            p = primaryBtn("投屏", "monitor");
+            p.setOnAction(e -> onDeviceSelected.accept(d));
+        }
+        ops.getChildren().add(p);
+        if (isWireless(d)) {
+            Button disc = ghostBtn("断开", "x", "");
+            disc.setOnAction(e -> disconnectWireless.apply(d.serial(), d.platform()));
+            ops.getChildren().add(disc);
+        }
+        row.getChildren().addAll(coloredDot(platformColor(d.platform())), name, addr,
+                label(linkType(d), "faint"), state, ops);
+        return row;
+    }
+
+    // ================= 右栏 =================
+
+    private VBox buildSide() {
+        VBox side = new VBox(12);
+        side.setPadding(new Insets(12));
+        side.setFillWidth(true);
+        side.getChildren().addAll(wirelessPanel(), paramsPanel(), batchPanel(), logPanel());
+        return side;
+    }
+
+    private VBox panel(String icon, String title, String right) {
+        VBox p = new VBox(9);
+        p.getStyleClass().add("panel");
+        p.setPadding(new Insets(12, 14, 12, 14));
+        HBox head = new HBox(7);
+        head.setAlignment(Pos.CENTER_LEFT);
+        head.getChildren().addAll(Icons.icon(icon, 14, WEB_ACCENT), label(title, "panel-title"));
+        if (right != null) {
+            Region grow = new Region();
+            HBox.setHgrow(grow, Priority.ALWAYS);
+            head.getChildren().addAll(grow, label(right, "panel-hint"));
+        }
+        p.getChildren().add(head);
+        return p;
+    }
+
+    private HBox paramRow(String name, Node control) {
+        HBox row = new HBox(10);
+        row.setAlignment(Pos.CENTER_LEFT);
+        Label l = label(name, "muted");
+        Region grow = new Region();
+        HBox.setHgrow(grow, Priority.ALWAYS);
+        row.getChildren().addAll(l, grow, control);
+        return row;
+    }
+
+    private Button primaryBtn(String text, String icon) {
+        Button b = new Button(text);
+        b.getStyleClass().addAll("btn", "btn-primary");
+        if (icon != null) {
+            b.setGraphic(Icons.icon(icon, 14, Color.WHITE));
+            b.setGraphicTextGap(6);
+        }
+        return b;
+    }
+
+    private Button ghostBtn(String text, String icon, String extraClass) {
+        Button b = new Button(text);
+        b.getStyleClass().addAll("btn", "btn-ghost");
+        if (extraClass != null && !extraClass.isEmpty()) {
+            b.getStyleClass().add(extraClass);
+        }
+        if (icon != null) {
+            b.setGraphic(Icons.icon(icon, 14,
+                    extraClass.contains("accent") ? "#a9c4ff" : WEB_TXT2));
+            b.setGraphicTextGap(6);
+        }
+        return b;
+    }
+
+    private Button iconBtn(String icon, String tip) {
+        Button b = new Button();
+        b.getStyleClass().add("iconbtn");
+        b.setGraphic(Icons.icon(icon, 15, WEB_TXT2));
+        b.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+        b.setTooltip(new Tooltip(tip));
+        return b;
+    }
+
+    private Label label(String text, String... classes) {
+        Label l = new Label(text);
+        for (String c : classes) {
+            l.getStyleClass().add(c);
+        }
+        return l;
+    }
+
+    private Pane coloredDot(String color) {
+        Pane r = new Pane();
+        r.setPrefSize(8, 8);
+        r.setMaxSize(8, 8);
+        r.setStyle("-fx-background-color: " + color + "; -fx-background-radius: 999;");
+        return r;
+    }
+
+    private String platformColor(Platform platform) {
+        return switch (platform) {
+            case ANDROID -> WEB_ANDROID;
+            case HARMONY -> WEB_HARMONY;
+            default -> WEB_IOS;
+        };
+    }
+
+    // ---- 无线连接面板 ----
+
+    private VBox wirelessPanel() {
+        VBox p = panel("wifi", "连接设备", "USB 插线自动发现");
+        GridPane g = new GridPane(10, 8);
+        ColumnConstraints cc = new ColumnConstraints();
+        cc.setHgrow(Priority.ALWAYS);
+        g.getColumnConstraints().add(cc);
+
+        HBox platSeg = new HBox();
+        platSeg.getStyleClass().add("seg");
+        Map<Platform, ToggleButton> platButtons = new LinkedHashMap<>();
+        String[][] plats = {{"ANDROID", "Android"}, {"HARMONY", "HarmonyOS"}, {"IOS", "iOS"}};
+        for (int i = 0; i < plats.length; i++) {
+            ToggleButton b = segToggle(null, plats[i][1], platGroup, i == 0);
+            if ("IOS".equals(plats[i][0])) {
+                b.setDisable(true);
+                b.setTooltip(new Tooltip("预留：iOS 适配器尚未接入"));
+            }
+            platButtons.put(Platform.valueOf(plats[i][0]), b);
+            platSeg.getChildren().add(b);
+        }
+        applySegEnds(platSeg);
+        g.add(label("设备平台", "muted"), 0, 0);
+        g.add(platSeg, 1, 0);
+
+        wirelessField.getStyleClass().add("ip-field");
+        wirelessField.setPromptText("IP:端口（手机无线调试页显示）");
+        wirelessField.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(wirelessField, Priority.ALWAYS);
+        Button connect = primaryBtn("连接", null);
+        HBox ipRow = new HBox(8, wirelessField, connect);
+        ipRow.setAlignment(Pos.CENTER_LEFT);
+        g.add(ipRow, 0, 1, 3, 1);
+        p.getChildren().add(g);
+
+        FlowPane chips = new FlowPane(6, 6);
+        if (config.lastWirelessAddr() != null && !config.lastWirelessAddr().isBlank()) {
+            Label chip = label(config.lastWirelessAddr(), "addr-chip");
+            chip.setOnMouseClicked(e -> wirelessField.setText(config.lastWirelessAddr()));
+            chips.getChildren().add(chip);
+        }
+        p.getChildren().add(chips);
+        wirelessResult.getStyleClass().add("panel-hint");
+        p.getChildren().add(wirelessResult);
+
+        connect.setOnAction(e -> {
+            String addr = wirelessField.getText();
+            String err = validateAddr(addr);
+            if (err != null) {
+                wirelessResult.setText("⚠ " + err);
+                return;
+            }
+            Platform plat = platGroup.getToggles().indexOf(platGroup.getSelectedToggle()) == 1
+                    ? Platform.HARMONY : Platform.ANDROID;
+            connect.setDisable(true);
+            wirelessResult.setText("连接中…");
+            Thread t = new Thread(() -> {
+                String result = connectWireless.apply(addr, plat);
+                javafx.application.Platform.runLater(() -> {
+                    connect.setDisable(false);
+                    if (result == null) {
+                        wirelessResult.setText("✓ 连接成功，设备已出现在对应分组");
+                        UiLog.info("无线连接成功[" + plat.displayName() + "]: " + addr);
+                    } else {
+                        wirelessResult.setText("✕ 连接失败: " + result);
+                        UiLog.warn("无线连接失败[" + plat.displayName() + "]: " + addr);
+                    }
+                });
+            }, "wireless-connect");
+            t.setDaemon(true);
+            t.start();
+        });
+
+        p.getChildren().add(new TextFlow(
+                text("按所选平台连接：Android 走 ", "panel-hint-t"),
+                text("adb connect", "panel-hint-b"),
+                text("，鸿蒙走 ", "panel-hint-t"),
+                text("hdc tconn", "panel-hint-b"),
+                text("（不自动猜测）。连接成功即出现在对应分组；不再使用时在设备卡片上点「断开」，地址自动记忆。", "panel-hint-t")));
+        return p;
+    }
+
+    private Text text(String s, String... classes) {
+        Text t = new Text(s);
+        t.getStyleClass().addAll(classes);
+        return t;
+    }
+
+    // ---- 投屏参数面板 ----
+
+    private VBox paramsPanel() {
+        VBox p = panel("gear", "投屏参数", "新会话生效 · 双平台共用");
+        p.getChildren().add(label("通用（Android / HarmonyOS）", "subhead"));
+        resolutionBox.getItems().addAll("480p", "720p", "1080p", "原始");
+        resolutionBox.getSelectionModel().select(1);
+        resolutionBox.getStyleClass().add("combo");
+        resolutionBox.setMaxWidth(130);
+        p.getChildren().add(paramRow("分辨率上限", resolutionBox));
+        bitRateSlider.setMaxWidth(130);
+        bitRateValue.getStyleClass().addAll("h-num", "muted");
+        bitRateSlider.valueProperty().addListener((o, ov, nv) ->
+                bitRateValue.setText((int) (double) nv + " Mbps"));
+        p.getChildren().add(paramRow("码率", new HBox(8, bitRateSlider, bitRateValue)));
+        fpsBox.getItems().addAll("30", "60", "120");
+        fpsBox.getSelectionModel().select(1);
+        fpsBox.getStyleClass().add("combo");
+        fpsBox.setMaxWidth(120);
+        p.getChildren().add(paramRow("帧率上限", fpsBox));
+        p.getChildren().add(paramRow("解码器", segOf("自动")));
+
+        p.getChildren().add(label("● Android 专属", "subhead"));
+        p.getChildren().add(paramRow("连接通道", segOf("reverse")));
+        p.getChildren().add(paramRow("同设备多开", segOf("允许")));
+
+        p.getChildren().add(label("● HarmonyOS 专属", "subhead"));
+        p.getChildren().add(paramRow("ASCII 打字快通道", segOf("开")));
+        p.getChildren().add(paramRow("键码表", label("内置 · 真机标定", "tag")));
+
+        Button save = ghostBtn("保存为默认配置", null, "");
+        save.setMaxWidth(Double.MAX_VALUE);
+        save.setOnAction(e -> {
+            config.setBitRateMbps((int) bitRateSlider.getValue());
+            config.setFps(Integer.parseInt(fpsBox.getValue()));
+            config.save();
+            UiLog.info("默认投屏参数已保存："
+                    + (int) bitRateSlider.getValue() + "Mbps / " + fpsBox.getValue() + "fps");
+        });
+        p.getChildren().add(save);
+        return p;
+    }
+
+    private HBox segOf(String... options) {
+        ToggleGroup tg = new ToggleGroup();
+        HBox box = new HBox();
+        box.getStyleClass().add("seg");
+        for (String option : options) {
+            ToggleButton b = new ToggleButton(option);
+            b.setToggleGroup(tg);
+            b.setSelected(true);
+            box.getChildren().add(b);
+        }
+        applySegEnds(box);
+        return box;
+    }
+
+    // ---- 批量控制面板 ----
+
+    private VBox batchPanel() {
+        VBox p = panel("layers", "批量控制", "作用于全部活跃会话");
+        p.getChildren().add(batchChips);
+        HBox batch = new HBox(6);
+        String[][] batchBtns = {{"camera", "截图"}, {"back", "返回"}, {"home", "主页"},
+                {"recents", "任务"}, {"volup", "音量+"}, {"voldown", "音量-"}};
+        for (String[] def : batchBtns) {
+            Button b = ghostBtn(def[1], def[0], "");
+            b.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(b, Priority.ALWAYS);
+            b.setOnAction(e -> broadcast(def[0]));
+            batch.getChildren().add(b);
+        }
+        p.getChildren().add(batch);
+        batchHint.getStyleClass().add("panel-hint");
+        p.getChildren().add(batchHint);
+        refreshBatchChips();
+        return p;
+    }
+
+    private void refreshBatchChips() {
+        batchChips.getChildren().clear();
+        List<MirrorSession> active = sessions.active();
+        for (MirrorSession s : active) {
+            Label chip = label(shortSerial(s.serial()), "sel-chip");
+            chip.setGraphic(Icons.icon(s.platform() == Platform.ANDROID ? "android" : "harmony",
+                    11, s.platform() == Platform.ANDROID ? WEB_ANDROID : WEB_HARMONY));
+            batchChips.getChildren().add(chip);
+        }
+        if (active.isEmpty()) {
+            batchChips.getChildren().add(label("（暂无活跃会话）", "panel-hint"));
+        } else {
+            batchHint.setText("作用于 " + active.size() + " 个活跃会话，事件按各设备分辨率独立换算注入。");
+        }
+        statusCounts.setText("在线 " + devices.size() + " · 会话 " + active.size());
+    }
+
+    private void broadcast(String action) {
+        List<MirrorSession> active = sessions.active();
+        if (active.isEmpty()) {
+            UiLog.warn("批量" + action + "：当前没有活跃会话");
+            return;
+        }
+        for (MirrorSession s : active) {
+            s.controlExecutor().execute(() -> {
+                try {
+                    switch (action) {
+                        case "camera" -> UiLog.info("批量截图[" + s.serial() + "]: " + s.saveScreenshot());
+                        case "back" -> s.controller().keyBack();
+                        case "home" -> s.controller().keyHome();
+                        case "recents" -> s.controller().keyRecentTasks();
+                        case "volup" -> s.controller().keyVolumeUp();
+                        case "voldown" -> s.controller().keyVolumeDown();
+                        default -> {
+                        }
+                    }
+                } catch (Exception e) {
+                    UiLog.warn("批量" + action + "[" + s.serial() + "] 失败: " + e.getMessage());
+                }
+            });
+        }
+        UiLog.info("批量" + action + " → " + active.size() + " 个会话");
+    }
+
+    private String shortSerial(String serial) {
+        return serial.length() <= 14 ? serial : serial.substring(0, 11) + "…";
+    }
+
+    // ---- 日志面板 ----
+
+    private VBox logPanel() {
+        VBox p = panel("rec", "运行日志", null);
+        logBox.getStyleClass().add("log");
+        VBox.setVgrow(logBox, Priority.ALWAYS);
+        p.getChildren().add(logBox);
+        refreshLog();
+        return p;
+    }
+
+    private void refreshLog() {
+        List<Entry> entries = UiLog.snapshot();
+        if (entries.size() == logBox.getChildren().size()) {
+            return;
+        }
+        logBox.getChildren().clear();
+        List<Entry> last = entries.size() > 60
+                ? entries.subList(entries.size() - 60, entries.size()) : entries;
+        for (Entry e : last) {
+            Text t1 = new Text(e.timeText() + "  ");
+            t1.getStyleClass().add("log-t");
+            Text t2 = new Text(switch (e.level()) {
+                case WARN -> "WARN ";
+                case ERROR -> "ERROR ";
+                default -> "INFO ";
+            });
+            t2.getStyleClass().add(e.level() == UiLog.Level.WARN ? "log-w" : "log-i");
+            Text t3 = new Text(e.message() + "\n");
+            t3.getStyleClass().add(e.level() == UiLog.Level.ERROR ? "log-m-w" : "log-m");
+            logBox.getChildren().add(new TextFlow(t1, t2, t3));
+        }
+    }
+
+    // ---- 状态栏 ----
+
+    private HBox buildStatusbar() {
+        HBox bar = new HBox(16);
+        bar.getStyleClass().add("statusbar");
+        bar.setAlignment(Pos.CENTER_LEFT);
+        statusTools.setText("● 工具检测中…");
+        bar.getChildren().addAll(statusTools);
+        Region grow = new Region();
+        HBox.setHgrow(grow, Priority.ALWAYS);
+        bar.getChildren().addAll(grow, statusCounts,
+                label("hnscrcpy v" + com.hnscrcpy.App.VERSION + " · 控制中心", "faint"));
+        return bar;
+    }
+
+    /** 工具可用性如实显示（App 启动时探测）。 */
+    public void setToolStatus(boolean adbOk, boolean hdcOk, boolean serverOk) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(adbOk ? "● adb ✓" : "● adb ✗");
+        sb.append("   ");
+        sb.append(hdcOk ? "● hdc 内置 ✓" : "● hdc ✗");
+        sb.append("   ");
+        sb.append(serverOk ? "● scrcpy-server v3.3.4 ✓" : "● scrcpy-server 未就绪 ✗");
+        statusTools.setText(sb.toString());
+        statusTools.getStyleClass().remove("dot-ok");
+        statusTools.getStyleClass().add(adbOk && hdcOk && serverOk ? "dot-ok" : "muted");
+    }
+
+    // ================= 外部接口 =================
+
+    public VideoConfig videoConfig() {
+        int maxSize = switch (resolutionBox.getValue()) {
+            case "480p" -> 480;
+            case "720p" -> 720;
+            case "1080p" -> 1080;
+            default -> 0; // 原始分辨率
+        };
+        int fps = Integer.parseInt(fpsBox.getValue());
+        int mbps = (int) bitRateSlider.getValue();
+        return new VideoConfig(maxSize, mbps, fps, 2000, 1);
+    }
+
+    public void applyConfig(int bitRateMbps, int fps) {
+        bitRateSlider.setValue(bitRateMbps);
+        int idx = switch (fps) {
+            case 30 -> 0;
+            case 120 -> 2;
+            default -> 1;
+        };
+        fpsBox.getSelectionModel().select(idx);
+    }
+
+    public void setWirelessAddr(String addr) {
+        if (addr != null && !addr.isBlank()) {
+            wirelessField.setText(addr);
+        }
+    }
+
+    private void refreshLive() {
+        refreshDevices();
+    }
+}
