@@ -1,6 +1,6 @@
 package com.hnscrcpy.ui;
 
-import com.hnscrcpy.adapter.harmony.HarmonyDeviceAdapter;
+import com.hnscrcpy.adapter.DeviceAdapter;
 import com.hnscrcpy.core.control.InputForwarder;
 import com.hnscrcpy.device.DeviceInfo;
 import com.hnscrcpy.core.session.MirrorSession;
@@ -54,11 +54,14 @@ public final class MirrorWindow {
     private Runnable onClosed;
     /** 会话注册表（App 注入；M2 多平台/多开锚点）。可空便于离屏测试。 */
     private SessionManager sessions;
+    /** 平台适配器（App 按 device.platform 路由注入）。 */
+    private DeviceAdapter adapter;
 
     public void open(DeviceInfo device, VideoConfig config, boolean controlEnabled,
-                     SessionManager sessions) {
+                     SessionManager sessions, DeviceAdapter adapter) {
         this.device = device;
         this.sessions = sessions;
+        this.adapter = adapter;
         // 渲染器预建：窗口立即上屏（状态栏显示连接进度），会话在后台异步建立。
         // 会话构造含 hdc 调用、startCaptureScreen 设备握手最长 5s+，放 FX 线程会
         // 把主窗口一起冻结（v1.0.3 修复「双击后 10 秒黑屏」的观感问题）
@@ -137,7 +140,7 @@ public final class MirrorWindow {
                               com.hnscrcpy.core.render.FrameRenderer renderer, ImageView view, Scene scene) {
         MirrorSession s;
         try {
-            s = new MirrorSession(new HarmonyDeviceAdapter().open(device.serial(), config),
+            s = new MirrorSession(adapter.open(device.serial(), config),
                     msg -> javafx.application.Platform.runLater(() -> statusBar.setText(msg)),
                     renderer);
         } catch (RuntimeException e) {

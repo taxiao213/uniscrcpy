@@ -26,8 +26,8 @@ class DeviceInfoTest {
     @Test
     @DisplayName("displayName falls back to serial when model blank")
     void displayName_blankModel_showsSerial() {
-        assertThat(new DeviceInfo("SN123", "", "").displayName()).isEqualTo("SN123");
-        assertThat(new DeviceInfo("SN123", "MRT-AL10", "").displayName())
-                .isEqualTo("MRT-AL10  (SN123)");
+        assertThat(new DeviceInfo("SN123", "", "").displayName()).isEqualTo("SN123 · HarmonyOS");
+        assertThat(new DeviceInfo("SN123", "MRT-AL10", "", com.hnscrcpy.adapter.Platform.HARMONY).displayName())
+                .isEqualTo("MRT-AL10  (SN123) · HarmonyOS");
     }
 }

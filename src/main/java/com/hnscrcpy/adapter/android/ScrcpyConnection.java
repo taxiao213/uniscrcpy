@@ -1,0 +1,433 @@
+package com.hnscrcpy.adapter.android;
+
+import com.hnscrcpy.adapter.AdapterException;
+import com.hnscrcpy.adapter.ControlChannel;
+import com.hnscrcpy.adapter.DeviceCaps;
+import com.hnscrcpy.adapter.DeviceConnection;
+import com.hnscrcpy.adapter.Platform;
+import com.hnscrcpy.adapter.StreamProvider;
+import com.hnscrcpy.adapter.TextChannel;
+import com.hnscrcpy.adapter.VideoConfig;
+import com.hnscrcpy.adapter.android.scrcpy.ControlMessageWriter;
+import com.hnscrcpy.adapter.android.scrcpy.ScrcpyProtocol;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.Random;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Android 会话连接（scrcpy-server v3.3.4）：
+ * push server → adb reverse → 宿主 listen → 设备 app_process 启动 server →
+ * 设备依次 connect（video→control）→ 握手（64B 名字 + 12B codec 头）。
+ *
+ * <p>官方协议要点（对照 server 源码 DesktopConnection/Streamer）：
+ * reverse 模式设备端主动连接（不传 tunnel_forward）；reverse 无 dummy 字节；
+ * video socket 顺序 = 64B 设备名（零填充）+ codecId i32 + 宽 i32 + 高 i32（大端），
+ * 之后每帧 12B meta（ptsAndFlags long + size int）+ 裸 Annex B。
+ * 触摸/滚轮消息里的 screenWidth/Height 必须传握手拿到的设备分辨率，
+ * server 按其做归一化映射（传 0 会导致注入坐标错位）。</p>
+ *
+ * <p>清理策略：close 时关闭 socket（server 读 EOF 自行退出并 cleanup：自清 reverse），
+ * 并显式 reverse --remove 兜底。</p>
+ *
+ * @Author: taxiao
+ * Github: https://github.com/taxiao213
+ */
+public final class ScrcpyConnection implements DeviceConnection {
+
+    private static final Logger log = LoggerFactory.getLogger(ScrcpyConnection.class);
+    private static final String REMOTE_PATH = "/data/local/tmp/scrcpy-server.jar";
+    private static final int[] FALLBACK_SCREEN = {1080, 2400};
+    private static final int ACCEPT_TIMEOUT_MS = 15_000;
+
+    private final AdbClient adb;
+    private final String serial;
+    private final Path serverJar;
+    private final VideoConfig config;
+
+    private ServerSocket serverSocket;
+    private Socket videoSocket;
+    private Socket controlSocket;
+    private ControlMessageWriter controlWriter;
+    private volatile int width;
+    private volatile int height;
+    private String scidHex;
+    private volatile boolean videoChannelOpen;
+
+    ScrcpyConnection(String sn, VideoConfig config) {
+        this.serverJar = ScrcpyServerLocator.locate()
+                .orElseThrow(() -> new AdapterException(ScrcpyServerLocator.guidance()));
+        this.adb = new AdbClient(AdbLocator.locate());
+        this.serial = sn;
+        this.config = config;
+    }
+
+    /**
+     * 建立/重建视频通道。MirrorSession 重连循环（stream.stop→start）会多次调用：
+     * server 因 EOF 已自杀，本方法重做 push（幂等覆盖）→ reverse → listen →
+     * shell 启动 → accept → 握手。
+     */
+    VideoChannel establishVideo() throws IOException {
+        closeVideoChannelQuietly();
+        scidHex = String.format("%08x", new Random().nextInt());
+
+        adb.push(serial, serverJar, REMOTE_PATH);
+
+        serverSocket = new ServerSocket(0); // 系统分配空闲端口
+        serverSocket.setSoTimeout(ACCEPT_TIMEOUT_MS);
+        int hostPort = serverSocket.getLocalPort();
+        if (!adb.reverse(serial, hostPort, "scrcpy_" + scidHex)) {
+            throw new AdapterException("adb reverse 失败（设备未授权/已断开）");
+        }
+
+        // server 启动：adb shell 阻塞至 server 退出，放 daemon 线程不阻塞本流程；
+        // 关闭链路靠 socket EOF 触发 server 自杀（cleanup=true 默认）
+        String cmd = "CLASSPATH=" + REMOTE_PATH + " app_process / com.genymobile.scrcpy.Server "
+                + ScrcpyServerLocator.SERVER_VERSION
+                + " log_level=info"
+                + (config.maxSize() > 0 ? " max_size=" + config.maxSize() : "")
+                + " video_bit_rate=" + (config.bitRateMbps() * 1_000_000L)
+                + " max_fps=" + config.fps()
+                + " audio=false"
+                + " scid=" + scidHex
+                + " stay_awake=true";
+        Thread shellThread = new Thread(() -> adb.shell(serial, cmd, TimeUnit.DAYS.toSeconds(1)),
+                "scrcpy-server-proc");
+        shellThread.setDaemon(true);
+        shellThread.start();
+
+        // 设备端顺序 connect：video → control（audio=false）
+        videoSocket = serverSocket.accept();
+        videoSocket.setTcpNoDelay(true);
+        DataInputStream in = new DataInputStream(new BufferedInputStream(videoSocket.getInputStream()));
+        byte[] nameBuf = in.readNBytes(ScrcpyProtocol.deviceNameFieldLength());
+        String deviceName = new String(nameBuf, StandardCharsets.UTF_8).trim();
+        int codecId = in.readInt();
+        if (codecId != ScrcpyProtocol.CODEC_ID_H264) {
+            throw new AdapterException("非 H.264 视频流: 0x" + Integer.toHexString(codecId));
+        }
+        width = in.readInt();
+        height = in.readInt();
+        log.info("scrcpy handshake ok: {} ({}x{}) scid={}", deviceName, width, height, scidHex);
+
+        controlSocket = serverSocket.accept();
+        controlSocket.setTcpNoDelay(true);
+        controlWriter = new ControlMessageWriter(controlSocket.getOutputStream());
+        videoChannelOpen = true;
+        return new VideoChannel(in, deviceName, width, height);
+    }
+
+    void closeVideoChannel() {
+        videoChannelOpen = false;
+        try {
+            if (videoSocket != null) {
+                videoSocket.close();
+            }
+        } catch (IOException e) {
+            log.debug("video socket close failed: {}", e.toString());
+        }
+        try {
+            if (controlSocket != null) {
+                controlSocket.close();
+            }
+        } catch (IOException e) {
+            log.debug("control socket close failed: {}", e.toString());
+        }
+        try {
+            if (serverSocket != null) {
+                serverSocket.close();
+            }
+        } catch (IOException e) {
+            log.debug("server socket close failed: {}", e.toString());
+        }
+        videoSocket = null;
+        controlSocket = null;
+        serverSocket = null;
+        controlWriter = null;
+    }
+
+    /** 共享控制消息写出器；video 通道未建立时抛出（调用方都在会话启动后才会触达）。 */
+    ControlMessageWriter writer() {
+        if (controlWriter == null) {
+            throw new AdapterException("control socket 未建立（视频通道尚未握手）");
+        }
+        return controlWriter;
+    }
+
+    private void closeVideoChannelQuietly() {
+        closeVideoChannel();
+    }
+
+    // ---- DeviceConnection ----
+
+    @Override
+    public String serial() {
+        return serial;
+    }
+
+    @Override
+    public Platform platform() {
+        return Platform.ANDROID;
+    }
+
+    @Override
+    public DeviceCaps caps() {
+        return DeviceCaps.android();
+    }
+
+    @Override
+    public StreamProvider video() {
+        return new ScrcpyStream(this);
+    }
+
+    @Override
+    public void requestKeyFrame() {
+        // scrcpy 无 IDR 请求消息：Android 持续推流（非按变化推流），看门狗不依赖它。
+        // 花屏恢复可发 TYPE_RESET_VIDEO（17），视真机表现接入。
+    }
+
+    @Override
+    public boolean probeAlive() {
+        try {
+            long t0 = System.nanoTime();
+            String out = adb.shell(serial, "echo ok", 5);
+            boolean alive = out.contains("ok");
+            log.debug("watchdog probe ok ({}ms)", (System.nanoTime() - t0) / 1_000_000);
+            return alive;
+        } catch (RuntimeException e) {
+            log.warn("watchdog probe failed: {}", e.toString());
+            return false;
+        }
+    }
+
+    @Override
+    public ControlChannel control() {
+        return new ScrcpyControlChannel();
+    }
+
+    @Override
+    public TextChannel text() {
+        return new ScrcpyTextChannel(this);
+    }
+
+    @Override
+    public int[] screenSize() {
+        return adb.screenSize(serial).orElse(FALLBACK_SCREEN);
+    }
+
+    @Override
+    public void close() {
+        closeVideoChannel();
+        if (scidHex != null) {
+            adb.reverseRemove(serial, "scrcpy_" + scidHex);
+        }
+        // server 进程靠 socket EOF 自行退出（cleanup=true 默认），无需显式 kill
+        log.info("scrcpy connection closed: {}", serial);
+    }
+
+    boolean isVideoChannelOpen() {
+        return videoChannelOpen;
+    }
+
+    /** 握手结果（帧读入口 + 设备信息）。 */
+    record VideoChannel(DataInputStream input, String deviceName, int width, int height) {
+    }
+
+    /**
+     * ControlChannel 的 scrcpy 实现：语义动作 → 二进制控制消息。
+     * 坐标为设备物理分辨率坐标，screenWidth/Height 用握手值做归一化基准。
+     * 写操作由 {@link ControlMessageWriter} 内部锁串行化。
+     */
+    private final class ScrcpyControlChannel implements ControlChannel {
+
+        private ControlMessageWriter writer() {
+            return ScrcpyConnection.this.writer();
+        }
+
+        private void key(int action, int keycode, int metaState) {
+            try {
+                writer().writeInjectKeycode(action, keycode, 0, metaState);
+                log.debug("INJECT_KEYCODE action={} code={} meta={}", action, keycode, metaState);
+            } catch (IOException e) {
+                throw new RuntimeException("key inject failed: " + e.getMessage(), e);
+            }
+        }
+
+        private void tap(int action, int x, int y, int pressure, int buttons) {
+            try {
+                writer().writeInjectTouch(action, AndroidKeycodes.POINTER_ID_GENERIC,
+                        x, y, width, height, pressure, AndroidKeycodes.BUTTON_PRIMARY, buttons);
+            } catch (IOException e) {
+                throw new RuntimeException("touch inject failed: " + e.getMessage(), e);
+            }
+        }
+
+        @Override
+        public void touchDown(int x, int y) {
+            tap(AndroidKeycodes.ACTION_DOWN, x, y, AndroidKeycodes.PRESSURE_FULL,
+                    AndroidKeycodes.BUTTON_PRIMARY);
+        }
+
+        @Override
+        public void touchMove(int x, int y) {
+            tap(AndroidKeycodes.ACTION_MOVE, x, y, AndroidKeycodes.PRESSURE_FULL,
+                    AndroidKeycodes.BUTTON_PRIMARY);
+        }
+
+        @Override
+        public void touchUp(int x, int y) {
+            tap(AndroidKeycodes.ACTION_UP, x, y, 0, 0);
+        }
+
+        @Override
+        public void mouseDown(String button, int x, int y) {
+            tap(AndroidKeycodes.ACTION_DOWN, x, y, AndroidKeycodes.PRESSURE_FULL,
+                    AndroidKeycodes.BUTTON_PRIMARY);
+        }
+
+        @Override
+        public void mouseMove(String button, int x, int y) {
+            // 按住态移动：ACTION_MOVE + buttons=PRIMARY
+            tap(AndroidKeycodes.ACTION_MOVE, x, y, AndroidKeycodes.PRESSURE_FULL,
+                    AndroidKeycodes.BUTTON_PRIMARY);
+        }
+
+        @Override
+        public void mouseUp(String button, int x, int y) {
+            tap(AndroidKeycodes.ACTION_UP, x, y, 0, 0);
+        }
+
+        @Override
+        public void mouseWheelUp(int x, int y) {
+            scroll(x, y, 1);
+        }
+
+        @Override
+        public void mouseWheelDown(int x, int y) {
+            scroll(x, y, -1);
+        }
+
+        private void scroll(int x, int y, int dir) {
+            try {
+                // i16 fixed-point：[-16,16] 全量 → 编码值 = dir * 32767 / 16
+                int v = (int) Math.round((double) dir * 32767 / 16);
+                writer().writeInjectScroll(x, y, width, height, 0, v, 0);
+            } catch (IOException e) {
+                throw new RuntimeException("scroll inject failed: " + e.getMessage(), e);
+            }
+        }
+
+        @Override
+        public void mouseWheelStop(int x, int y) {
+            // scrcpy 滚轮无 stop 语义（每次滚动独立事件），no-op
+        }
+
+        @Override
+        public void keyHome() {
+            tapKey(AndroidKeycodes.AKEYCODE_HOME, 0);
+        }
+
+        @Override
+        public void keyBack() {
+            tapKey(AndroidKeycodes.AKEYCODE_BACK, 0);
+        }
+
+        @Override
+        public void keyRecentTasks() {
+            tapKey(AndroidKeycodes.AKEYCODE_APP_SWITCH, 0);
+        }
+
+        @Override
+        public void keyPower() {
+            tapKey(AndroidKeycodes.AKEYCODE_POWER, 0);
+        }
+
+        @Override
+        public void keyVolumeUp() {
+            tapKey(AndroidKeycodes.AKEYCODE_VOLUME_UP, 0);
+        }
+
+        @Override
+        public void keyVolumeDown() {
+            tapKey(AndroidKeycodes.AKEYCODE_VOLUME_DOWN, 0);
+        }
+
+        @Override
+        public void keyEnter() {
+            tapKey(AndroidKeycodes.AKEYCODE_ENTER, 0);
+        }
+
+        @Override
+        public void keyBackspace() {
+            tapKey(AndroidKeycodes.AKEYCODE_DEL, 0);
+        }
+
+        @Override
+        public void keyTab() {
+            tapKey(AndroidKeycodes.AKEYCODE_TAB, 0);
+        }
+
+        @Override
+        public void keyEscape() {
+            tapKey(AndroidKeycodes.AKEYCODE_ESCAPE, 0);
+        }
+
+        @Override
+        public void keyDpadUp() {
+            tapKey(AndroidKeycodes.AKEYCODE_DPAD_UP, 0);
+        }
+
+        @Override
+        public void keyDpadDown() {
+            tapKey(AndroidKeycodes.AKEYCODE_DPAD_DOWN, 0);
+        }
+
+        @Override
+        public void keyDpadLeft() {
+            tapKey(AndroidKeycodes.AKEYCODE_DPAD_LEFT, 0);
+        }
+
+        @Override
+        public void keyDpadRight() {
+            tapKey(AndroidKeycodes.AKEYCODE_DPAD_RIGHT, 0);
+        }
+
+        private void tapKey(int keycode, int metaState) {
+            key(AndroidKeycodes.ACTION_DOWN, keycode, metaState);
+            key(AndroidKeycodes.ACTION_UP, keycode, metaState);
+        }
+
+        @Override
+        public void setRotationHorizontal() {
+            try {
+                writer().writeEmpty(ScrcpyProtocol.TYPE_ROTATE_DEVICE);
+            } catch (IOException e) {
+                throw new RuntimeException("rotate failed: " + e.getMessage(), e);
+            }
+        }
+
+        @Override
+        public void setRotationVertical() {
+            setRotationHorizontal(); // ROTATE_DEVICE 为旋转 90° 翻转，语义一致
+        }
+
+        @Override
+        public boolean typeKeyChar(char c) {
+            Integer keycode = AndroidKeycodes.keyCodeFor(c);
+            if (keycode == null) {
+                return false;
+            }
+            int meta = AndroidKeycodes.needsShift(c) ? AndroidKeycodes.META_SHIFT_ON : 0;
+            tapKey(keycode, meta);
+            return true;
+        }
+    }
+}

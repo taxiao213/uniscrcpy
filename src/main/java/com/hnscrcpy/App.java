@@ -1,11 +1,19 @@
 package com.hnscrcpy;
 
+import com.hnscrcpy.adapter.AdapterRegistry;
+import com.hnscrcpy.adapter.DeviceEnumerator;
+import com.hnscrcpy.adapter.Platform;
+import com.hnscrcpy.adapter.android.AdbClient;
+import com.hnscrcpy.adapter.android.AdbDeviceMonitor;
+import com.hnscrcpy.adapter.android.AndroidDeviceAdapter;
+import com.hnscrcpy.adapter.android.AdbLocator;
+import com.hnscrcpy.adapter.harmony.DeviceMonitor;
+import com.hnscrcpy.adapter.harmony.HarmonyDeviceAdapter;
+import com.hnscrcpy.adapter.harmony.HdcClient;
 import com.hnscrcpy.cli.CliOptions;
 import com.hnscrcpy.device.DeviceInfo;
-import com.hnscrcpy.adapter.harmony.DeviceMonitor;
-import com.hnscrcpy.adapter.harmony.HdcClient;
-import com.hnscrcpy.adapter.VideoConfig;
 import com.hnscrcpy.core.session.SessionManager;
+import com.hnscrcpy.adapter.VideoConfig;
 import com.hnscrcpy.ui.MainView;
 import com.hnscrcpy.ui.MirrorWindow;
 import com.hnscrcpy.util.AppConfig;
@@ -52,14 +60,19 @@ public class App extends Application {
     }
     private static CliOptions cliOptions = CliOptions.defaults();
 
-    private DeviceMonitor monitor;
+    private DeviceMonitor harmonyMonitor;
+    private AdbDeviceMonitor androidMonitor;
     private MainView mainView;
     private AppConfig config;
     private HdcClient hdc;
     private boolean noControl;
     private boolean autoConnectDone;
+    /** 各平台设备列表（合并后下发 MainView）。 */
+    private final Map<Platform, List<DeviceInfo>> platformDevices = new java.util.EnumMap<>(Platform.class);
     /** 会话注册表（平台:序列号 → 会话）；窗口级"同设备单会话"策略仍由 mirrorWindows 承担。 */
     private final SessionManager sessions = new SessionManager();
+    /** 平台适配器注册表（open 路由）。 */
+    private AdapterRegistry registry;
     /** serial → 已打开的投屏窗口；同设备只允许一个会话（设备侧 scrcpy 单例）。 */
     private final Map<String, MirrorWindow> mirrorWindows = new HashMap<>();
 
@@ -76,14 +89,28 @@ public class App extends Application {
         mainView = new MainView(this::onDeviceSelected, this::connectWireless, this::disconnectWireless);
         mainView.applyConfig(config.bitRateMbps(), config.fps());
         mainView.setWirelessAddr(config.lastWirelessAddr());
-        monitor = new DeviceMonitor(hdc, this::onDevicesChanged);
-        monitor.start();
+
+        // 双平台装配：鸿蒙（hdc/hosScrcpy）+ Android（adb/scrcpy-server）
+        AdapterRegistry registry = new AdapterRegistry()
+                .register(new HarmonyDeviceAdapter())
+                .register(new AndroidDeviceAdapter());
+        this.registry = registry;
+
+        harmonyMonitor = new DeviceMonitor(hdc, list -> onPlatformDevices(Platform.HARMONY, list));
+        harmonyMonitor.start();
+        try {
+            androidMonitor = new AdbDeviceMonitor(new AdbClient(AdbLocator.locate()),
+                    list -> onPlatformDevices(Platform.ANDROID, list));
+            androidMonitor.start();
+        } catch (IllegalStateException e) {
+            log.warn("Android 平台不可用（未找到 adb）：{}", e.getMessage());
+        }
 
         stage.setTitle("hnscrcpy — 鸿蒙 NEXT 投屏");
         stage.getIcons().add(new javafx.scene.image.Image(
                 getClass().getResourceAsStream("/icon.png")));
         stage.setScene(new Scene(mainView.getRoot(), 420, 400));
-        stage.setOnCloseRequest(e -> monitor.stop());
+        stage.setOnCloseRequest(e -> stopMonitors());
         stage.show();
     }
 
@@ -100,14 +127,19 @@ public class App extends Application {
         noControl = cliOptions.noControl() || config.noControl();
     }
 
-    private void onDevicesChanged(List<DeviceInfo> devices) {
+    /** 各平台设备列表合并下发（鸿蒙在前，Android 在后；仅变化时刷新）。 */
+    private void onPlatformDevices(Platform platform, List<DeviceInfo> devices) {
         javafx.application.Platform.runLater(() -> {
-            mainView.setDevices(devices);
+            platformDevices.put(platform, devices);
+            List<DeviceInfo> merged = new java.util.ArrayList<>(
+                    platformDevices.getOrDefault(Platform.HARMONY, List.of()));
+            merged.addAll(platformDevices.getOrDefault(Platform.ANDROID, List.of()));
+            mainView.setDevices(merged);
             // 仅当 CLI 显式指定 --serial 时自动投屏；普通使用一律由用户双击设备发起，
             // 避免打开 app 就自动连上上次的设备
             String want = cliOptions.serial();
             if (!autoConnectDone && want != null && !want.isEmpty()) {
-                devices.stream().filter(d -> d.serial().equals(want)).findFirst()
+                merged.stream().filter(d -> d.serial().equals(want)).findFirst()
                         .ifPresent(d -> {
                             autoConnectDone = true;
                             onDeviceSelected(d);
@@ -116,29 +148,60 @@ public class App extends Application {
         });
     }
 
+    private void stopMonitors() {
+        if (harmonyMonitor != null) {
+            harmonyMonitor.stop();
+        }
+        if (androidMonitor != null) {
+            androidMonitor.stop();
+        }
+    }
+
     /**
      * 无线连接回调（MainView 后台线程调用）：执行 hdc tconn。
      * 成功返回 null 并记住地址；失败返回错误信息。
      */
+    /**
+     * 无线连接回调（MainView 后台线程调用）：双栈尝试——先鸿蒙 tconn，失败再 adb connect。
+     * 任一成功即刷新列表并记住地址；都失败返回拼接错误信息。
+     */
     private String connectWireless(String addr) {
-        HdcClient.TconnResult r = hdc.tconn(addr);
-        if (r.ok()) {
+        HdcClient.TconnResult h = hdc.tconn(addr);
+        if (h.ok()) {
             config.setLastWirelessAddr(addr);
             config.save();
-            monitor.refreshNow();
+            harmonyMonitor.refreshNow();
             return null;
         }
-        return r.message();
+        if (androidMonitor != null) {
+            String err = androidMonitor.connectWireless(addr);
+            if (err == null) {
+                config.setLastWirelessAddr(addr);
+                config.save();
+                androidMonitor.refreshNow();
+                return null;
+            }
+            return "鸿蒙: " + h.message() + "；Android: " + err;
+        }
+        return h.message();
     }
 
-    /** 无线断开回调（MainView 后台线程调用）：执行 hdc tconn <addr> -remove。成功返回 null 并立即刷新列表。 */
+    /** 无线断开回调（MainView 后台线程调用）：双栈尝试。成功返回 null 并立即刷新列表。 */
     private String disconnectWireless(String addr) {
-        HdcClient.TconnResult r = hdc.tdisconnect(addr);
-        if (r.ok()) {
-            monitor.refreshNow();
+        HdcClient.TconnResult h = hdc.tdisconnect(addr);
+        if (h.ok()) {
+            harmonyMonitor.refreshNow();
             return null;
         }
-        return r.message();
+        if (androidMonitor != null) {
+            String err = androidMonitor.disconnectWireless(addr);
+            if (err == null) {
+                androidMonitor.refreshNow();
+                return null;
+            }
+            return "鸿蒙: " + h.message() + "；Android: " + err;
+        }
+        return h.message();
     }
 
     private void onDeviceSelected(DeviceInfo device) {
@@ -157,7 +220,8 @@ public class App extends Application {
         MirrorWindow window = new MirrorWindow();
         mirrorWindows.put(device.serial(), window);
         window.setOnClosed(() -> mirrorWindows.remove(device.serial()));
-        window.open(device, mainView.videoConfig(), !noControl, sessions);
+        window.open(device, mainView.videoConfig(), !noControl, sessions,
+                registry.adapterFor(device.platform()));
     }
 
     public static void main(String[] args) {
