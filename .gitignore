@@ -21,3 +21,7 @@ logs/
 hn_build/
 *.pid
 .workbuddy/
+
+# 本地参考资料（不入库）
+QtScrcpy-4.2.1/
+QtScrcpy-4.2.1.zip
