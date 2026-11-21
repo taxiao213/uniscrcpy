@@ -67,11 +67,12 @@ public final class AdbLocator {
             return Path.of("adb");
         }
 
-        // 3. 内置资源（按平台释放到 ~/.hnscrcpy/tools/）
-        String res = "/tools/" + Platform.platformDir() + "/adb";
+        // 3. 内置资源（按 OS 分类：mac=universal 双架构共用；释放到 ~/.hnscrcpy/tools/<platformDir>/）
+        String binary = Platform.os() == Platform.Os.WINDOWS ? "adb.exe" : "adb";
+        String res = "/adb/" + adbResourceDir() + "/" + binary;
         try (InputStream in = AdbLocator.class.getResourceAsStream(res)) {
             if (in != null) {
-                return extractBundled(res);
+                return extractBundled(res, binary);
             }
         } catch (IOException e) {
             log.debug("bundled adb extract failed: {}", e.toString());
@@ -84,10 +85,25 @@ public final class AdbLocator {
                 3) 将 adb 放置到 ~/.hnscrcpy/tools/adb""");
     }
 
-    static Path extractBundled(String resource) throws IOException {
-        Path target = Path.of(System.getProperty("user.home"), ".hnscrcpy", "tools",
-                Platform.platformDir(), "adb");
-        Files.createDirectories(target.getParent());
+    /**
+     * adb 内置资源目录（按 OS 分类）：mac = universal 二进制（arm64+x86_64 单文件共用，
+     * 区别于按架构拆分的 hdc）；windows-x64 含 adb.exe 与 AdbWinApi/AdbWinUsbApi DLL；
+     * linux-64 = ELF x86_64。
+     */
+    private static String adbResourceDir() {
+        return switch (Platform.os()) {
+            case WINDOWS -> "windows-x64";
+            case MACOS -> "mac";
+            case LINUX -> "linux-64";
+            default -> throw new IllegalStateException("unsupported OS: " + System.getProperty("os.name"));
+        };
+    }
+
+    static Path extractBundled(String resource, String binaryName) throws IOException {
+        Path targetDir = Path.of(System.getProperty("user.home"), ".hnscrcpy", "tools",
+                Platform.platformDir());
+        Files.createDirectories(targetDir);
+        Path target = targetDir.resolve(binaryName);
         try (InputStream in = AdbLocator.class.getResourceAsStream(resource)) {
             if (in == null) {
                 throw new IOException("resource not found: " + resource);
@@ -95,6 +111,18 @@ public final class AdbLocator {
             Files.copy(in, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
         target.toFile().setExecutable(true);
+        // Windows：adb.exe 必须与 AdbWinApi/AdbWinUsbApi DLL 同目录
+        if (Platform.os() == Platform.Os.WINDOWS) {
+            for (String dll : new String[]{"AdbWinApi.dll", "AdbWinUsbApi.dll"}) {
+                String dllRes = resource.replace("adb.exe", dll);
+                Path dllTarget = targetDir.resolve(dll);
+                try (InputStream in = AdbLocator.class.getResourceAsStream(dllRes)) {
+                    if (in != null) {
+                        Files.copy(in, dllTarget, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
+            }
+        }
         log.info("adb extracted to {}", target);
         return target;
     }
