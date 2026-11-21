@@ -70,43 +70,13 @@ public final class ScrcpyStream implements StreamProvider {
     }
 
     private void readLoop(FrameSink sink) {
-        byte[] pendingConfig = null;
         try {
             ScrcpyConnection.VideoChannel channel = connection.establishVideo();
             DataInputStream in = new DataInputStream(new BufferedInputStream(channel.input()));
             sink.onStreamReady();
             log.info("scrcpy video stream: {} ({}x{})", channel.deviceName(),
                     channel.width(), channel.height());
-            while (running) {
-                long ptsAndFlags = in.readLong();
-                int size = in.readInt();
-                if (size <= 0 || size > (1 << 26)) {
-                    throw new IOException("invalid frame size: " + size);
-                }
-                byte[] data = in.readNBytes(size);
-                if (data.length < size) {
-                    throw new IOException("frame truncated");
-                }
-                boolean config = (ptsAndFlags & PACKET_FLAG_CONFIG) != 0;
-                boolean keyFrame = (ptsAndFlags & PACKET_FLAG_KEY_FRAME) != 0;
-                if (config) {
-                    // SPS/PPS：缓存，与下一关键帧拼接（官方 demuxer pending 策略）
-                    pendingConfig = data;
-                    connection.writeRecording(data);
-                    continue;
-                }
-                if (keyFrame && pendingConfig != null) {
-                    byte[] joined = new byte[pendingConfig.length + data.length];
-                    System.arraycopy(pendingConfig, 0, joined, 0, pendingConfig.length);
-                    System.arraycopy(data, 0, joined, pendingConfig.length, data.length);
-                    sink.onH264Frame(joined);
-                    pendingConfig = null;
-                } else {
-                    sink.onH264Frame(data);
-                }
-                connection.writeRecording(data);
-            }
-            // stop() 主动退出：不触发回调
+            frameLoop(in, sink, () -> running, connection::writeRecording);
         } catch (java.io.InterruptedIOException e) {
             // 主动停止（socket close 触发）
         } catch (IOException e) {
@@ -122,12 +92,60 @@ public final class ScrcpyStream implements StreamProvider {
         } finally {
             if (running) {
                 // 非主动停止（EOF/错误）：通知流结束，交给 MirrorSession 重连
-                if (pendingConfig != null) {
-                    log.debug("pending config dropped on stream end");
-                }
                 sink.onStreamEnded();
             }
             running = false;
+        }
+    }
+
+    /**
+     * 帧循环（独立静态便于伪造字节流单测）。
+     * EOF（对端关闭）→ onStreamEnded；其余 IO/协议错误 → onStreamError；
+     * config 帧缓存并与下一关键帧拼接（官方 demuxer pending 策略）；全帧送录屏钩子。
+     */
+    static void frameLoop(DataInputStream in, FrameSink sink,
+                          java.util.function.BooleanSupplier running,
+                          java.util.function.Consumer<byte[]> recorder) throws IOException {
+        byte[] pendingConfig = null;
+        try {
+            boolean first = true;
+            while (running.getAsBoolean()) {
+                long ptsAndFlags = in.readLong();
+                int size = in.readInt();
+                if (size <= 0 || size > (1 << 26)) {
+                    throw new IOException("invalid frame size: " + size);
+                }
+                byte[] data = in.readNBytes(size);
+                if (data.length < size) {
+                    throw new IOException("frame truncated");
+                }
+                boolean config = (ptsAndFlags & PACKET_FLAG_CONFIG) != 0;
+                boolean keyFrame = (ptsAndFlags & PACKET_FLAG_KEY_FRAME) != 0;
+                recorder.accept(data);
+                if (config) {
+                    pendingConfig = data;
+                    continue;
+                }
+                if (first) {
+                    sink.onStreamReady();
+                    first = false;
+                }
+                if (keyFrame && pendingConfig != null) {
+                    byte[] joined = new byte[pendingConfig.length + data.length];
+                    System.arraycopy(pendingConfig, 0, joined, 0, pendingConfig.length);
+                    System.arraycopy(data, 0, joined, pendingConfig.length, data.length);
+                    sink.onH264Frame(joined);
+                    pendingConfig = null;
+                } else {
+                    sink.onH264Frame(data);
+                }
+            }
+        } catch (java.io.EOFException e) {
+            sink.onStreamEnded(); // 对端关闭
+        } finally {
+            if (pendingConfig != null) {
+                // 录屏场景：残留 config 已单独落盘，无需处理
+            }
         }
     }
 }

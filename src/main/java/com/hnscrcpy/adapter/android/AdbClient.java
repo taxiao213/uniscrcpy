@@ -139,14 +139,34 @@ public class AdbClient {
 
     // ---- 隧道 / 传输 ----
 
-    /** adb -s sn reverse tcp:localPort localabstract:name。 */
+    /**
+     * adb -s sn reverse localabstract:name tcp:localPort。
+     * 参数序对齐官方 scrcpy adb.c（remote=设备侧 localabstract 在前，
+     * local=宿主侧 tcp 在后）：adbd 在设备侧监听 localabstract:name，
+     * 设备进程连接它时被转发到宿主 tcp:localPort（宿主 ServerSocket accept）。
+     * 发反了会导致宿主永远收不到连接（表现为投屏黑屏 15s 超时）。
+     */
     public boolean reverse(String sn, int localPort, String abstractName) {
-        ProcessRunner.Result r = runner.run(List.of(adb.toString(), "-s", sn,
-                "reverse", "tcp:" + localPort, "localabstract:" + abstractName), 15);
+        ProcessRunner.Result r = runner.run(reverseCommand(adb.toString(), sn,
+                abstractName, localPort), 15);
         if (!r.ok()) {
             log.warn("adb reverse failed: {}", r.output());
         }
         return r.ok();
+    }
+
+    /** reverse 命令构造（独立静态便于 golden 顺序单测）。 */
+    public static List<String> reverseCommand(String adbPath, String sn,
+                                              String abstractName, int localPort) {
+        return List.of(adbPath, "-s", sn, "reverse",
+                "localabstract:" + abstractName, "tcp:" + localPort);
+    }
+
+    /** forward 命令构造（local 在前、remote 在后，与 reverse 相反）。 */
+    public static List<String> forwardCommand(String adbPath, String sn,
+                                              String abstractName, int localPort) {
+        return List.of(adbPath, "-s", sn, "forward",
+                "tcp:" + localPort, "localabstract:" + abstractName);
     }
 
     /** adb -s sn forward tcp:localPort localabstract:name（forward 回退模式用）。 */

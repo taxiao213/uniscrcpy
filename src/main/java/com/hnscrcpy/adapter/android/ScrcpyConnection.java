@@ -22,6 +22,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
@@ -73,11 +75,43 @@ public final class ScrcpyConnection implements DeviceConnection {
     private volatile Path recordingFile;
 
     ScrcpyConnection(String sn, VideoConfig config) {
+        this(sn, config, new AdbClient(AdbLocator.locate()));
+    }
+
+    /** 测试/高级用法：注入预构建的 AdbClient。 */
+    ScrcpyConnection(String sn, VideoConfig config, AdbClient adbClient) {
         this.serverJar = ScrcpyServerLocator.locate()
                 .orElseThrow(() -> new AdapterException(ScrcpyServerLocator.guidance()));
-        this.adb = new AdbClient(AdbLocator.locate());
+        this.adb = adbClient;
         this.serial = sn;
         this.config = config;
+    }
+
+    /** 音频能力门槛（官方 AudioEncoder 同款：API 30 / Android 11）。 */
+    static boolean audioSupported(int sdkInt) {
+        return sdkInt >= 30;
+    }
+
+    /** server 启动命令（独立静态便于 golden 单测；参数白名单按 v3.3.4 锁定）。 */
+    static List<String> serverCommand(String remotePath, String serverVersion,
+                                      VideoConfig config, String scidHex,
+                                      boolean audioEnabled, boolean tunnelForward) {
+        List<String> args = new ArrayList<>();
+        args.add("CLASSPATH=" + remotePath + " app_process / com.genymobile.scrcpy.Server "
+                + serverVersion);
+        args.add("log_level=info");
+        if (config.maxSize() > 0) {
+            args.add("max_size=" + config.maxSize());
+        }
+        args.add("video_bit_rate=" + (config.bitRateMbps() * 1_000_000L));
+        args.add("max_fps=" + config.fps());
+        args.add("audio=" + audioEnabled);
+        args.add("scid=" + scidHex);
+        args.add("stay_awake=true");
+        if (tunnelForward) {
+            args.add("tunnel_forward=true");
+        }
+        return args;
     }
 
     /**
@@ -115,28 +149,37 @@ public final class ScrcpyConnection implements DeviceConnection {
         // 音频门控：Android 11（API 30）+ 才建音频通道（官方 AudioEncoder 同门槛）
         audioEnabled = adb.sdkInt(serial) >= 30;
 
-        // 拓扑：reverse（默认，宿主 listen / 设备主动连）→ 失败降级 forward
+        // 拓扑：reverse（默认，adbd 在设备侧监听 localabstract，设备进程连接后
+        // 被转发到宿主 tcp:端口，宿主 ServerSocket accept）→ 失败降级 forward
+        // （tunnel_forward=true：设备侧 server 监听 localabstract，宿主经 adb forward 主动连接）
         serverSocket = new ServerSocket(0); // 系统分配空闲端口
         serverSocket.setSoTimeout(ACCEPT_TIMEOUT_MS);
         int hostPort = serverSocket.getLocalPort();
         tunnelForward = false;
         if (!adb.reverse(serial, hostPort, "scrcpy_" + scidHex)) {
-            log.warn("adb reverse failed, falling back to forward mode");
+            // forward 模式由 adb 宿主进程监听 tcp:端口，必须先关闭我们占用的端口，
+            // 否则 adb 无法绑定（connect 会连回我们自己的 ServerSocket）
+            serverSocket.close();
             tunnelForward = true;
+            log.warn("adb reverse failed, falling back to forward mode (port {})", hostPort);
+            hostPort = findFreePort();
+            if (!adb.forward(serial, hostPort, "scrcpy_" + scidHex)) {
+                throw new AdapterException("adb reverse/forward 均失败（设备未授权/已断开）");
+            }
         }
 
         // server 启动：adb shell 阻塞至 server 退出，放 daemon 线程不阻塞本流程；
         // 关闭链路靠 socket EOF 触发 server 自杀（cleanup=true 默认）
-        String cmd = "CLASSPATH=" + REMOTE_PATH + " app_process / com.genymobile.scrcpy.Server "
-                + ScrcpyServerLocator.SERVER_VERSION
-                + " log_level=info"
-                + (config.maxSize() > 0 ? " max_size=" + config.maxSize() : "")
-                + " video_bit_rate=" + (config.bitRateMbps() * 1_000_000L)
-                + " max_fps=" + config.fps()
-                + " audio=" + audioEnabled
-                + " scid=" + scidHex
-                + " stay_awake=true"
-                + (tunnelForward ? " tunnel_forward=true" : "");
+        List<String> cmdParts = serverCommand(REMOTE_PATH, ScrcpyServerLocator.SERVER_VERSION,
+                config, scidHex, audioEnabled, tunnelForward);
+        StringBuilder cmdSb = new StringBuilder();
+        for (String part : cmdParts) {
+            if (cmdSb.length() > 0) {
+                cmdSb.append(' ');
+            }
+            cmdSb.append(part);
+        }
+        final String cmd = cmdSb.toString();
         Thread shellThread = new Thread(() -> adb.shell(serial, cmd, TimeUnit.DAYS.toSeconds(1)),
                 "scrcpy-server-proc");
         shellThread.setDaemon(true);
@@ -171,6 +214,14 @@ public final class ScrcpyConnection implements DeviceConnection {
         log.info("scrcpy handshake ok: {} ({}x{}) scid={} mode={}", info.deviceName(),
                 width, height, scidHex, tunnelForward ? "forward" : "reverse");
         return new VideoChannel(in, info.deviceName(), width, height);
+    }
+
+    private static int findFreePort() {
+        try (ServerSocket s = new ServerSocket(0)) {
+            return s.getLocalPort();
+        } catch (IOException e) {
+            return 27183 + new Random().nextInt(1000);
+        }
     }
 
     /** forward 模式：宿主主动连接（30×100ms 循环，对齐 QtScrcpy MAX_CONNECT_COUNT）。 */
