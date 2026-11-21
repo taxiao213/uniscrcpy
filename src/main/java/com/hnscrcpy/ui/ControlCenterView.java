@@ -122,6 +122,8 @@ public final class ControlCenterView {
     private final Map<Platform, Pane> chevPanes = new LinkedHashMap<>();
     private final Map<Platform, VBox> rowBoxes = new LinkedHashMap<>();
     private volatile List<DeviceInfo> devices = List.of();
+    /** 批量控制勾选集（serial；空 = 作用于全部活跃会话）。 */
+    private final java.util.Set<String> selectedSerials = new java.util.HashSet<>();
 
     public ControlCenterView(Consumer<DeviceInfo> onDeviceSelected,
                              BiFunction<String, Platform, String> connectWireless,
@@ -459,20 +461,38 @@ public final class ControlCenterView {
 
         HBox meta = new HBox(6);
         meta.setAlignment(Pos.CENTER_LEFT);
-        Label state = label(live ? "投屏中 ×" + liveCount : "已连接 · 空闲",
-                "badge", live ? "badge-live" : "badge-idle");
+        Label state;
+        if (d.unauthorized()) {
+            state = label("未授权", "badge", "badge-warn");
+            state.setTooltip(new Tooltip("请在手机上允许 USB 调试授权弹窗"));
+        } else {
+            state = label(live ? "投屏中 ×" + liveCount : "已连接 · 空闲",
+                    "badge", live ? "badge-live" : "badge-idle");
+            if (live) {
+                // 脉冲动画由 App 层统一挂（这里不加，保持视图无状态）
+            }
+        }
         meta.getChildren().add(state);
         DeviceCaps caps = capsFor(d.platform());
-        if (caps.audio()) {
-            meta.getChildren().add(label("音频 AAC", "tag"));
-        }
-        if (!caps.multiOpen()) {
-            meta.getChildren().add(label("同设备单会话", "tag"));
+        if (d.unauthorized()) {
+            meta.getChildren().add(label("请允许 USB 调试", "tag", "tag-warn"));
+        } else {
+            if (caps.audio()) {
+                meta.getChildren().add(label("音频 AAC", "tag"));
+            }
+            if (!caps.multiOpen()) {
+                meta.getChildren().add(label("同设备单会话", "tag"));
+            }
         }
 
         HBox ops = new HBox(8);
         ops.setAlignment(Pos.CENTER_LEFT);
-        if (live && caps.multiOpen()) {
+        if (d.unauthorized()) {
+            Button p = primaryBtn("待授权", null);
+            p.setDisable(true);
+            p.setTooltip(new Tooltip("在手机上允许 USB 调试授权后自动恢复"));
+            ops.getChildren().add(p);
+        } else if (live && caps.multiOpen()) {
             Button p = primaryBtn("再开一窗", "plus");
             p.setTooltip(new Tooltip("同一设备可开多个窗口（独立端口 + scid）"));
             p.setOnAction(e -> onDeviceSelected.accept(d));
@@ -487,12 +507,12 @@ public final class ControlCenterView {
             p.setOnAction(e -> onDeviceSelected.accept(d));
             ops.getChildren().add(p);
         }
-        if (live) {
+        if (live && !d.unauthorized()) {
             Button focus = ghostBtn("聚焦", "pin", "");
             focus.setOnAction(e -> onFocusSessions.accept(d.serial()));
             ops.getChildren().add(focus);
         }
-        if (wireless) {
+        if (wireless && !d.unauthorized()) {
             Button disconnect = ghostBtn("断开", "x", "");
             disconnect.setTooltip(new Tooltip("断开无线连接（设备将从列表移除）"));
             disconnect.setOnAction(e -> disconnectWireless.apply(d.serial(), d.platform()));
@@ -500,12 +520,35 @@ public final class ControlCenterView {
         }
         Region grow = new Region();
         HBox.setHgrow(grow, Priority.ALWAYS);
+        // 批量勾选（勾选后批量控制只作用于勾选设备）
+        ToggleButton select = new ToggleButton();
+        select.getStyleClass().addAll("btn", "btn-ghost");
+        select.setGraphic(Icons.icon("check", 13, selectedSerials.contains(d.serial())
+                ? WEB_ACCENT : WEB_TXT2));
+        select.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+        select.setTooltip(new Tooltip("加入批量控制勾选"));
+        select.setSelected(selectedSerials.contains(d.serial()));
+        select.setOnAction(e -> {
+            if (select.isSelected()) {
+                selectedSerials.add(d.serial());
+                select.setGraphic(Icons.icon("check", 13, WEB_ACCENT));
+                card.getStyleClass().add("selected");
+            } else {
+                selectedSerials.remove(d.serial());
+                select.setGraphic(Icons.icon("check", 13, WEB_TXT2));
+                card.getStyleClass().remove("selected");
+            }
+            refreshBatchChips();
+        });
         Button more = iconBtn("more", "更多操作");
         more.setOnAction(e -> deviceMenu(d, live, wireless)
                 .show(more, javafx.geometry.Side.BOTTOM, 0, 4));
-        ops.getChildren().addAll(grow, more);
+        ops.getChildren().addAll(grow, select, more);
 
         card.getChildren().addAll(top, meta, ops);
+        if (selectedSerials.contains(d.serial())) {
+            card.getStyleClass().add("selected");
+        }
         card.setOnMouseClicked(e -> {
             if (e.getClickCount() == 2) {
                 onDeviceSelected.accept(d);
@@ -516,6 +559,22 @@ public final class ControlCenterView {
 
     private ContextMenu deviceMenu(DeviceInfo d, boolean live, boolean wireless) {
         ContextMenu menu = new ContextMenu();
+        MirrorSession session = live ? sessions.get(d.platform(), d.serial()) : null;
+        if (live && session != null && session.caps().record()) {
+            boolean recording = session.isRecording();
+            MenuItem rec = menuItem("rec", recording ? "停止录屏" : "开始录屏（H.264）");
+            rec.setOnAction(e -> {
+                if (recording) {
+                    java.nio.file.Path f = session.stopRecording();
+                    UiLog.info("录屏完成[" + d.serial() + "]: " + f);
+                } else if (session.startRecording()) {
+                    UiLog.info("录屏开始[" + d.serial() + "]");
+                } else {
+                    UiLog.warn("录屏启动失败[" + d.serial() + "]");
+                }
+            });
+            menu.getItems().add(rec);
+        }
         if (live) {
             MenuItem focus = menuItem("pin", "聚焦窗口");
             focus.setOnAction(e -> onFocusSessions.accept(d.serial()));
@@ -852,7 +911,24 @@ public final class ControlCenterView {
     // ---- 批量控制面板 ----
 
     private VBox batchPanel() {
-        VBox p = panel("layers", "批量控制", "作用于全部活跃会话");
+        VBox p = panel("layers", "批量控制", null);
+        HBox headOps = new HBox(8);
+        Label all = label("全选(活跃)", "addr-chip");
+        all.setOnMouseClicked(e -> {
+            for (MirrorSession s : sessions.active()) {
+                selectedSerials.add(s.serial());
+            }
+            refreshDevices();
+            refreshBatchChips();
+        });
+        Label clear = label("清除", "addr-chip");
+        clear.setOnMouseClicked(e -> {
+            selectedSerials.clear();
+            refreshDevices();
+            refreshBatchChips();
+        });
+        headOps.getChildren().addAll(all, clear);
+        p.getChildren().add(headOps);
         p.getChildren().add(batchChips);
         HBox batch = new HBox(6);
         String[][] batchBtns = {{"camera", "截图"}, {"back", "返回"}, {"home", "主页"},
@@ -874,24 +950,46 @@ public final class ControlCenterView {
     private void refreshBatchChips() {
         batchChips.getChildren().clear();
         List<MirrorSession> active = sessions.active();
-        for (MirrorSession s : active) {
-            Label chip = label(shortSerial(s.serial()), "sel-chip");
-            chip.setGraphic(Icons.icon(s.platform() == Platform.ANDROID ? "android" : "harmony",
-                    11, s.platform() == Platform.ANDROID ? WEB_ANDROID : WEB_HARMONY));
-            batchChips.getChildren().add(chip);
-        }
-        if (active.isEmpty()) {
-            batchChips.getChildren().add(label("（暂无活跃会话）", "panel-hint"));
+        List<MirrorSession> targets = batchTargets(active);
+        if (selectedSerials.isEmpty()) {
+            for (MirrorSession s : active) {
+                Label chip = label(shortSerial(s.serial()), "sel-chip");
+                chip.setGraphic(Icons.icon(s.platform() == Platform.ANDROID ? "android" : "harmony",
+                        11, s.platform() == Platform.ANDROID ? WEB_ANDROID : WEB_HARMONY));
+                batchChips.getChildren().add(chip);
+            }
+            batchHint.setText(active.isEmpty() ? "（暂无活跃会话）"
+                    : "作用于全部 " + active.size() + " 个活跃会话；勾选设备后仅作用于勾选集。");
         } else {
-            batchHint.setText("作用于 " + active.size() + " 个活跃会话，事件按各设备分辨率独立换算注入。");
+            for (String serial : selectedSerials) {
+                Label chip = label(shortSerial(serial), "sel-chip");
+                chip.setGraphic(Icons.icon("check", 11, WEB_ACCENT));
+                batchChips.getChildren().add(chip);
+            }
+            batchHint.setText("作用于勾选集 " + targets.size() + " 个会话（清除勾选恢复全部）。");
         }
-        statusCounts.setText("在线 " + devices.size() + " · 会话 " + active.size());
+        statusCounts.setText("在线 " + devices.size() + " · 会话 " + active.size()
+                + " · 勾选 " + selectedSerials.size());
+    }
+
+    /** 批量目标：勾选集非空时取其会话，否则全部活跃会话。 */
+    private List<MirrorSession> batchTargets(List<MirrorSession> active) {
+        if (selectedSerials.isEmpty()) {
+            return active;
+        }
+        List<MirrorSession> out = new ArrayList<>();
+        for (MirrorSession s : active) {
+            if (selectedSerials.contains(s.serial())) {
+                out.add(s);
+            }
+        }
+        return out;
     }
 
     private void broadcast(String action) {
-        List<MirrorSession> active = sessions.active();
+        List<MirrorSession> active = batchTargets(sessions.active());
         if (active.isEmpty()) {
-            UiLog.warn("批量" + action + "：当前没有活跃会话");
+            UiLog.warn("批量" + action + "：没有目标会话");
             return;
         }
         for (MirrorSession s : active) {

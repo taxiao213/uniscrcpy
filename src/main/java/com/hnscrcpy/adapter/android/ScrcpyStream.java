@@ -92,6 +92,7 @@ public final class ScrcpyStream implements StreamProvider {
                 if (config) {
                     // SPS/PPS：缓存，与下一关键帧拼接（官方 demuxer pending 策略）
                     pendingConfig = data;
+                    connection.writeRecording(data);
                     continue;
                 }
                 if (keyFrame && pendingConfig != null) {
@@ -103,6 +104,7 @@ public final class ScrcpyStream implements StreamProvider {
                 } else {
                     sink.onH264Frame(data);
                 }
+                connection.writeRecording(data);
             }
             // stop() 主动退出：不触发回调
         } catch (java.io.InterruptedIOException e) {

@@ -84,25 +84,31 @@ public final class AdbDeviceMonitor implements DeviceEnumerator {
     }
 
     private void poll() {
-        List<String> serials = adb.listTargets();
-        if (serials.equals(lastSerials)) {
+        List<AdbClient.DeviceEntry> entries = adb.listTargetsDetailed();
+        List<String> keys = entries.stream().map(AdbClient.DeviceEntry::serial).toList();
+        if (keys.equals(lastSerials)) {
             return;
         }
         for (String sn : lastSerials) {
-            if (!serials.contains(sn)) {
+            if (!keys.contains(sn)) {
                 com.hnscrcpy.diag.DiagnosticRegistry.deviceOffline(sn);
             }
         }
-        for (String sn : serials) {
+        for (String sn : keys) {
             if (!lastSerials.contains(sn)) {
-                DeviceInfo info = detailCache.computeIfAbsent(sn, adb::describe);
-                com.hnscrcpy.diag.DiagnosticRegistry.deviceOnline(sn, info.model());
+                com.hnscrcpy.diag.DiagnosticRegistry.deviceOnline(sn, sn);
             }
         }
-        lastSerials = serials;
-        List<DeviceInfo> devices = serials.stream()
-                .map(sn -> detailCache.computeIfAbsent(sn, adb::describe))
-                .toList();
+        lastSerials = keys;
+        List<DeviceInfo> devices = entries.stream().map(e -> detailCache.computeIfAbsent(e.serial(), sn -> {
+            if ("device".equals(e.state())) {
+                return adb.describe(sn);
+            }
+            // 未授权/离线：不产生 getprop 流量，给出可读状态
+            String model = "unauthorized".equals(e.state()) ? "（待授权：请在手机上允许 USB 调试）" : "（离线）";
+            return new DeviceInfo(sn, model, "", com.hnscrcpy.adapter.Platform.ANDROID,
+                    e.state(), 0);
+        })).toList();
         if (listener != null) {
             listener.onDevicesChanged(devices);
         }

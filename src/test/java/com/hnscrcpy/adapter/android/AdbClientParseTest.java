@@ -18,12 +18,17 @@ class AdbClientParseTest {
                 GHI789\tunauthorized
                 * daemon started successfully
                 """;
-        assertThat(AdbClient.parseDevices(out)).containsExactly("ABC123");
+        assertThat(AdbClient.parseDevicesStates(out))
+                .extracting(AdbClient.DeviceEntry::serial, AdbClient.DeviceEntry::state)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("ABC123", "device"),
+                        org.assertj.core.groups.Tuple.tuple("DEF456", "offline"),
+                        org.assertj.core.groups.Tuple.tuple("GHI789", "unauthorized"));
     }
 
     @Test
     void parseDevicesEmpty() {
-        assertThat(AdbClient.parseDevices("List of devices attached\n")).isEmpty();
+        assertThat(AdbClient.parseDevicesStates("List of devices attached\n")).isEmpty();
     }
 
     @Test

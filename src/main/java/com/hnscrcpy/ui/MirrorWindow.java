@@ -121,10 +121,12 @@ public final class MirrorWindow {
         statusBar.setBackground(new Background(new BackgroundFill(STATUS_BG, CornerRadii.EMPTY, Insets.EMPTY)));
 
         Scene scene = new Scene(root, 520, 920);
+        scene.getStylesheets().add(getClass().getResource("/css/unified-theme.css").toExternalForm());
         scene.getStylesheets().add(toolbarStylesheetUrl());
         stage.getIcons().add(new javafx.scene.image.Image(
                 getClass().getResourceAsStream("/icon.png")));
-        stage.setTitle("hnscrcpy — " + device.displayName());
+        stage.setTitle("hnscrcpy — " + device.displayName()
+                + " [" + linkType(device) + "]");
         stage.setMinWidth(360);
         stage.setMinHeight(560);
         stage.setScene(scene);
@@ -249,6 +251,10 @@ public final class MirrorWindow {
 
     private boolean isAlwaysOnTop() {
         return alwaysOnTop;
+    }
+
+    private static String linkType(DeviceInfo d) {
+        return d.serial().matches("\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+") ? "WLAN" : "USB";
     }
 
     private void registerAccelerators(Scene scene, SideToolbar toolbar) {
@@ -402,14 +408,16 @@ public final class MirrorWindow {
         return UiStyles.dataUrl(toolbarCss());
     }
 
-    /** 工具条 + 菜单样式；包可见便于离屏快照验证。 */
+    /** 工具条 + 菜单样式（深色玻璃拟态，与控制中心主题一致）；包可见便于离屏快照验证。 */
     static String toolbarCss() {
         return """
                 .tool-pill {
-                    -fx-background-color: #f7f7f9;
+                    -fx-background-color: rgba(24, 28, 36, 0.88);
                     -fx-background-radius: 18;
+                    -fx-border-color: rgba(255, 255, 255, 0.10);
+                    -fx-border-radius: 18;
                     -fx-padding: 5 7 5 7;
-                    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.45), 16, 0, 0, 4);
+                    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.55), 16, 0, 0, 4);
                 }
                 .tool-btn {
                     -fx-background-color: transparent;
@@ -417,15 +425,17 @@ public final class MirrorWindow {
                     -fx-cursor: hand;
                     -fx-padding: 6;
                 }
-                .tool-btn:hover { -fx-background-color: #e8e8ee; }
-                .tool-btn:pressed { -fx-background-color: #d9d9e2; }
-                .tool-sep { -fx-background-color: #dedee5; }
+                .tool-btn .glyph, .tool-btn Label { -fx-text-fill: #c6cdd9; }
+                .tool-btn:hover { -fx-background-color: rgba(91, 140, 255, 0.18); }
+                .tool-btn:pressed { -fx-background-color: rgba(91, 140, 255, 0.28); }
+                .tool-btn.active { -fx-background-color: rgba(91, 140, 255, 0.30); }
+                .tool-sep { -fx-background-color: rgba(255, 255, 255, 0.14); }
                 .menu-panel {
-                    -fx-background-color: #fbfbfc;
+                    -fx-background-color: #1b202b;
                     -fx-background-radius: 12;
                     -fx-padding: 8;
-                    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.28), 18, 0, 0, 4);
-                    -fx-border-color: #e4e4ea;
+                    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.55), 18, 0, 0, 4);
+                    -fx-border-color: rgba(255, 255, 255, 0.12);
                     -fx-border-radius: 12;
                 }
                 .menu-row {
@@ -434,21 +444,22 @@ public final class MirrorWindow {
                     -fx-min-width: 230;
                     -fx-background-radius: 8;
                 }
-                .menu-row:hover { -fx-background-color: #ececf2; }
-                .menu-label { -fx-text-fill: #2c2c31; -fx-font-size: 13; }
-                .menu-shortcut { -fx-text-fill: #9a9aa2; -fx-font-size: 12; }
-                .menu-check { -fx-text-fill: #1a7f37; -fx-font-size: 13; -fx-font-weight: bold; }
-                .menu-sep { -fx-background-color: #ececf0; }
-                .about-dialog { -fx-background-color: #fbfbfc; }
+                .menu-row:hover { -fx-background-color: rgba(91, 140, 255, 0.14); }
+                .menu-label { -fx-text-fill: #e8eaf0; -fx-font-size: 13; }
+                .menu-shortcut { -fx-text-fill: #9aa3b2; -fx-font-size: 12; }
+                .menu-check { -fx-text-fill: #34d399; -fx-font-size: 13; -fx-font-weight: bold; }
+                .menu-sep { -fx-background-color: rgba(255, 255, 255, 0.10); }
+                .about-dialog { -fx-background-color: #161a22; }
                 .about-dialog .button {
-                    -fx-background-color: #2c2c31;
-                    -fx-text-fill: #f7f7f9;
+                    -fx-background-color: #5b8cff;
+                    -fx-text-fill: #ffffff;
                     -fx-background-radius: 8;
                     -fx-padding: 6 22 6 22;
                     -fx-cursor: hand;
                 }
-                .about-dialog .button:hover { -fx-background-color: #45454d; }
-                .about-dialog .button:pressed { -fx-background-color: #1e1e22; }
+                .about-dialog .button:hover { -fx-background-color: #3e6ee0; }
+                .about-dialog .button:pressed { -fx-background-color: #315bbf; }
+                .statusbar-label { -fx-text-fill: #9a9aa2; }
                 """;
     }
 

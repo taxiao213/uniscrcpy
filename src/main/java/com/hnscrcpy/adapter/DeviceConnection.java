@@ -37,6 +37,21 @@ public interface DeviceConnection extends AutoCloseable {
     /** 设备屏幕物理分辨率 [宽, 高]（坐标映射初始化）。 */
     int[] screenSize();
 
+    /** 开始录屏（裸 Annex B 落盘）；不支持的平台返回 false。 */
+    default boolean startRecording() {
+        return false;
+    }
+
+    /** 停止录屏；返回文件路径，未在录屏返回 null。 */
+    default java.nio.file.Path stopRecording() {
+        return null;
+    }
+
+    /** 是否正在录屏。 */
+    default boolean isRecording() {
+        return false;
+    }
+
     /** 释放连接与设备端资源；幂等。 */
     @Override
     void close();

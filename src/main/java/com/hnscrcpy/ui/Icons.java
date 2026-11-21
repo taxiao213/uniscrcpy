@@ -47,6 +47,7 @@ public final class Icons {
             Map.entry("monitor", List.of(new Seg("M2 3h20v14H2zM8 21h8M12 17v4", false), new Seg("M10 7.5l5 2.8-5 2.8z", true))),
             Map.entry("layers", List.of(new Seg("M12 2 2 7l10 5 10-5zM2 17l10 5 10-5M2 12l10 5 10-5", false))),
             Map.entry("chev", List.of(new Seg("M6 9l6 6 6-6", false))),
+            Map.entry("check", List.of(new Seg("M20 6L9 17l-5-5", false))),
             Map.entry("list", List.of(new Seg("M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01", false))),
             Map.entry("warn", List.of(new Seg("M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01", false))),
             Map.entry("kb", List.of(new Seg("M2 6h20v12H2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8", false))),

@@ -263,6 +263,26 @@ public final class MirrorSession implements AutoCloseable {
         return connection.platform();
     }
 
+    /** 平台能力矩阵（UI 按此裁剪功能入口）。 */
+    public com.hnscrcpy.adapter.DeviceCaps caps() {
+        return connection.caps();
+    }
+
+    /** 开始录屏（裸 Annex B；不支持的平台返回 false）。 */
+    public boolean startRecording() {
+        return connection.startRecording();
+    }
+
+    /** 停止录屏；返回文件路径，未在录屏返回 null。 */
+    public java.nio.file.Path stopRecording() {
+        return connection.stopRecording();
+    }
+
+    /** 是否正在录屏。 */
+    public boolean isRecording() {
+        return connection.isRecording();
+    }
+
     /** 累计解码帧数（状态栏/浸泡测试用）。 */
     public long decodedCount() {
         return pump.decodedCount();

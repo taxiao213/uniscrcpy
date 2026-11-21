@@ -9,12 +9,14 @@ import com.hnscrcpy.adapter.StreamProvider;
 import com.hnscrcpy.adapter.TextChannel;
 import com.hnscrcpy.adapter.VideoConfig;
 import com.hnscrcpy.adapter.android.scrcpy.ControlMessageWriter;
+import com.hnscrcpy.adapter.android.scrcpy.ScrcpyHandshake;
 import com.hnscrcpy.adapter.android.scrcpy.ScrcpyProtocol;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -47,6 +49,8 @@ public final class ScrcpyConnection implements DeviceConnection {
     private static final String REMOTE_PATH = "/data/local/tmp/scrcpy-server.jar";
     private static final int[] FALLBACK_SCREEN = {1080, 2400};
     private static final int ACCEPT_TIMEOUT_MS = 15_000;
+    private static final int FORWARD_CONNECT_RETRIES = 30;
+    private static final int HANDSHAKE_MAX_ATTEMPTS = 2; // 失败后重启 server 重试一次
 
     private final AdbClient adb;
     private final String serial;
@@ -55,12 +59,18 @@ public final class ScrcpyConnection implements DeviceConnection {
 
     private ServerSocket serverSocket;
     private Socket videoSocket;
+    private Socket audioSocket;
     private Socket controlSocket;
     private ControlMessageWriter controlWriter;
     private volatile int width;
     private volatile int height;
     private String scidHex;
     private volatile boolean videoChannelOpen;
+    private boolean tunnelForward;
+    private volatile boolean audioEnabled;
+    private volatile ScrcpyAudioChannel audioChannel;
+    private volatile FileOutputStream recordingStream;
+    private volatile Path recordingFile;
 
     ScrcpyConnection(String sn, VideoConfig config) {
         this.serverJar = ScrcpyServerLocator.locate()
@@ -74,18 +84,45 @@ public final class ScrcpyConnection implements DeviceConnection {
      * 建立/重建视频通道。MirrorSession 重连循环（stream.stop→start）会多次调用：
      * server 因 EOF 已自杀，本方法重做 push（幂等覆盖）→ reverse → listen →
      * shell 启动 → accept → 握手。
+     *
+     * <p>健壮性（对齐 QtScrcpy Server 机制）：握手失败自动重启 server 一次
+     * （新 scid 全量重跑）；reverse 失败/超时自动降级 forward
+     * （tunnel_forward=true，宿主 30×100ms 连接循环，首 socket 1B dummy）。</p>
      */
     VideoChannel establishVideo() throws IOException {
+        RuntimeException last = null;
+        for (int attempt = 1; attempt <= HANDSHAKE_MAX_ATTEMPTS; attempt++) {
+            try {
+                return establishVideoOnce();
+            } catch (IOException | RuntimeException e) {
+                last = e instanceof RuntimeException re ? re : new RuntimeException(e);
+                if (attempt < HANDSHAKE_MAX_ATTEMPTS) {
+                    log.warn("handshake attempt {} failed ({}), restarting server", attempt, e.toString());
+                    teardownTunnel();
+                    closeVideoChannelQuietly();
+                }
+            }
+        }
+        throw last;
+    }
+
+    private VideoChannel establishVideoOnce() throws IOException {
         closeVideoChannelQuietly();
         scidHex = String.format("%08x", new Random().nextInt());
 
         adb.push(serial, serverJar, REMOTE_PATH);
 
+        // 音频门控：Android 11（API 30）+ 才建音频通道（官方 AudioEncoder 同门槛）
+        audioEnabled = adb.sdkInt(serial) >= 30;
+
+        // 拓扑：reverse（默认，宿主 listen / 设备主动连）→ 失败降级 forward
         serverSocket = new ServerSocket(0); // 系统分配空闲端口
         serverSocket.setSoTimeout(ACCEPT_TIMEOUT_MS);
         int hostPort = serverSocket.getLocalPort();
+        tunnelForward = false;
         if (!adb.reverse(serial, hostPort, "scrcpy_" + scidHex)) {
-            throw new AdapterException("adb reverse 失败（设备未授权/已断开）");
+            log.warn("adb reverse failed, falling back to forward mode");
+            tunnelForward = true;
         }
 
         // server 启动：adb shell 阻塞至 server 退出，放 daemon 线程不阻塞本流程；
@@ -96,37 +133,80 @@ public final class ScrcpyConnection implements DeviceConnection {
                 + (config.maxSize() > 0 ? " max_size=" + config.maxSize() : "")
                 + " video_bit_rate=" + (config.bitRateMbps() * 1_000_000L)
                 + " max_fps=" + config.fps()
-                + " audio=false"
+                + " audio=" + audioEnabled
                 + " scid=" + scidHex
-                + " stay_awake=true";
+                + " stay_awake=true"
+                + (tunnelForward ? " tunnel_forward=true" : "");
         Thread shellThread = new Thread(() -> adb.shell(serial, cmd, TimeUnit.DAYS.toSeconds(1)),
                 "scrcpy-server-proc");
         shellThread.setDaemon(true);
         shellThread.start();
 
-        // 设备端顺序 connect：video → control（audio=false）
-        videoSocket = serverSocket.accept();
+        // 设备端顺序 connect：video → [audio] → control
+        boolean dummy = tunnelForward; // forward 模式首连接带 1B dummy；reverse 无
+        videoSocket = tunnelForward ? connectForwardLoop(hostPort) : serverSocket.accept();
         videoSocket.setTcpNoDelay(true);
         DataInputStream in = new DataInputStream(new BufferedInputStream(videoSocket.getInputStream()));
-        byte[] nameBuf = in.readNBytes(ScrcpyProtocol.deviceNameFieldLength());
-        String deviceName = new String(nameBuf, StandardCharsets.UTF_8).trim();
-        int codecId = in.readInt();
-        if (codecId != ScrcpyProtocol.CODEC_ID_H264) {
-            throw new AdapterException("非 H.264 视频流: 0x" + Integer.toHexString(codecId));
+        ScrcpyHandshake.Info info = ScrcpyHandshake.read(in, dummy);
+        if (!info.isH264()) {
+            throw new AdapterException("非 H.264 视频流: 0x" + Integer.toHexString(info.codecId()));
         }
-        width = in.readInt();
-        height = in.readInt();
-        log.info("scrcpy handshake ok: {} ({}x{}) scid={}", deviceName, width, height, scidHex);
+        width = info.width();
+        height = info.height();
 
-        controlSocket = serverSocket.accept();
+        if (audioEnabled) {
+            audioSocket = tunnelForward ? connectForwardLoop(hostPort) : serverSocket.accept();
+            audioSocket.setTcpNoDelay(true);
+            audioChannel = new ScrcpyAudioChannel(audioSocket);
+            audioChannel.start();
+        }
+
+        controlSocket = tunnelForward ? connectForwardLoop(hostPort) : serverSocket.accept();
         controlSocket.setTcpNoDelay(true);
         controlWriter = new ControlMessageWriter(controlSocket.getOutputStream());
         videoChannelOpen = true;
-        return new VideoChannel(in, deviceName, width, height);
+        if (tunnelForward) {
+            serverSocket.close(); // forward 模式不再需要监听
+        }
+        log.info("scrcpy handshake ok: {} ({}x{}) scid={} mode={}", info.deviceName(),
+                width, height, scidHex, tunnelForward ? "forward" : "reverse");
+        return new VideoChannel(in, info.deviceName(), width, height);
+    }
+
+    /** forward 模式：宿主主动连接（30×100ms 循环，对齐 QtScrcpy MAX_CONNECT_COUNT）。 */
+    private Socket connectForwardLoop(int hostPort) throws IOException {
+        IOException last = null;
+        for (int i = 0; i < FORWARD_CONNECT_RETRIES; i++) {
+            try {
+                Socket s = new Socket("127.0.0.1", hostPort);
+                s.setTcpNoDelay(true);
+                return s;
+            } catch (IOException e) {
+                last = e;
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("forward connect interrupted", ie);
+                }
+            }
+        }
+        throw new IOException("forward connect failed after " + FORWARD_CONNECT_RETRIES + " retries", last);
+    }
+
+    private void teardownTunnel() {
+        if (scidHex != null) {
+            adb.reverseRemove(serial, "scrcpy_" + scidHex);
+            adb.forwardRemoveAll(serial);
+        }
     }
 
     void closeVideoChannel() {
         videoChannelOpen = false;
+        if (audioChannel != null) {
+            audioChannel.stop();
+            audioChannel = null;
+        }
         try {
             if (videoSocket != null) {
                 videoSocket.close();
@@ -149,6 +229,7 @@ public final class ScrcpyConnection implements DeviceConnection {
             log.debug("server socket close failed: {}", e.toString());
         }
         videoSocket = null;
+        audioSocket = null;
         controlSocket = null;
         serverSocket = null;
         controlWriter = null;
@@ -225,12 +306,68 @@ public final class ScrcpyConnection implements DeviceConnection {
 
     @Override
     public void close() {
+        stopRecording();
         closeVideoChannel();
-        if (scidHex != null) {
-            adb.reverseRemove(serial, "scrcpy_" + scidHex);
-        }
+        teardownTunnel();
         // server 进程靠 socket EOF 自行退出（cleanup=true 默认），无需显式 kill
         log.info("scrcpy connection closed: {}", serial);
+    }
+
+    // ---- 录屏（裸 Annex B 落盘，VLC 可播；mp4 remux 后续项） ----
+
+    @Override
+    public synchronized boolean startRecording() {
+        if (recordingStream != null) {
+            return true;
+        }
+        try {
+            Path dir = Path.of(System.getProperty("user.home"), "Movies", "hnscrcpy");
+            java.nio.file.Files.createDirectories(dir);
+            String ts = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss")
+                    .format(new java.util.Date());
+            Path file = dir.resolve("record-" + ts + ".h264");
+            recordingStream = new FileOutputStream(file.toFile());
+            recordingFile = file;
+            log.info("recording started: {}", file);
+            return true;
+        } catch (IOException e) {
+            log.warn("recording start failed: {}", e.toString());
+            return false;
+        }
+    }
+
+    @Override
+    public synchronized boolean isRecording() {
+        return recordingStream != null;
+    }
+
+    @Override
+    public synchronized Path stopRecording() {
+        if (recordingStream == null) {
+            return null;
+        }
+        Path file = recordingFile;
+        try {
+            recordingStream.close();
+        } catch (IOException e) {
+            log.debug("recording close failed: {}", e.toString());
+        }
+        recordingStream = null;
+        recordingFile = null;
+        log.info("recording stopped: {}", file);
+        return file;
+    }
+
+    /** 帧落盘（ScrcpyStream 帧循环调用；config 与帧都写）。 */
+    void writeRecording(byte[] annexB) {
+        FileOutputStream out = recordingStream;
+        if (out != null) {
+            try {
+                out.write(annexB);
+            } catch (IOException e) {
+                log.warn("recording write failed: {}", e.toString());
+            }
+        }
     }
 
     boolean isVideoChannelOpen() {

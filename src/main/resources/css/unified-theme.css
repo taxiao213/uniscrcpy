@@ -123,6 +123,8 @@
 .card.live   { -fx-border-color: rgba(52, 211, 153, 0.35);
                -fx-effect: dropshadow(gaussian, rgba(52, 211, 153, 0.10), 14, 0.2, 0, 3); }
 .card.off    { -fx-opacity: 0.6; }
+.card.selected { -fx-border-color: rgba(91, 140, 255, 0.55);
+                 -fx-background-color: rgba(91, 140, 255, 0.06); }
 .card.dashed { -fx-opacity: 0.75; }
 .drow { -fx-background-color: -card; -fx-background-radius: 9;
         -fx-border-color: -line; -fx-border-radius: 9; -fx-border-width: 1;
@@ -147,6 +149,9 @@
        -fx-border-color: -line; -fx-border-radius: 6; -fx-border-width: 1;
        -fx-padding: 1 6 1 6; -fx-background-radius: 6; }
 .tag-warn { -fx-text-fill: -warn; -fx-border-color: rgba(251, 191, 36, 0.45); }
+.badge-warn { -fx-background-color: rgba(251, 191, 36, 0.12);
+              -fx-border-color: rgba(251, 191, 36, 0.45); -fx-border-width: 1;
+              -fx-text-fill: -warn; }
 .pbadge { -fx-background-radius: 999; -fx-border-radius: 999; -fx-padding: 2 8 2 8;
           -fx-font-size: 10.5px; -fx-font-weight: bold; -fx-border-width: 1; }
 .p-android { -fx-text-fill: -android; -fx-background-color: rgba(52, 211, 153, 0.10);

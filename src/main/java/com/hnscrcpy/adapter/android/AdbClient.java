@@ -46,37 +46,64 @@ public class AdbClient {
 
     // ---- 设备发现 ----
 
-    /** 在线设备序列号（state=device；offline/unauthorized 不算在线）。 */
+    /** 在线设备序列号（仅 state=device；未授权/离线不含）。 */
     public List<String> listTargets() {
+        return listTargetsDetailed().stream()
+                .filter(e -> "device".equals(e.state()))
+                .map(DeviceEntry::serial)
+                .toList();
+    }
+
+    public record DeviceEntry(String serial, String state) {
+    }
+
+    /** 全部设备条目（含 unauthorized/offline——未授权设备必须可见，否则用户不知道要点授权）。 */
+    public List<DeviceEntry> listTargetsDetailed() {
         ProcessRunner.Result r = runner.run(List.of(adb.toString(), "devices"), 30);
         if (!r.ok()) {
             log.warn("adb devices failed: {}", r.output());
             return List.of();
         }
-        return parseDevices(r.stdout());
+        return parseDevicesStates(r.stdout());
     }
 
-    /** 解析 `adb devices` 输出；包可见便于单测。 */
-    static List<String> parseDevices(String output) {
-        List<String> serials = new ArrayList<>();
+    /** 解析 `adb devices` 输出（serial+state）；包可见便于单测。 */
+    static List<DeviceEntry> parseDevicesStates(String output) {
+        List<DeviceEntry> out = new ArrayList<>();
         for (String line : output.split("\n")) {
             line = line.trim();
             if (line.isEmpty() || line.startsWith("List of devices") || line.startsWith("*")) {
                 continue;
             }
-            String[] parts = line.split("\t");
-            if (parts.length >= 2 && "device".equals(parts[1].trim())) {
-                serials.add(parts[0].trim());
+            String[] parts = line.split("\\s+", 2);
+            if (parts.length >= 2 && !parts[0].isBlank()) {
+                out.add(new DeviceEntry(parts[0].trim(), parts[1].trim()));
             }
         }
-        return serials;
+        return out;
     }
 
-    /** 型号 + 系统版本（getprop 两次调用）。 */
+    /** 型号 + 系统版本 + API 级别（getprop）。 */
     public DeviceInfo describe(String sn) {
         String model = prop(sn, "ro.product.model");
         String version = prop(sn, "ro.build.version.release");
-        return new DeviceInfo(sn, model, version, com.hnscrcpy.adapter.Platform.ANDROID);
+        int sdk = 0;
+        try {
+            sdk = Integer.parseInt(prop(sn, "ro.build.version.sdk").trim());
+        } catch (RuntimeException e) {
+            log.debug("read sdk failed: {}", e.toString());
+        }
+        return new DeviceInfo(sn, model, version, com.hnscrcpy.adapter.Platform.ANDROID,
+                "device", sdk);
+    }
+
+    /** 设备 Android API 级别（探测失败返回 0）。 */
+    public int sdkInt(String sn) {
+        try {
+            return Integer.parseInt(prop(sn, "ro.build.version.sdk").trim());
+        } catch (RuntimeException e) {
+            return 0;
+        }
     }
 
     private String prop(String sn, String name) {
@@ -119,6 +146,21 @@ public class AdbClient {
         if (!r.ok()) {
             log.warn("adb reverse failed: {}", r.output());
         }
+        return r.ok();
+    }
+
+    /** adb -s sn forward tcp:localPort localabstract:name（forward 回退模式用）。 */
+    public boolean forward(String sn, int localPort, String abstractName) {
+        ProcessRunner.Result r = runner.run(List.of(adb.toString(), "-s", sn,
+                "forward", "tcp:" + localPort, "localabstract:" + abstractName), 15);
+        if (!r.ok()) {
+            log.warn("adb forward failed: {}", r.output());
+        }
+        return r.ok();
+    }
+
+    public boolean forwardRemoveAll(String sn) {
+        ProcessRunner.Result r = runner.run(List.of(adb.toString(), "-s", sn, "forward", "--remove-all"), 15);
         return r.ok();
     }
 
