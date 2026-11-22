@@ -52,6 +52,14 @@ public interface DeviceConnection extends AutoCloseable {
         return false;
     }
 
+    /**
+     * 解码帧几何更新（旋转自适应）：实现方据此把控制事件坐标缩放到当前视频空间。
+     * 仅 Android（scrcpy server 的 PositionMapper 要求 screenSize == 当前 videoSize）
+     * 需要；其他平台默认空实现。
+     */
+    default void updateVideoGeometry(boolean landscape, int videoWidth, int videoHeight) {
+    }
+
     /** 释放连接与设备端资源；幂等。 */
     @Override
     void close();

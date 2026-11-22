@@ -32,7 +32,16 @@ public record DeviceCaps(boolean video, boolean audio, boolean touch, boolean ke
 
     /** Android（scrcpy）：全能力；音频/录屏/推送/安装/剪贴板双向/同设备多开（scid）。 */
     public static DeviceCaps android() {
-        return new DeviceCaps(true, true, true, true, true, true, true,
+        return android(Integer.MAX_VALUE); // SDK 未知时按支持处理
+    }
+
+    /**
+     * Android 按 SDK 级别门控：音频捕获（AudioPlaybackCapture）需要 Android 11+
+     * （API 30）——Android 9/10 设备系统层面无法转发音频（官方 scrcpy 同限制）。
+     */
+    public static DeviceCaps android(int sdkInt) {
+        boolean audio = sdkInt >= 30;
+        return new DeviceCaps(true, audio, true, true, true, true, false,
                 true, true, true, true);
     }
 

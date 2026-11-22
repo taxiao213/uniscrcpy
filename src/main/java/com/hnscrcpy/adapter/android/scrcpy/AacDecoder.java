@@ -45,12 +45,21 @@ public final class AacDecoder implements AutoCloseable {
     private AVPacket packet;
     private AVFrame frame;
     private boolean opened;
+    /** 自解析值（FFmpeg 7.1 对 raw AAC + extradata 不回填 ctx.sample_rate，实测 0）。 */
+    private int parsedRate;
+    private int parsedChannels;
+    private static final int[] ASC_FREQS = {96000, 88200, 64000, 48000, 44100,
+        32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
 
     /** extradata = AudioSpecificConfig（来自流的 config 包）。 */
     public void open(byte[] asc) {
+        int[] fmt = parseAsc(asc);
+        parsedRate = fmt[0];
+        parsedChannels = fmt[1];
         ctx = avcodec_alloc_context3(avcodec_find_decoder(AV_CODEC_ID_AAC));
         ctx.extradata(new BytePointer(asc));
         ctx.extradata_size(asc.length);
+        ctx.sample_rate(parsedRate); // 提示解码器（raw AAC 场景 FFmpeg 不自动回填）
         if (avcodec_open2(ctx, avcodec_find_decoder(AV_CODEC_ID_AAC),
                 (org.bytedeco.ffmpeg.avutil.AVDictionary) null) < 0) {
             throw new IllegalStateException("AAC decoder open failed");
@@ -58,7 +67,38 @@ public final class AacDecoder implements AutoCloseable {
         opened = true;
         packet = av_packet_alloc();
         frame = av_frame_alloc();
-        log.info("AAC decoder opened: {}Hz {}ch", ctx.sample_rate(), ctx.ch_layout().nb_channels());
+        log.info("AAC decoder opened: {}Hz {}ch (ffmpeg ctx {}Hz)",
+                parsedRate, parsedChannels, ctx.sample_rate());
+    }
+
+    /**
+     * 解析 AudioSpecificConfig（ISO 14496-3 §1.6.2.1 固定布局）：
+     * 5bit objectType + 4bit freqIdx + 4bit chCfg（freqIdx=0xF 时跟 24bit 显式频率）。
+     * 返回 {sampleRate, channels}。
+     */
+    static int[] parseAsc(byte[] asc) {
+        if (asc == null || asc.length < 2) {
+            throw new IllegalStateException("AudioSpecificConfig 太短: "
+                    + (asc == null ? 0 : asc.length) + "B");
+        }
+        int v = (asc[0] & 0xFF) << 8 | (asc[1] & 0xFF);
+        int freqIdx = (v >> 7) & 0x0F;
+        int chCfg = (v >> 3) & 0x0F;
+        int rate;
+        if (freqIdx == 0x0F) {
+            if (asc.length < 5) {
+                throw new IllegalStateException("显式频率 ASC 需 5B，实际 " + asc.length + "B");
+            }
+            rate = ((asc[1] & 0x07) << 17) | (asc[2] & 0xFF) << 10
+                    | (asc[3] & 0xFF) << 2 | (asc[4] & 0xFF) >> 6;
+        } else {
+            if (freqIdx >= ASC_FREQS.length) {
+                throw new IllegalStateException("非法 freqIdx: " + freqIdx);
+            }
+            rate = ASC_FREQS[freqIdx];
+        }
+        int ch = chCfg == 7 ? 8 : Math.max(chCfg, 1); // chCfg 0=未指定，按 1 处理
+        return new int[]{rate, ch};
     }
 
     /** 喂入一包 AAC，返回解码出的 S16LE 交错立体声帧；无输出返回空列表。 */
@@ -89,13 +129,20 @@ public final class AacDecoder implements AutoCloseable {
             int samples = frame.nb_samples();
             int channels = Math.min(frame.ch_layout().nb_channels(), 2);
             short[] out = new short[samples * 2];
+            // FLTP 平面：每平面 samples×4B；javacpp 指针须显式 capacity
+            // （不设 capacity 的 asBuffer() 剩余为 0 → BufferUnderflowException）
             for (int ch = 0; ch < channels; ch++) {
-                FloatBuffer fb = frame.data(ch).asBuffer().asFloatBuffer();
+                FloatBuffer fb = frame.data(ch).capacity(samples * 4)
+                        .asBuffer().asFloatBuffer();
                 float[] tmp = new float[samples];
                 fb.get(tmp, 0, samples);
                 for (int i = 0; i < samples; i++) {
                     float v = Math.max(-1f, Math.min(1f, tmp[i]));
-                    out[i * 2 + ch] = (short) Math.round(v * 32767);
+                    short s16 = (short) Math.round(v * 32767);
+                    out[i * 2 + ch] = s16;
+                    if (channels == 1) {
+                        out[i * 2 + 1] = s16; // 单声道复制到右声道
+                    }
                 }
             }
             chunks.add(out);
@@ -105,11 +152,11 @@ public final class AacDecoder implements AutoCloseable {
     }
 
     public int sampleRate() {
-        return opened ? ctx.sample_rate() : 48000;
+        return opened ? parsedRate : 48000;
     }
 
     public int channels() {
-        return opened ? Math.min(ctx.ch_layout().nb_channels(), 2) : 2;
+        return opened ? Math.min(parsedChannels, 2) : 2;
     }
 
     @Override

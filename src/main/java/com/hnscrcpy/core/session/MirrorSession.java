@@ -143,6 +143,10 @@ public final class MirrorSession implements AutoCloseable {
             var f = pump.latestFrame();
             if (f != null) {
                 mapper.setHorizontal(f.width() > f.height());
+                // 控制事件坐标空间跟随当前视频几何（旋转后 server 要求
+                // screenSize == 当前 videoSize，否则注入事件被丢弃）
+                connection.updateVideoGeometry(f.width() > f.height(),
+                        f.width(), f.height());
             }
         });
         // 自适应降采样：解码输出尺寸跟随视图（×2 超采样，封顶原生），

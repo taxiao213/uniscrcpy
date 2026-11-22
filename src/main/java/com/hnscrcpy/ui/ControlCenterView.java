@@ -94,6 +94,8 @@ public final class ControlCenterView {
     private final BiFunction<String, Platform, String> disconnectWireless;
     private final Consumer<String> onCloseSessions;
     private final Consumer<String> onFocusSessions;
+    private final Consumer<DeviceInfo> onPushFile;
+    private final Consumer<DeviceInfo> onInstallApk;
     private final SessionManager sessions;
     private final com.hnscrcpy.util.AppConfig config;
 
@@ -130,6 +132,8 @@ public final class ControlCenterView {
                              BiFunction<String, Platform, String> disconnectWireless,
                              Consumer<String> onCloseSessions,
                              Consumer<String> onFocusSessions,
+                             Consumer<DeviceInfo> onPushFile,
+                             Consumer<DeviceInfo> onInstallApk,
                              SessionManager sessions,
                              com.hnscrcpy.util.AppConfig config) {
         this.onDeviceSelected = onDeviceSelected;
@@ -137,6 +141,8 @@ public final class ControlCenterView {
         this.disconnectWireless = disconnectWireless;
         this.onCloseSessions = onCloseSessions;
         this.onFocusSessions = onFocusSessions;
+        this.onPushFile = onPushFile;
+        this.onInstallApk = onInstallApk;
         this.sessions = sessions;
         this.config = config;
 
@@ -473,12 +479,15 @@ public final class ControlCenterView {
             }
         }
         meta.getChildren().add(state);
-        DeviceCaps caps = capsFor(d.platform());
+        DeviceCaps caps = capsFor(d);
         if (d.unauthorized()) {
             meta.getChildren().add(label("请允许 USB 调试", "tag", "tag-warn"));
         } else {
             if (caps.audio()) {
                 meta.getChildren().add(label("音频 AAC", "tag"));
+            } else if (d.platform() == Platform.ANDROID && d.sdkInt() > 0) {
+                // 系统级限制：Android 10 及以下无音频捕获 API，如实标注
+                meta.getChildren().add(label("音频需 Android 11+", "tag", "tag-warn"));
             }
             if (!caps.multiOpen()) {
                 meta.getChildren().add(label("同设备单会话", "tag"));
@@ -582,6 +591,13 @@ public final class ControlCenterView {
             close.setOnAction(e -> onCloseSessions.accept(d.serial()));
             menu.getItems().addAll(focus, close);
         }
+        if (d.platform() == Platform.ANDROID && !d.unauthorized()) {
+            MenuItem push = menuItem("file", "推送文件…");
+            push.setOnAction(e -> onPushFile.accept(d));
+            MenuItem apk = menuItem("install", "安装 APK…");
+            apk.setOnAction(e -> onInstallApk.accept(d));
+            menu.getItems().addAll(push, apk);
+        }
         if (wireless) {
             MenuItem disc = menuItem("wifi", "断开无线连接");
             disc.setOnAction(e -> disconnectWireless.apply(d.serial(), d.platform()));
@@ -617,9 +633,10 @@ public final class ControlCenterView {
         return isWireless(d) ? "WLAN" : "USB";
     }
 
-    private DeviceCaps capsFor(Platform platform) {
-        return switch (platform) {
-            case ANDROID -> DeviceCaps.android();
+    /** 按设备实际能力取 caps（Android 按设备 SDK 门控音频，而非平台一刀切）。 */
+    private DeviceCaps capsFor(DeviceInfo d) {
+        return switch (d.platform()) {
+            case ANDROID -> DeviceCaps.android(d.sdkInt());
             case IOS -> DeviceCaps.iosViewOnly();
             default -> DeviceCaps.harmony();
         };
@@ -646,7 +663,7 @@ public final class ControlCenterView {
                 "badge", live ? "badge-live" : "badge-idle");
         HBox ops = new HBox(6);
         ops.setAlignment(Pos.CENTER_RIGHT);
-        boolean multiOpen = capsFor(d.platform()).multiOpen();
+        boolean multiOpen = capsFor(d).multiOpen();
         Button p;
         if (live && multiOpen) {
             p = primaryBtn("再开一窗", "plus");

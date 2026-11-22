@@ -42,6 +42,18 @@ class ScrcpyConnectionServerCommandTest {
     }
 
     @Test
+    void audioEnabledRequestsAacCodec() {
+        // scrcpy 3.x 默认 opus，客户端仅支持 AAC 解码 → 必须显式 audio_codec=aac
+        List<String> parts = ScrcpyConnection.serverCommand("/x", "3.3.4",
+                new VideoConfig(0, 8, 30, 2000, 1), "abcdef01", true, false);
+        assertThat(parts).contains("audio=true", "audio_codec=aac");
+        List<String> noAudio = ScrcpyConnection.serverCommand("/x", "3.3.4",
+                new VideoConfig(0, 8, 30, 2000, 1), "abcdef01", false, false);
+        assertThat(noAudio).contains("audio=false");
+        assertThat(noAudio).doesNotContain("audio_codec=aac");
+    }
+
+    @Test
     void audioGatedBySdk() {
         assertThat(ScrcpyConnection.audioSupported(30)).isTrue();
         assertThat(ScrcpyConnection.audioSupported(33)).isTrue();

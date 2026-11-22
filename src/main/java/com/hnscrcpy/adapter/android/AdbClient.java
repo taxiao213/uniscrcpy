@@ -207,6 +207,35 @@ public class AdbClient {
         return r.ok();
     }
 
+    /**
+     * 安装 APK（adb install -r 覆盖安装）。安装耗时随包体积，超时给足 300s。
+     * 返回 null = 成功；否则返回失败原因（adb 的 Failure 输出）。
+     */
+    public String installApk(String sn, Path apk) {
+        ProcessRunner.Result r = runner.run(List.of(adb.toString(), "-s", sn,
+                "install", "-r", apk.toString()), 300);
+        if (r.ok() && r.stdout().contains("Success")) {
+            log.info("adb install ok: {} -> {}", apk, sn);
+            return null;
+        }
+        String reason = r.output().isBlank() ? "exit=" + r.exitCode() : r.output().trim();
+        log.warn("adb install failed: {} -> {} : {}", apk, sn, reason);
+        return reason;
+    }
+
+    /**
+     * 推送任意文件到设备（shell 协议 push，目标一般为 /sdcard/Download/）。
+     * 返回 null = 成功；否则返回失败原因。
+     */
+    public String pushFile(String sn, Path local, String remotePath) {
+        boolean ok = push(sn, local, remotePath);
+        if (ok) {
+            log.info("adb push ok: {} -> {}:{}", local, sn, remotePath);
+            return null;
+        }
+        return "adb push 失败（详见应用日志）";
+    }
+
     public String shell(String sn, String command) {
         return shell(sn, command, 10);
     }

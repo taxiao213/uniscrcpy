@@ -68,9 +68,53 @@ public final class AndroidSmoke {
 
         var control = connection.control();
         int w = channel.width(), h = channel.height();
-        control.touchDown(w / 2, h / 2);
-        control.touchUp(w / 2, h / 2);
-        System.out.println("[6] 触摸注入 PASS（请观察手机屏幕中心是否有触摸反应）");
+        int[] scr = connection.screenSize(); // 物理分辨率（控制通道入参空间）
+        control.touchDown(scr[0] / 2, scr[1] / 2);
+        control.touchUp(scr[0] / 2, scr[1] / 2);
+        System.out.println("[6] 竖屏触摸注入 PASS（请观察手机屏幕中心是否有触摸反应）");
+
+        // ---- 旋转链路真机验证（修复②③回归）：
+        // 旋转 → 帧几何翻转 → updateVideoGeometry → 物理坐标映射到新视频空间。
+        // PASS 依据：旋转后流不断（能继续收帧）且映射坐标始终落在视频范围内。
+        int rotFrames = 0;
+        for (int pass = 1; pass <= 2; pass++) {
+            if (pass == 1) {
+                control.setRotationHorizontal();
+            } else {
+                control.setRotationVertical();
+            }
+            Thread.sleep(3500); // 等 server 重编码 + 首个关键帧
+            long dl = System.currentTimeMillis() + 4000;
+            boolean alive = false;
+            while (System.currentTimeMillis() < dl) {
+                long ptsFlags = in.readLong();
+                int size = in.readInt();
+                in.readNBytes(size);
+                if (!alive) {
+                    alive = true;
+                }
+                rotFrames++;
+                if (rotFrames >= 40) {
+                    break;
+                }
+            }
+            boolean landscape = pass == 1;
+            connection.updateVideoGeometry(landscape, landscape ? h : w, landscape ? w : h);
+            // 物理坐标：横屏时 x∈[0,physH] y∈[0,physW]（CoordinateMapper 同语义）
+            int px = landscape ? scr[1] / 2 : scr[0] / 2;
+            int py = landscape ? scr[0] / 2 : scr[1] / 2;
+            int[] mapped = ScrcpyConnection.toVideoCoords(px, py, landscape,
+                    landscape ? h : w, landscape ? w : h, scr[0], scr[1]);
+            boolean inRange = mapped[0] >= 0 && mapped[0] < (landscape ? h : w)
+                    && mapped[1] >= 0 && mapped[1] < (landscape ? w : h);
+            control.touchDown(px, py);
+            control.touchUp(px, py);
+            System.out.println("[" + (6 + pass) + "] 旋转" + (landscape ? "横屏" : "回竖屏")
+                    + ": 收帧=" + alive + " 映射(" + mapped[0] + "," + mapped[1]
+                    + ") 范围内=" + inRange + (inRange && alive ? " PASS" : " FAIL")
+                    + "（请观察手机屏幕中心触摸反应）");
+            rotFrames = 0;
+        }
 
         boolean fast = control.typeKeyChar('h') && control.typeKeyChar('i');
         connection.text().injectNow("你好，来自 hnscrcpy");

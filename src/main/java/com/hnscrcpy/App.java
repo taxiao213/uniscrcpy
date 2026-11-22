@@ -75,6 +75,8 @@ public class App extends Application {
     private ControlCenterView controlCenter;
     private AppConfig config;
     private com.hnscrcpy.adapter.harmony.HdcClient hdc;
+    /** Android adb 客户端（设备监视与文件推送/安装共用）。 */
+    private com.hnscrcpy.adapter.android.AdbClient androidAdb;
     private boolean noControl;
     private boolean autoConnectDone;
     /** 会话注册表（平台:序列号[:槽位] → 会话）。 */
@@ -101,6 +103,7 @@ public class App extends Application {
         controlCenter = new ControlCenterView(this::onDeviceSelected,
                 this::connectWireless, this::disconnectWireless,
                 this::closeSessionsOf, this::focusSessionsOf,
+                this::pushFileToDevice, this::installApkOnDevice,
                 sessions, config);
         controlCenter.applyConfig(config.bitRateMbps(), config.fps());
         controlCenter.setWirelessAddr(config.lastWirelessAddr());
@@ -117,8 +120,8 @@ public class App extends Application {
         harmonyMonitor = new DeviceMonitor(hdc, list -> onPlatformDevices(Platform.HARMONY, list));
         harmonyMonitor.start();
         try {
-            androidMonitor = new AdbDeviceMonitor(
-                    new AdbClient(AdbLocator.locate()),
+            androidAdb = new AdbClient(AdbLocator.locate());
+            androidMonitor = new AdbDeviceMonitor(androidAdb,
                     list -> onPlatformDevices(Platform.ANDROID, list));
             androidMonitor.start();
         } catch (IllegalStateException e) {
@@ -344,6 +347,52 @@ public class App extends Application {
     }
 
     /** 聚焦该设备的投屏窗口。 */
+    /** 推送文件到设备 /sdcard/Download/（控制中心 ⋯ 菜单 → 推送文件）。 */
+    private void pushFileToDevice(DeviceInfo device) {
+        javafx.stage.FileChooser fc = new javafx.stage.FileChooser();
+        fc.setTitle("选择要推送的文件");
+        java.io.File file = fc.showOpenDialog(null);
+        if (file == null) {
+            return;
+        }
+        String sn = device.serial();
+        UiLog.info("推送文件[" + sn + "]: " + file.getName() + " → /sdcard/Download/");
+        new Thread(() -> {
+            String err = androidAdb.pushFile(sn, file.toPath(), "/sdcard/Download/");
+            javafx.application.Platform.runLater(() -> {
+                if (err == null) {
+                    UiLog.info("推送完成[" + sn + "]: /sdcard/Download/" + file.getName());
+                } else {
+                    UiLog.warn("推送失败[" + sn + "]: " + err);
+                }
+            });
+        }, "push-file").start();
+    }
+
+    /** 安装 APK 到设备（控制中心 ⋯ 菜单 → 安装 APK）。 */
+    private void installApkOnDevice(DeviceInfo device) {
+        javafx.stage.FileChooser fc = new javafx.stage.FileChooser();
+        fc.setTitle("选择要安装的 APK");
+        fc.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter(
+                "Android 安装包", "*.apk"));
+        java.io.File file = fc.showOpenDialog(null);
+        if (file == null) {
+            return;
+        }
+        String sn = device.serial();
+        UiLog.info("安装 APK[" + sn + "]: " + file.getName() + "（安装过程可能需要一两分钟）");
+        new Thread(() -> {
+            String err = androidAdb.installApk(sn, file.toPath());
+            javafx.application.Platform.runLater(() -> {
+                if (err == null) {
+                    UiLog.info("安装成功[" + sn + "]: " + file.getName());
+                } else {
+                    UiLog.warn("安装失败[" + sn + "]: " + err);
+                }
+            });
+        }, "install-apk").start();
+    }
+
     private void focusSessionsOf(String serial) {
         MirrorWindow w = findWindow(serial);
         if (w != null) {

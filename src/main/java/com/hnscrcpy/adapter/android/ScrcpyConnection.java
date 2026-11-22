@@ -68,6 +68,9 @@ public final class ScrcpyConnection implements DeviceConnection {
     private volatile int height;
     private volatile int physicalW;
     private volatile int physicalH;
+    private volatile boolean videoLandscape;
+    private volatile int videoW;
+    private volatile int videoH;
     private String scidHex;
     private volatile boolean videoChannelOpen;
     private boolean tunnelForward;
@@ -111,6 +114,11 @@ public final class ScrcpyConnection implements DeviceConnection {
         args.add("video_bit_rate=" + (config.bitRateMbps() * 1_000_000L));
         args.add("max_fps=" + config.fps());
         args.add("audio=" + audioEnabled);
+        if (audioEnabled) {
+            // scrcpy 3.x 默认音频编码为 opus，客户端只有 AAC 解码器
+            // → 必须显式请求 aac（真机实锤：Pixel 5 返回 0x6f707573=opus 被拒）
+            args.add("audio_codec=aac");
+        }
         args.add("scid=" + scidHex);
         args.add("stay_awake=true");
         args.add("show_touches=true");
@@ -268,6 +276,11 @@ public final class ScrcpyConnection implements DeviceConnection {
         int[] phys = adb.screenSize(serial).orElse(new int[]{width, height});
         physicalW = phys[0];
         physicalH = phys[1];
+        // 控制事件坐标空间初始化为当前视频几何（此后由 MirrorSession.frameHook
+        // 在旋转时刷新；PositionMapper 要求发送 screenSize == 当前 videoSize）
+        videoLandscape = width > height;
+        videoW = width;
+        videoH = height;
 
         if (audioEnabled) {
             audioSocket = tunnelForward ? connectForwardLoop(hostPort) : serverSocket.accept();
@@ -411,7 +424,7 @@ public final class ScrcpyConnection implements DeviceConnection {
 
     @Override
     public DeviceCaps caps() {
-        return DeviceCaps.android();
+        return DeviceCaps.android(adb.sdkInt(serial));
     }
 
     @Override
@@ -508,6 +521,30 @@ public final class ScrcpyConnection implements DeviceConnection {
         return file;
     }
 
+    /**
+     * 解码帧几何更新（MirrorSession.frameHook 调用）：控制通道据此把物理坐标
+     * 缩放到当前视频空间——旋转后 videoSize 与物理尺寸的映射关系随之变化。
+     */
+    @Override
+    public void updateVideoGeometry(boolean landscape, int videoWidth, int videoHeight) {
+        videoLandscape = landscape;
+        videoW = videoWidth;
+        videoH = videoHeight;
+    }
+
+    /**
+     * 物理坐标 → 当前视频空间（纯函数，便于单测）：
+     * 竖屏 x∈[0,pw] y∈[0,ph]；横屏（设备旋转 90°）物理坐标轴互换，
+     * x∈[0,ph] y∈[0,pw] → 按当前视频宽高等比缩放。
+     */
+    static int[] toVideoCoords(int x, int y, boolean landscape,
+                               int vw, int vh, int pw, int ph) {
+        if (landscape) {
+            return new int[]{x * vw / ph, y * vh / pw};
+        }
+        return new int[]{x * vw / pw, y * vh / ph};
+    }
+
     /** 帧落盘（ScrcpyStream 帧循环调用；config 与帧都写）。 */
     void writeRecording(byte[] annexB) {
         FileOutputStream out = recordingStream;
@@ -549,22 +586,22 @@ public final class ScrcpyConnection implements DeviceConnection {
         }
 
         /**
-         * 坐标缩放：输入为物理分辨率坐标（CoordinateMapper 输出），发送前换算到
-         * 视频空间——server 的 PositionMapper 要求 screenSize 与 videoSize 完全一致，
-         * 不一致时注入事件被静默丢弃（官方 PositionMapper.map 实锤）。
+         * 物理坐标 → 当前视频空间。方向感知：
+         * 竖屏：x∈[0,physW] y∈[0,physH] → x∈[0,vw] y∈[0,vh]
+         * 横屏（设备旋转 90°）：物理坐标轴互换 → x∈[0,physH] y∈[0,physW]
+         * server 端 PositionMapper 要求 screenSize == 当前 videoSize，否则事件被丢弃
+         * （官方 PositionMapper.map 实锤——此前发送物理尺寸导致旋转后所有触摸失效）。
          */
-        private int scaleCoord(int value, int video, int physical) {
-            if (physical <= 0 || video == physical) {
-                return value;
-            }
-            return Math.round((float) value * video / physical);
+        private int[] toVideoCoords(int x, int y) {
+            return ScrcpyConnection.toVideoCoords(x, y, videoLandscape,
+                    videoW, videoH, physicalW, physicalH);
         }
 
         private void tap(int action, int x, int y, int pressure, int buttons) {
             try {
+                int[] c = toVideoCoords(x, y);
                 writer().writeInjectTouch(action, AndroidKeycodes.POINTER_ID_GENERIC,
-                        scaleCoord(x, width, physicalW), scaleCoord(y, height, physicalH),
-                        width, height, pressure, AndroidKeycodes.BUTTON_PRIMARY, buttons);
+                        c[0], c[1], videoW, videoH, pressure, AndroidKeycodes.BUTTON_PRIMARY, buttons);
             } catch (IOException e) {
                 throw new RuntimeException("touch inject failed: " + e.getMessage(), e);
             }
@@ -628,8 +665,8 @@ public final class ScrcpyConnection implements DeviceConnection {
             try {
                 // i16 fixed-point：[-16,16] 全量 → 编码值 = dir * 32767 / 16
                 int v = (int) Math.round((double) dir * 32767 / 16);
-                writer().writeInjectScroll(scaleCoord(x, width, physicalW),
-                        scaleCoord(y, height, physicalH), width, height, 0, v, 0);
+                int[] c = toVideoCoords(x, y);
+                writer().writeInjectScroll(c[0], c[1], videoW, videoH, 0, v, 0);
             } catch (IOException e) {
                 throw new RuntimeException("scroll inject failed: " + e.getMessage(), e);
             }
