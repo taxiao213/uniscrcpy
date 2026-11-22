@@ -39,6 +39,11 @@ public final class ScrcpyProtocol {
     /** 帧首字节：非关键帧。 */
     public static final int PACKET_TYPE_INTER_FRAME = 0x09;
 
+    /** 鼠标按钮名（与宿主 InputForwarder 的按钮标识一致）。 */
+    public static final String MOUSE_LEFT = "mouseLeft";
+    public static final String MOUSE_RIGHT = "mouseRight";
+    public static final String MOUSE_MIDDLE = "mouseMiddle";
+
     private static final int DEVICE_NAME_FIELD_LENGTH = 64;
 
     /**

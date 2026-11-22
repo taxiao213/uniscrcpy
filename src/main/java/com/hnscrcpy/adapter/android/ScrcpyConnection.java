@@ -66,6 +66,8 @@ public final class ScrcpyConnection implements DeviceConnection {
     private ControlMessageWriter controlWriter;
     private volatile int width;
     private volatile int height;
+    private volatile int physicalW;
+    private volatile int physicalH;
     private String scidHex;
     private volatile boolean videoChannelOpen;
     private boolean tunnelForward;
@@ -111,6 +113,7 @@ public final class ScrcpyConnection implements DeviceConnection {
         args.add("audio=" + audioEnabled);
         args.add("scid=" + scidHex);
         args.add("stay_awake=true");
+        args.add("show_touches=true");
         if (tunnelForward) {
             args.add("tunnel_forward=true");
         }
@@ -262,6 +265,9 @@ public final class ScrcpyConnection implements DeviceConnection {
         }
         width = info.width();
         height = info.height();
+        int[] phys = adb.screenSize(serial).orElse(new int[]{width, height});
+        physicalW = phys[0];
+        physicalH = phys[1];
 
         if (audioEnabled) {
             audioSocket = tunnelForward ? connectForwardLoop(hostPort) : serverSocket.accept();
@@ -542,10 +548,23 @@ public final class ScrcpyConnection implements DeviceConnection {
             }
         }
 
+        /**
+         * 坐标缩放：输入为物理分辨率坐标（CoordinateMapper 输出），发送前换算到
+         * 视频空间——server 的 PositionMapper 要求 screenSize 与 videoSize 完全一致，
+         * 不一致时注入事件被静默丢弃（官方 PositionMapper.map 实锤）。
+         */
+        private int scaleCoord(int value, int video, int physical) {
+            if (physical <= 0 || video == physical) {
+                return value;
+            }
+            return Math.round((float) value * video / physical);
+        }
+
         private void tap(int action, int x, int y, int pressure, int buttons) {
             try {
                 writer().writeInjectTouch(action, AndroidKeycodes.POINTER_ID_GENERIC,
-                        x, y, width, height, pressure, AndroidKeycodes.BUTTON_PRIMARY, buttons);
+                        scaleCoord(x, width, physicalW), scaleCoord(y, height, physicalH),
+                        width, height, pressure, AndroidKeycodes.BUTTON_PRIMARY, buttons);
             } catch (IOException e) {
                 throw new RuntimeException("touch inject failed: " + e.getMessage(), e);
             }
@@ -570,6 +589,15 @@ public final class ScrcpyConnection implements DeviceConnection {
 
         @Override
         public void mouseDown(String button, int x, int y) {
+            // scrcpy 官方惯例：右键=返回、中键=主页
+            if (ScrcpyProtocol.MOUSE_RIGHT.equals(button)) {
+                keyBack();
+                return;
+            }
+            if (ScrcpyProtocol.MOUSE_MIDDLE.equals(button)) {
+                keyHome();
+                return;
+            }
             tap(AndroidKeycodes.ACTION_DOWN, x, y, AndroidKeycodes.PRESSURE_FULL,
                     AndroidKeycodes.BUTTON_PRIMARY);
         }
@@ -600,7 +628,8 @@ public final class ScrcpyConnection implements DeviceConnection {
             try {
                 // i16 fixed-point：[-16,16] 全量 → 编码值 = dir * 32767 / 16
                 int v = (int) Math.round((double) dir * 32767 / 16);
-                writer().writeInjectScroll(x, y, width, height, 0, v, 0);
+                writer().writeInjectScroll(scaleCoord(x, width, physicalW),
+                        scaleCoord(y, height, physicalH), width, height, 0, v, 0);
             } catch (IOException e) {
                 throw new RuntimeException("scroll inject failed: " + e.getMessage(), e);
             }
