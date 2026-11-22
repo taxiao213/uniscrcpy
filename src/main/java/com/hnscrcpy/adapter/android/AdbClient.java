@@ -194,7 +194,7 @@ public class AdbClient {
         ProcessRunner.Result r = runner.run(List.of(adb.toString(), "-s", sn,
                 "push", local.toString(), remotePath), 60);
         if (!r.ok()) {
-            log.warn("adb push failed: {}", r.output());
+            log.warn("adb push failed (exit={}, timedOut={}): {}", r.exitCode(), r.timedOut(), r.output());
         }
         return r.ok();
     }

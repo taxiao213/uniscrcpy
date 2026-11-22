@@ -30,6 +30,18 @@ class ScrcpyConnectionServerCommandTest {
     }
 
     @Test
+    void uniqueRemotePathAvoidsStaleRootOwnedFile() {
+        // 真机踩坑：覆盖其他工具留下的 root 属主 /data/local/tmp/scrcpy-server.jar 会
+        // "remote couldn't create file: Permission denied" → 必须按 scid 唯一命名
+        String scid = "0a1b2c3d";
+        String remotePath = "/data/local/tmp/hnscrcpy-server-" + scid + ".jar";
+        List<String> parts = ScrcpyConnection.serverCommand(remotePath, "3.3.4",
+                new VideoConfig(720, 20, 60, 2000, 1), scid, false, false);
+        assertThat(parts.get(0)).startsWith("CLASSPATH=/data/local/tmp/hnscrcpy-server-0a1b2c3d.jar ");
+        assertThat(parts.get(0)).doesNotContain("scrcpy-server.jar");
+    }
+
+    @Test
     void audioGatedBySdk() {
         assertThat(ScrcpyConnection.audioSupported(30)).isTrue();
         assertThat(ScrcpyConnection.audioSupported(33)).isTrue();

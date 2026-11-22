@@ -48,7 +48,7 @@ import java.util.concurrent.TimeUnit;
 public final class ScrcpyConnection implements DeviceConnection {
 
     private static final Logger log = LoggerFactory.getLogger(ScrcpyConnection.class);
-    private static final String REMOTE_PATH = "/data/local/tmp/scrcpy-server.jar";
+    private static final String REMOTE_PATH_PREFIX = "/data/local/tmp/hnscrcpy-server-";
     private static final int[] FALLBACK_SCREEN = {1080, 2400};
     private static final int ACCEPT_TIMEOUT_MS = 15_000;
     private static final int FORWARD_CONNECT_RETRIES = 30;
@@ -143,8 +143,15 @@ public final class ScrcpyConnection implements DeviceConnection {
     private VideoChannel establishVideoOnce() throws IOException {
         closeVideoChannelQuietly();
         scidHex = String.format("%08x", new Random().nextInt());
+        // 唯一远端路径：/data/local/tmp 里可能存在其他工具留下的 root 属主 scrcpy-server.jar，
+        // 直接覆盖会 "remote couldn't create file: Permission denied"（真机踩坑，见 ANDROID_COMPAT.md）
+        String remotePath = REMOTE_PATH_PREFIX + scidHex + ".jar";
 
-        adb.push(serial, serverJar, REMOTE_PATH);
+        // push 失败必须报错（真实原因随异常上 UI），绝不能忽略——否则设备上会运行
+        // 陈旧/不匹配的 server jar，导致握手后立即 EOF、无限重连的假性"无法投屏"
+        if (!adb.push(serial, serverJar, remotePath)) {
+            throw new AdapterException("server 推送失败（/data/local/tmp 不可写？详见日志）");
+        }
 
         // 音频门控：Android 11（API 30）+ 才建音频通道（官方 AudioEncoder 同门槛）
         audioEnabled = adb.sdkInt(serial) >= 30;
@@ -170,7 +177,7 @@ public final class ScrcpyConnection implements DeviceConnection {
 
         // server 启动：adb shell 阻塞至 server 退出，放 daemon 线程不阻塞本流程；
         // 关闭链路靠 socket EOF 触发 server 自杀（cleanup=true 默认）
-        List<String> cmdParts = serverCommand(REMOTE_PATH, ScrcpyServerLocator.SERVER_VERSION,
+        List<String> cmdParts = serverCommand(remotePath, ScrcpyServerLocator.SERVER_VERSION,
                 config, scidHex, audioEnabled, tunnelForward);
         StringBuilder cmdSb = new StringBuilder();
         for (String part : cmdParts) {
@@ -249,6 +256,9 @@ public final class ScrcpyConnection implements DeviceConnection {
         if (scidHex != null) {
             adb.reverseRemove(serial, "scrcpy_" + scidHex);
             adb.forwardRemoveAll(serial);
+            // 清理本会话推送的 server jar（壳进程退出亦会自清，此处兜底）+ 全局残留
+            adb.shell(serial, "rm -f " + REMOTE_PATH_PREFIX + scidHex + ".jar");
+            adb.shell(serial, "rm -f /data/local/tmp/hnscrcpy-server-*.jar");
         }
     }
 
