@@ -58,6 +58,11 @@ public final class MirrorWindow {
     private DeviceAdapter adapter;
     /** 会话槽位（""=首会话；Android 多开 "#2"/"#3"…）。 */
     private String slot = "";
+    // 旋转窗口尺寸锚点：以打开时的窗口为竖屏基准，旋转时做绝对交换（非增量），
+    // 杜绝「增量 delta + 最小尺寸钳制」造成的宽度单调漂移（真机 bug：连点旋转越拉越宽）
+    private double rotateAnchorW;
+    private double rotateAnchorH;
+    private boolean windowLandscape;
 
     public void open(DeviceInfo device, VideoConfig config, boolean controlEnabled,
                      SessionManager sessions, DeviceAdapter adapter) {
@@ -137,6 +142,9 @@ public final class MirrorWindow {
         stage.setOnHidden(e -> closeSession());
         registerAccelerators(scene, toolbar);
         stage.show();
+        rotateAnchorW = stage.getWidth();
+        rotateAnchorH = stage.getHeight();
+        windowLandscape = false;
 
         Thread starter = new Thread(
                 () -> startSession(device, config, controlEnabled, renderer, view, scene),
@@ -287,16 +295,40 @@ public final class MirrorWindow {
                 sessionRef.mapper().setHorizontal(true);
             }
         });
-        // 窗口跟随旋转：按当前画面显示尺寸交换宽高，画面物理大小不变。
-        // 多出的空间只会分配给 screenHolder（唯一 hgrow），横竖切换后画面依然填满。
+        // 窗口跟随旋转：以锚点尺寸做绝对交换（短边受 stage 最小尺寸与屏幕可视区钳制），
+        // 画面由 ImageView letterbox 适配，窗口形状永不回写锚点 → 无累积漂移。
         javafx.application.Platform.runLater(() -> {
-            var b = sessionRef.getView().getLayoutBounds();
-            if (b.getWidth() > 0 && b.getHeight() > 0) {
-                double delta = b.getHeight() - b.getWidth();
-                stage.setWidth(stage.getWidth() + delta);
-                stage.setHeight(stage.getHeight() - delta);
-            }
+            windowLandscape = !windowLandscape;
+            var screen = javafx.stage.Screen.getPrimary().getVisualBounds();
+            double[] t = targetSize(windowLandscape, rotateAnchorW, rotateAnchorH,
+                    stage.getMinWidth(), stage.getMinHeight(),
+                    screen.getWidth(), screen.getHeight());
+            stage.setWidth(t[0]);
+            stage.setHeight(t[1]);
         });
+    }
+
+    /**
+     * 旋转目标窗口尺寸（纯函数便于单测）：竖屏锚点 ↔ 横屏交换，钳到
+     * stage 最小尺寸与屏幕可视区之内（屏幕 bounds 由 FX 线程调用方传入，0 表示不钳）。
+     */
+    static double[] targetSize(boolean landscape, double anchorW, double anchorH,
+                               double minW, double minH, double maxW, double maxH) {
+        double w = landscape ? anchorH : anchorW;
+        double h = landscape ? anchorW : anchorH;
+        if (minW > 0) {
+            w = Math.max(w, minW);
+        }
+        if (minH > 0) {
+            h = Math.max(h, minH);
+        }
+        if (maxW > 0) {
+            w = Math.min(w, maxW);
+        }
+        if (maxH > 0) {
+            h = Math.min(h, maxH);
+        }
+        return new double[]{w, h};
     }
 
     private void onPaste() {
