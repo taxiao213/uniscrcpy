@@ -44,6 +44,8 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
     private final AtomicReference<VideoFrame> latest = new AtomicReference<>();
     private final AtomicLong sequence = new AtomicLong();
     private final AtomicLong decodedCount = new AtomicLong();
+    private final AtomicLong consumedCount = new AtomicLong();
+    private final AtomicLong decodeFailedCount = new AtomicLong();
     private final AtomicLong droppedCount = new AtomicLong();
 
     private H264Decoder decoder;
@@ -161,6 +163,7 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
             if (chunk == null) {
                 continue;
             }
+            consumedCount.incrementAndGet();
             if (decoder == null) {
                 // 参数集一律以 extradata 注入（open 前生效，工作线程天然继承），
                 // 带内参数集包不再送解码器。首个参数集未到时 VCL 帧直接丢弃——
@@ -209,6 +212,7 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
                     ? decoder.decode(chunk, hint[0], hint[1])
                     : decoder.decode(chunk);
         } catch (RuntimeException e) {
+            decodeFailedCount.incrementAndGet();
             log.warn("decode failed: {}", e.toString());
             DiagnosticRegistry.record(serial, Type.DECODE_FAILURE, e.toString());
             return null;
@@ -236,6 +240,20 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
 
     public long decodedCount() {
         return decodedCount.get();
+    }
+
+    /**
+     * 已从流消费的包数（config/参数集/VCL 全计）。看门狗用：静态画面下
+     * 帧级多线程解码器（thread_count=4）只收 1 个 keyframe 时不输出帧
+     * （需 3-4 包延迟），「解码输出为 0」≠「流已死」。
+     */
+    public long consumedCount() {
+        return consumedCount.get();
+    }
+
+    /** 解码失败次数（看门狗判别「解码器坏了」与「静态画面无输出」）。 */
+    public long decodeFailedCount() {
+        return decodeFailedCount.get();
     }
 
     public long droppedCount() {

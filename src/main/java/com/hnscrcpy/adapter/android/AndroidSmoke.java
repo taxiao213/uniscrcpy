@@ -129,6 +129,25 @@ public final class AndroidSmoke {
         System.out.println("[9] 录屏: " + (rec != null ? "PASS " + rec : "SKIP/FAIL"));
 
         connection.close();
+        System.out.println("[10] 关闭连接（AacDecoder/H264 close 路径，av_freep 堆崩溃回归点）");
+
+        // 重开一次：close→reopen 循环是 GUI 重连的真实路径（曾在此触发 extradata
+        // javacpp 指针被 avcodec_free_context 释放 → SIGABRT 整个 JVM）
+        ScrcpyConnection connection2 = new ScrcpyConnection(sn,
+                new VideoConfig(0, 20, 60, 2000, 1));
+        var channel2 = connection2.establishVideo();
+        DataInputStream in2 = channel2.input();
+        int frames2 = 0;
+        long dl2 = System.currentTimeMillis() + 2000;
+        while (System.currentTimeMillis() < dl2) {
+            long ptsFlags = in2.readLong();
+            int size = in2.readInt();
+            in2.readNBytes(size);
+            frames2++;
+        }
+        connection2.close();
+        System.out.println("[11] 重开连接 PASS: " + frames2 + " 帧/2s + 关闭无崩溃");
+
         System.out.println("=== 烟测完成：视频=" + (framesOk ? "PASS" : "FAIL")
                 + "；注入/音频/录屏请按提示人工确认 ===");
         System.exit(0);

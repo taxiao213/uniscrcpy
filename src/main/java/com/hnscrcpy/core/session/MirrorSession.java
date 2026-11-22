@@ -396,6 +396,23 @@ public final class MirrorSession implements AutoCloseable {
         }
         silentTicks++;
         if (decoded == 0) {
+            // 流已喂入解码器（config/key 到达）且解码零失败：静态画面 + 帧级多线程
+            // 延迟（thread_count=4 需 3-4 包才吐首帧）导致输出为 0，不是流死——
+            // 只探活，探活成功就一直等（真机：锁屏静止画面曾触发 30s 循环重连）
+            if (pump.consumedCount() > 0 && pump.decodeFailedCount() == 0) {
+                if (!probeAlive()) {
+                    log.warn("stream fed ({} pkts) but no decoded output, probe dead -> reconnect",
+                            pump.consumedCount());
+                    DiagnosticRegistry.record(serial, Type.WATCHDOG_STALL,
+                            "已喂包 " + pump.consumedCount() + " 但零输出且探活失败");
+                    onStreamFailure(new StreamStalledException());
+                    return;
+                }
+                log.debug("stream fed ({} pkts) but no decoded output (static screen?), keep waiting",
+                        pump.consumedCount());
+                requestIdr();
+                return;
+            }
             if (System.currentTimeMillis() - streamStartedAtMs < STARTUP_GRACE_MS) {
                 log.debug("awaiting first frame ({}ms), requesting IDR",
                         System.currentTimeMillis() - streamStartedAtMs);

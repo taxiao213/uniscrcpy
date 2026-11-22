@@ -25,6 +25,7 @@ import static org.bytedeco.ffmpeg.global.avcodec.av_packet_unref;
 import static org.bytedeco.ffmpeg.global.avutil.AVERROR_EAGAIN;
 import static org.bytedeco.ffmpeg.global.avutil.AVERROR_EOF;
 import static org.bytedeco.ffmpeg.global.avutil.av_frame_alloc;
+import static org.bytedeco.ffmpeg.global.avutil.av_mallocz;
 import static org.bytedeco.ffmpeg.global.avutil.av_frame_unref;
 import static org.bytedeco.ffmpeg.global.avutil.av_free;
 
@@ -45,6 +46,8 @@ public final class AacDecoder implements AutoCloseable {
     private AVPacket packet;
     private AVFrame frame;
     private boolean opened;
+    /** ASC extradata 底层缓冲（av_mallocz 分配，所有权归 ctx，avcodec_free_context 释放）。 */
+    private BytePointer extradataRef;
     /** 自解析值（FFmpeg 7.1 对 raw AAC + extradata 不回填 ctx.sample_rate，实测 0）。 */
     private int parsedRate;
     private int parsedChannels;
@@ -57,9 +60,19 @@ public final class AacDecoder implements AutoCloseable {
         parsedRate = fmt[0];
         parsedChannels = fmt[1];
         ctx = avcodec_alloc_context3(avcodec_find_decoder(AV_CODEC_ID_AAC));
-        ctx.extradata(new BytePointer(asc));
-        ctx.extradata_size(asc.length);
         ctx.sample_rate(parsedRate); // 提示解码器（raw AAC 场景 FFmpeg 不自动回填）
+        if (asc != null && asc.length > 0) {
+            // extradata 必须 av_mallocz 分配（FFmpeg 要求尾部 64B 零填充；且
+            // avcodec_free_context 会对 extradata 调 av_free——给 JavaCPP
+            // Unsafe 分配的指针会在释放时 "POINTER_BEING_FREED_WAS_NOT_ALLOCATED"
+            // SIGABRT，真机实测崩掉整个 GUI。模式与 H264Decoder 一致）
+            byte[] padded = java.util.Arrays.copyOf(asc, asc.length + 64);
+            extradataRef = new BytePointer(av_mallocz(padded.length));
+            extradataRef.capacity(padded.length);
+            extradataRef.put(padded, 0, padded.length);
+            ctx.extradata(extradataRef);
+            ctx.extradata_size(asc.length);
+        }
         if (avcodec_open2(ctx, avcodec_find_decoder(AV_CODEC_ID_AAC),
                 (org.bytedeco.ffmpeg.avutil.AVDictionary) null) < 0) {
             throw new IllegalStateException("AAC decoder open failed");
@@ -172,9 +185,10 @@ public final class AacDecoder implements AutoCloseable {
             packet = null;
         }
         if (ctx != null) {
-            avcodec_free_context(ctx);
+            avcodec_free_context(ctx); // 同时 av_free 掉 extradata（不得自行释放）
             ctx = null;
         }
+        extradataRef = null;
         opened = false;
     }
 }
