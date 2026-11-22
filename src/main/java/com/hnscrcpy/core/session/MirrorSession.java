@@ -78,6 +78,8 @@ public final class MirrorSession implements AutoCloseable {
     private final Consumer<String> statusListener;
     private final ScheduledExecutorService reconnectScheduler;
     private final AtomicInteger reconnectAttempts = new AtomicInteger();
+    /** 设备 → 宿主剪贴板回调（MirrorWindow 注册；实现方线程调用，消费方自行切线程）。 */
+    private volatile java.util.function.Consumer<String> deviceClipboardSink;
     private final AtomicLong watchdogLastDecoded = new AtomicLong(-1);
     private final java.util.concurrent.atomic.AtomicBoolean reconnectPending =
             new java.util.concurrent.atomic.AtomicBoolean();
@@ -107,6 +109,13 @@ public final class MirrorSession implements AutoCloseable {
         this.statusListener = statusListener;
         this.serial = connection.serial();
         this.renderer = renderer;
+        // 设备剪贴板推送 → 转发给注册的消费者（MirrorWindow 置系统剪贴板）
+        connection.setClipboardSink(text -> {
+            var c = deviceClipboardSink;
+            if (c != null) {
+                c.accept(text);
+            }
+        });
         this.stream = connection.video();
         this.controller = connection.control();
         this.textInjector = connection.text();
@@ -270,6 +279,11 @@ public final class MirrorSession implements AutoCloseable {
     /** 平台能力矩阵（UI 按此裁剪功能入口）。 */
     public com.hnscrcpy.adapter.DeviceCaps caps() {
         return connection.caps();
+    }
+
+    /** 注册设备剪贴板推送回调（用户在手机上复制文本时触发，任意线程）。 */
+    public void onDeviceClipboard(java.util.function.Consumer<String> sink) {
+        this.deviceClipboardSink = sink;
     }
 
     /** 开始录屏（裸 Annex B；不支持的平台返回 false）。 */

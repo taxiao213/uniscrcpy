@@ -110,7 +110,26 @@ public final class KeyInputForwarder {
 
     /** 控制键：冲刷文本缓冲后按 uinput 键值注入（同一线程序列化，保证先文后键）。 */
     private void onPressed(KeyEvent e) {
-        if (e.isShortcutDown() || composing) {
+        if (e.isShortcutDown()) {
+            // ⌘C/Ctrl+C → COPY、⌘X → CUT：注入后 server 回读设备剪贴板推送到电脑
+            // （scrcpy MOD+c/x 语义）。其余组合键仍交给场景加速器
+            if (!composing && (e.getCode() == KeyCode.C || e.getCode() == KeyCode.X)) {
+                Runnable action = e.getCode() == KeyCode.C
+                        ? controller::keyCopy : controller::keyCut;
+                activityHook.run();
+                e.consume();
+                controlExecutor.execute(() -> {
+                    try {
+                        textInjector.flushSync();
+                        action.run();
+                    } catch (RuntimeException ex) {
+                        log.warn("copy/cut key forward failed: {}", ex.toString());
+                    }
+                });
+            }
+            return;
+        }
+        if (composing) {
             return; // 组词中的 Enter/退格属于输入法操作，不转发设备
         }
         KeyCode code = e.getCode();

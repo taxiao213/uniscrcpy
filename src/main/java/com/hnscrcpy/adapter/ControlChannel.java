@@ -67,6 +67,15 @@ public interface ControlChannel {
 
     void keyDpadRight();
 
+    // ---- 剪贴板语义键（COPY/CUT 注入后 server 会回推设备剪贴板内容） ----
+    /** 复制（Android: AKEYCODE_COPY；平台不支持时默认空实现）。 */
+    default void keyCopy() {
+    }
+
+    /** 剪切。 */
+    default void keyCut() {
+    }
+
     // ---- 旋转 ----
     /** 横屏（设备旋转 90°）。 */
     void setRotationHorizontal();

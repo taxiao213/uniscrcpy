@@ -326,6 +326,35 @@ class ScrcpyConnectionE2ETest {
             byte[] up = dev.readControl(32);
             assertThat(up[1]).isEqualTo((byte) 0x01); // ACTION_UP
             assertThat(up[25]).isEqualTo((byte) 0x00); // pressure=0
+
+            // 设备 → 宿主剪贴板推送：伪设备发 TYPE_CLIPBOARD 设备消息 → sink 收到
+            java.util.concurrent.BlockingQueue<String> clip =
+                    new java.util.concurrent.LinkedBlockingQueue<>();
+            conn.setClipboardSink(clip::add);
+            String copied = "手机上复制的文本";
+            byte[] textBytes = copied.getBytes(StandardCharsets.UTF_8);
+            dev.controlOut.write(0); // TYPE_CLIPBOARD
+            dev.controlOut.write((textBytes.length >> 24) & 0xFF);
+            dev.controlOut.write((textBytes.length >> 16) & 0xFF);
+            dev.controlOut.write((textBytes.length >> 8) & 0xFF);
+            dev.controlOut.write(textBytes.length & 0xFF);
+            dev.controlOut.write(textBytes);
+            dev.controlOut.flush();
+            assertThat(clip.poll(5, TimeUnit.SECONDS)).isEqualTo(copied);
+
+            // ACK 设备消息（宿主→设备 set-clipboard 确认）不触发 sink 且不断流
+            dev.controlOut.write(1);
+            dev.controlOut.write(0);
+            dev.controlOut.write(0);
+            dev.controlOut.write(0);
+            dev.controlOut.write(0);
+            dev.controlOut.flush();
+            conn.control().keyCopy();
+            byte[] copyKey = dev.readControl(16);
+            assertThat(copyKey[0]).isEqualTo((byte) 0x00); // INJECT_KEYCODE
+            // keycode=277 (AKEYCODE_COPY) BE → [4]=0x01 [5]=0x15
+            assertThat(copyKey[4]).isEqualTo((byte) 0x01);
+            assertThat(copyKey[5]).isEqualTo((byte) 0x15);
         } finally {
             conn.close();
             dev.close();

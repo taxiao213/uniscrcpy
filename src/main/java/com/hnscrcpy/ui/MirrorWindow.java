@@ -211,6 +211,8 @@ public final class MirrorWindow {
                             s.textInjector(), s.controlExecutor());
             keyForwarder.setActivityHook(s::noteInputActivity);
             keyForwarder.attach(scene);
+            // 设备复制 → 宿主剪贴板（scrcpy TYPE_CLIPBOARD 设备消息推送）
+            s.onDeviceClipboard(this::onDeviceClipboard);
             // IME（中文输入法）需要焦点节点实现 InputMethodRequests 才会向场景提交事件
             view.setFocusTraversable(true);
             view.setInputMethodRequests(new javafx.scene.input.InputMethodRequests() {
@@ -329,6 +331,22 @@ public final class MirrorWindow {
             h = Math.min(h, maxH);
         }
         return new double[]{w, h};
+    }
+
+    /** 设备剪贴板推送 → 置宿主系统剪贴板（可直接 ⌘V 粘贴）。实现方线程调用，切 FX。 */
+    private void onDeviceClipboard(String text) {
+        javafx.application.Platform.runLater(() -> {
+            if (text == null || text.isEmpty()) {
+                return;
+            }
+            var content = new javafx.scene.input.ClipboardContent();
+            content.putString(text);
+            javafx.scene.input.Clipboard.getSystemClipboard().setContent(content);
+            statusBar.setText("已同步设备剪贴板（" + text.length()
+                    + " 字符），可直接 ⌘V 粘贴");
+            com.hnscrcpy.ui.UiLog.info("[" + device.serial() + "] 设备剪贴板已同步到电脑（"
+                    + text.length() + " 字符）");
+        });
     }
 
     private void onPaste() {

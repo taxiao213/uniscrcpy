@@ -71,6 +71,10 @@ public final class ScrcpyConnection implements DeviceConnection {
     private volatile boolean videoLandscape;
     private volatile int videoW;
     private volatile int videoH;
+    /** 设备 → 宿主剪贴板推送回调（scrcpy TYPE_CLIPBOARD 设备消息）。 */
+    private volatile java.util.function.Consumer<String> clipboardSink;
+    /** 控制套接字设备消息读取线程（重连时重建）。 */
+    private volatile Thread deviceMsgReader;
     private String scidHex;
     private volatile boolean videoChannelOpen;
     private boolean tunnelForward;
@@ -122,6 +126,9 @@ public final class ScrcpyConnection implements DeviceConnection {
         args.add("scid=" + scidHex);
         args.add("stay_awake=true");
         args.add("show_touches=true");
+        // Android 10+ 注册系统剪贴板监听，设备复制即推送 TYPE_CLIPBOARD 设备消息；
+        // Android 9 走 COPY/CUT 键注入后 server 回读剪贴板的兜底路径
+        args.add("clipboard_autosync=true");
         if (tunnelForward) {
             args.add("tunnel_forward=true");
         }
@@ -292,6 +299,7 @@ public final class ScrcpyConnection implements DeviceConnection {
         controlSocket = tunnelForward ? connectForwardLoop(hostPort) : serverSocket.accept();
         controlSocket.setTcpNoDelay(true);
         controlWriter = new ControlMessageWriter(controlSocket.getOutputStream());
+        startDeviceMessageReader();
         videoChannelOpen = true;
         if (tunnelForward) {
             serverSocket.close(); // forward 模式不再需要监听
@@ -391,6 +399,7 @@ public final class ScrcpyConnection implements DeviceConnection {
         } catch (IOException e) {
             log.debug("server socket close failed: {}", e.toString());
         }
+        deviceMsgReader = null; // 套接字已关，读取线程读到 EOF 自行退出
         videoSocket = null;
         audioSocket = null;
         controlSocket = null;
@@ -408,6 +417,78 @@ public final class ScrcpyConnection implements DeviceConnection {
 
     private void closeVideoChannelQuietly() {
         closeVideoChannel();
+    }
+
+    /** scrcpy 设备消息类型（DeviceMessage.java v3.3.4）。 */
+    static final int DEVICE_MSG_TYPE_CLIPBOARD = 0;
+    static final int DEVICE_MSG_TYPE_ACK_CLIPBOARD = 1;
+    /** 剪贴板内容长度上限（防协议错乱后 OOM）。 */
+    static final int CLIPBOARD_MAX_LENGTH = 1 << 20;
+
+    /**
+     * 启动控制套接字设备消息读取线程：scrcpy server 会在此通道异步推送
+     * TYPE_CLIPBOARD（Android 10+ 剪贴板自动同步 / COPY/CUT 注入后回读）与
+     * TYPE_ACK_CLIPBOARD。重连时旧线程随旧套接字关闭自然退出。
+     */
+    private void startDeviceMessageReader() {
+        stopDeviceMessageReader();
+        Socket sock = controlSocket;
+        if (sock == null) {
+            return;
+        }
+        Thread t = new Thread(() -> {
+            try (DataInputStream in = new DataInputStream(
+                    new BufferedInputStream(sock.getInputStream()))) {
+                while (true) {
+                    int type = in.readUnsignedByte();
+                    if (type == DEVICE_MSG_TYPE_CLIPBOARD) {
+                        int len = in.readInt();
+                        if (len < 0 || len > CLIPBOARD_MAX_LENGTH) {
+                            log.warn("device clipboard length out of range: {}", len);
+                            break;
+                        }
+                        byte[] data = in.readNBytes(len);
+                        if (data.length < len) {
+                            break;
+                        }
+                        String text = new String(data, java.nio.charset.StandardCharsets.UTF_8);
+                        var sink = clipboardSink;
+                        if (sink != null && !text.isEmpty()) {
+                            try {
+                                sink.accept(text);
+                            } catch (RuntimeException e) {
+                                log.warn("clipboard sink failed: {}", e.toString());
+                            }
+                        }
+                    } else if (type == DEVICE_MSG_TYPE_ACK_CLIPBOARD) {
+                        in.readInt(); // seq（宿主→设备方向的确认；单向推送不关心）
+                    } else {
+                        log.warn("unknown device message type {}, reader stops", type);
+                        break; // 未知类型无法重同步
+                    }
+                }
+            } catch (java.io.EOFException | java.net.SocketException e) {
+                log.debug("device message reader exit: {}", e.toString());
+            } catch (IOException e) {
+                log.debug("device message reader error: {}", e.toString());
+            }
+        }, "scrcpy-device-msg-" + serial);
+        t.setDaemon(true);
+        deviceMsgReader = t;
+        t.start();
+    }
+
+    private void stopDeviceMessageReader() {
+        Thread t = deviceMsgReader;
+        deviceMsgReader = null;
+        if (t != null) {
+            t.interrupt();
+        }
+    }
+
+    @Override
+    public void setClipboardSink(java.util.function.Consumer<String> sink) {
+        this.clipboardSink = sink;
     }
 
     // ---- DeviceConnection ----
@@ -675,6 +756,17 @@ public final class ScrcpyConnection implements DeviceConnection {
         @Override
         public void mouseWheelStop(int x, int y) {
             // scrcpy 滚轮无 stop 语义（每次滚动独立事件），no-op
+        }
+
+        @Override
+        public void keyCopy() {
+            // server 收到 COPY 键注入后回读设备剪贴板并推送 TYPE_CLIPBOARD
+            tapKey(AndroidKeycodes.AKEYCODE_COPY, 0);
+        }
+
+        @Override
+        public void keyCut() {
+            tapKey(AndroidKeycodes.AKEYCODE_CUT, 0);
         }
 
         @Override

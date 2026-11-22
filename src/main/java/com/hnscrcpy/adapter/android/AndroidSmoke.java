@@ -66,6 +66,11 @@ public final class AndroidSmoke {
                 + " inter=" + inter + " 共 " + (bytes / 1024) + "KB");
         boolean framesOk = config >= 1 && key >= 1 && inter >= 30;
 
+        connection.setClipboardSink(text -> System.out.println("[剪贴板推送] "
+                + text.length() + " 字符: " + (text.length() > 40
+                        ? text.substring(0, 40) + "…" : text)));
+        System.out.println("[5b] 剪贴板监听已注册（现在在手机上复制任意文本，会在此打印推送）");
+
         var control = connection.control();
         int w = channel.width(), h = channel.height();
         int[] scr = connection.screenSize(); // 物理分辨率（控制通道入参空间）
@@ -118,6 +123,9 @@ public final class AndroidSmoke {
 
         boolean fast = control.typeKeyChar('h') && control.typeKeyChar('i');
         connection.text().injectNow("你好，来自 hnscrcpy");
+        // COPY 键注入 → server 回读设备剪贴板 → TYPE_CLIPBOARD 推送 → reader → sink 打印
+        control.keyCopy();
+        Thread.sleep(1200);
         System.out.println("[7] 键盘/文本注入: 快通道=" + (fast ? "PASS" : "FAIL（回退 INJECT_TEXT）")
                 + "；请观察焦点输入框");
 

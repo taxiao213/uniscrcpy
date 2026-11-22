@@ -60,6 +60,13 @@ public interface DeviceConnection extends AutoCloseable {
     default void updateVideoGeometry(boolean landscape, int videoWidth, int videoHeight) {
     }
 
+    /**
+     * 设备 → 宿主剪贴板推送回调（用户在手机上复制文本时触发）。
+     * sink 在实现方的后台线程调用，消费方自行切线程；置 null 停止推送。
+     */
+    default void setClipboardSink(java.util.function.Consumer<String> sink) {
+    }
+
     /** 释放连接与设备端资源；幂等。 */
     @Override
     void close();

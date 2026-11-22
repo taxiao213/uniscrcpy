@@ -42,6 +42,9 @@ public final class AndroidKeycodes {
     public static final int AKEYCODE_AT = 77;
     public static final int AKEYCODE_PLUS = 81;
     public static final int AKEYCODE_APP_SWITCH = 187; // 最近任务
+    public static final int AKEYCODE_COPY = 277;
+    public static final int AKEYCODE_CUT = 278;
+    public static final int AKEYCODE_PASTE = 279;
 
     // KeyEvent meta
     public static final int META_SHIFT_ON = 1;

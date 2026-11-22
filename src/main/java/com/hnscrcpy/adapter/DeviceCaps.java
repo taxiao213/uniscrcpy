@@ -41,7 +41,7 @@ public record DeviceCaps(boolean video, boolean audio, boolean touch, boolean ke
      */
     public static DeviceCaps android(int sdkInt) {
         boolean audio = sdkInt >= 30;
-        return new DeviceCaps(true, audio, true, true, true, true, false,
+        return new DeviceCaps(true, audio, true, true, true, true, true,
                 true, true, true, true);
     }
 

@@ -34,6 +34,9 @@ public final class HarmonyConnection implements DeviceConnection {
     private final TextInjector textInjector;
     private final int[] screenSize;
     private final String serial;
+    /** 粘贴板轮询器（设备 → 宿主剪贴板；hosScrcpy 1.0.20 无剪贴板 API，shell 兜底）。 */
+    private java.util.concurrent.ScheduledExecutorService clipboardPoller;
+    private volatile String lastClipboardHash = "";
 
     HarmonyConnection(String sn, VideoConfig config) {
         Path jar = HosScrcpyLocator.locate()
@@ -103,8 +106,55 @@ public final class HarmonyConnection implements DeviceConnection {
         return screenSize;
     }
 
+    /**
+     * 设备 → 宿主剪贴板（轮询兜底）：hosScrcpy 1.0.20-beta 无剪贴板 API，
+     * 也没有剪贴板变更事件 → 借 {@code executeShellCommand} 读系统粘贴板服务，
+     * 每 2s 比对内容变化推送。hidumper 输出格式待鸿蒙真机标定——解析不出文本时
+     * 静默降级（不会误推垃圾）；标定后调 {@link HarmonyClipboard#parsePasteboardText}。
+     */
+    @Override
+    public void setClipboardSink(java.util.function.Consumer<String> sink) {
+        stopClipboardPoller();
+        if (sink == null) {
+            return;
+        }
+        lastClipboardHash = "";
+        clipboardPoller = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "harmony-clipboard-" + serial);
+            t.setDaemon(true);
+            return t;
+        });
+        clipboardPoller.scheduleWithFixedDelay(() -> {
+            try {
+                String dump = bridge.executeShellCommand(
+                        HarmonyClipboard.DUMP_COMMAND, 5);
+                String text = HarmonyClipboard.parsePasteboardText(dump);
+                if (text == null || text.isEmpty()) {
+                    return;
+                }
+                String hash = Integer.toHexString(text.hashCode()) + ":" + text.length();
+                if (hash.equals(lastClipboardHash)) {
+                    return;
+                }
+                lastClipboardHash = hash;
+                log.info("device clipboard changed ({} chars)", text.length());
+                sink.accept(text);
+            } catch (RuntimeException e) {
+                log.debug("clipboard poll failed: {}", e.toString());
+            }
+        }, 1, 2, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    private void stopClipboardPoller() {
+        if (clipboardPoller != null) {
+            clipboardPoller.shutdownNow();
+            clipboardPoller = null;
+        }
+    }
+
     @Override
     public void close() {
+        stopClipboardPoller();
         bridge.close();
     }
 }
