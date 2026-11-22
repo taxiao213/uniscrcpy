@@ -73,9 +73,10 @@ class ScrcpyStreamFrameTest {
         ScrcpyStream.frameLoop(new DataInputStream(new ByteArrayInputStream(out.toByteArray())),
                 sink, () -> true, recorded::add);
         assertThat(sink.ready).isTrue();
-        assertThat(sink.frames).hasSize(2);
-        assertThat(sink.frames.get(0)).containsExactly(1, 2, 3, 4, 5, 6); // config+key 拼接
-        assertThat(sink.frames.get(1)).containsExactly(7, 8);
+        assertThat(sink.frames).hasSize(3); // 逐包透传（config AU 独立下发）
+        assertThat(sink.frames.get(0)).containsExactly(1, 2, 3);
+        assertThat(sink.frames.get(1)).containsExactly(4, 5, 6);
+        assertThat(sink.frames.get(2)).containsExactly(7, 8);
         assertThat(sink.ended).isTrue(); // EOF = 对端关闭
         assertThat(sink.error).isNull();
         assertThat(recorded).hasSize(3); // 录屏钩子收到全部包（config 单独落盘）

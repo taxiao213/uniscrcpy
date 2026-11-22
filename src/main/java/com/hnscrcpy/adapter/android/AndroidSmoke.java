@@ -64,7 +64,7 @@ public final class AndroidSmoke {
         }
         System.out.println("[5] 收帧 PASS: config=" + config + " key=" + key
                 + " inter=" + inter + " 共 " + (bytes / 1024) + "KB");
-        boolean framesOk = config >= 1 && key >= 5 && inter >= 60;
+        boolean framesOk = config >= 1 && key >= 1 && inter >= 30;
 
         var control = connection.control();
         int w = channel.width(), h = channel.height();

@@ -5,10 +5,12 @@ import com.hnscrcpy.util.ProcessRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 /**
  * adb 子进程封装（对标 adapter.harmony.HdcClient）。
@@ -26,6 +28,12 @@ public class AdbClient {
     /** 可注入的命令执行口（测试用桩替换）。 */
     public interface CommandRunner {
         ProcessRunner.Result run(List<String> command, long timeoutSec);
+
+        /** 携带 stdin 数据执行（sync push 被拒时的 shell 通道兜底）。 */
+        default ProcessRunner.Result runWithStdin(List<String> command, byte[] stdinBytes,
+                                                  long timeoutSec) {
+            return ProcessRunner.runWithStdin(command, stdinBytes, timeoutSec, TimeUnit.SECONDS);
+        }
     }
 
     private final Path adb;
@@ -201,6 +209,99 @@ public class AdbClient {
 
     public String shell(String sn, String command) {
         return shell(sn, command, 10);
+    }
+
+    private List<String> shellCmd(String sn, String deviceCommand) {
+        return List.of(adb.toString(), "-s", sn, "shell", deviceCommand);
+    }
+
+    /**
+     * sync push 被设备拒绝时的兜底：base64 分块经 shell 通道写入
+     * （绕过 adbd sync 协议——部分定制 ROM 的 sepolicy 拒绝 sync create）。
+     * 完成后按 wc -c 校验大小。
+     */
+    /**
+     * shell 通道推送兜底：stdin 管道 `adb shell cat &gt; file`，绕过 adbd sync 协议，
+     * 无命令行长度限制（91KB 一次到位），完成后按 wc -c 校验大小。
+     */
+    /**
+     * 探针：stdin-cat 写入 + wc -c 校验，返回校验结果字符串（"2"=成功）。
+     */
+    public String probeStdinWrite(String sn, String remotePath, byte[] data) {
+        ProcessRunner.Result r = runner.runWithStdin(shellCmd(sn,
+                "cat > '" + remotePath + "'"), data, 10);
+        if (!r.ok()) {
+            return "写入失败 exit=" + r.exitCode() + " err=" + r.output();
+        }
+        return runner.run(shellCmd(sn, "wc -c < '" + remotePath + "'"), 5).stdout().trim();
+    }
+
+    /**
+     * su 通道推送（Magisk root 设备）：部分定制 ROM 的 sepolicy 拒绝 shell 用户
+     * 在 /data/local/tmp 创建文件（sync 与 shell 重定向均被拒），但 su（uid=0，
+     * magisk context）不受限。要求 Magisk 对 shell 放行 su。
+     */
+    /** 本地文件 MD5（与设备端 su md5sum 比对用）。 */
+    public String md5sumLocal(Path file) throws Exception {
+        var md = java.security.MessageDigest.getInstance("MD5");
+        try (var in = java.nio.file.Files.newInputStream(file)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                md.update(buf, 0, n);
+            }
+        }
+        var hex = new StringBuilder();
+        for (byte b : md.digest()) {
+            hex.append(String.format("%02x", b));
+        }
+        return hex.toString();
+    }
+
+    public boolean pushViaSu(String sn, Path local, String remotePath) {
+        try {
+            byte[] data = java.nio.file.Files.readAllBytes(local);
+            ProcessRunner.Result r = runner.runWithStdin(shellCmd(sn,
+                    "su -c 'cat > '" + remotePath + "''"), data, 60);
+            if (!r.ok()) {
+                log.warn("pushViaSu failed (exit={}, timedOut={}): {}",
+                        r.exitCode(), r.timedOut(), r.output());
+                return false;
+            }
+            ProcessRunner.Result size = runner.run(shellCmd(sn,
+                    "su -c 'wc -c < \"" + remotePath + "\"'"), 15);
+            boolean ok = size.ok() && size.stdout().trim().equals(String.valueOf(data.length));
+            if (!ok) {
+                log.warn("pushViaSu size mismatch: expect={} got={}", data.length, size.stdout());
+            }
+            return ok;
+        } catch (IOException e) {
+            log.warn("pushViaSu read local failed: {}", e.toString());
+            return false;
+        }
+    }
+
+    public boolean pushViaShell(String sn, Path local, String remotePath) {
+        try {
+            byte[] data = java.nio.file.Files.readAllBytes(local);
+            ProcessRunner.Result r = runner.runWithStdin(shellCmd(sn,
+                    "cat > '" + remotePath + "'"), data, 60);
+            if (!r.ok()) {
+                log.warn("pushViaStdin failed (exit={}, timedOut={}): {}",
+                        r.exitCode(), r.timedOut(), r.output());
+                return false;
+            }
+            ProcessRunner.Result size = runner.run(shellCmd(sn,
+                    "wc -c < '" + remotePath + "'"), 15);
+            boolean ok = size.ok() && size.stdout().trim().equals(String.valueOf(data.length));
+            if (!ok) {
+                log.warn("pushViaStdin size mismatch: expect={} got={}", data.length, size.stdout());
+            }
+            return ok;
+        } catch (IOException e) {
+            log.warn("pushViaStdin read local failed: {}", e.toString());
+            return false;
+        }
     }
 
     public String shell(String sn, String command, long timeoutSec) {

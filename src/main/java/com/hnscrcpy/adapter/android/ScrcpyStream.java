@@ -106,9 +106,11 @@ public final class ScrcpyStream implements StreamProvider {
     static void frameLoop(DataInputStream in, FrameSink sink,
                           java.util.function.BooleanSupplier running,
                           java.util.function.Consumer<byte[]> recorder) throws IOException {
-        byte[] pendingConfig = null;
         try {
-            boolean first = true;
+            // 每包独立下发（对齐鸿蒙管线语义）：config 包（SPS/PPS）先行为解码器提供参数，
+            // 后续 IDR/inter 帧凭已存参数解码。合并成一个 AU 反而会让 DecoderPump 的
+            // isParameterSets 判定失效（含 VCL 的包不被当作参数集）导致解码器永不创建。
+            boolean firstFrame = true;
             while (running.getAsBoolean()) {
                 long ptsAndFlags = in.readLong();
                 int size = in.readInt();
@@ -119,33 +121,15 @@ public final class ScrcpyStream implements StreamProvider {
                 if (data.length < size) {
                     throw new IOException("frame truncated");
                 }
-                boolean config = (ptsAndFlags & PACKET_FLAG_CONFIG) != 0;
-                boolean keyFrame = (ptsAndFlags & PACKET_FLAG_KEY_FRAME) != 0;
                 recorder.accept(data);
-                if (config) {
-                    pendingConfig = data;
-                    continue;
-                }
-                if (first) {
+                if (firstFrame) {
                     sink.onStreamReady();
-                    first = false;
+                    firstFrame = false;
                 }
-                if (keyFrame && pendingConfig != null) {
-                    byte[] joined = new byte[pendingConfig.length + data.length];
-                    System.arraycopy(pendingConfig, 0, joined, 0, pendingConfig.length);
-                    System.arraycopy(data, 0, joined, pendingConfig.length, data.length);
-                    sink.onH264Frame(joined);
-                    pendingConfig = null;
-                } else {
-                    sink.onH264Frame(data);
-                }
+                sink.onH264Frame(data);
             }
         } catch (java.io.EOFException e) {
             sink.onStreamEnded(); // 对端关闭
-        } finally {
-            if (pendingConfig != null) {
-                // 录屏场景：残留 config 已单独落盘，无需处理
-            }
         }
     }
 }

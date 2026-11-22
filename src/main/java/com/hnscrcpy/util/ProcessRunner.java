@@ -47,6 +47,48 @@ public final class ProcessRunner {
         }
     }
 
+    /** 携带 stdin 数据执行（供 adb shell cat > file 之类的管道推送用）。 */
+    public static Result runWithStdin(List<String> command, byte[] stdinBytes,
+                                      long timeout, TimeUnit unit) {
+        long start = System.currentTimeMillis();
+        String cmdLine = String.join(" ", command);
+        log.debug("exec(stdin {}B): {}", stdinBytes == null ? 0 : stdinBytes.length, cmdLine);
+        Process process = null;
+        try {
+            process = new ProcessBuilder(command).start();
+            Process p = process;
+            Future<String> outFuture = GOBBLERS.submit(() -> readAll(p.getInputStream()));
+            Future<String> errFuture = GOBBLERS.submit(() -> readAll(p.getErrorStream()));
+            if (stdinBytes != null && stdinBytes.length > 0) {
+                try (var os = process.getOutputStream()) {
+                    os.write(stdinBytes);
+                    os.flush();
+                }
+            } else {
+                process.getOutputStream().close();
+            }
+            boolean finished = process.waitFor(timeout, unit);
+            long duration = System.currentTimeMillis() - start;
+            if (!finished) {
+                process.destroyForcibly();
+                log.warn("exec timeout ({} {}): {}", timeout, unit, cmdLine);
+                return new Result(-1, "", "", true, duration);
+            }
+            String stdout = getQuietly(outFuture);
+            String stderr = getQuietly(errFuture);
+            return new Result(process.exitValue(), stdout, stderr, false, duration);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            if (process != null) {
+                process.destroyForcibly();
+            }
+            return new Result(-1, "", "interrupted", true, System.currentTimeMillis() - start);
+        } catch (Exception e) {
+            log.warn("exec failed: {} -> {}", cmdLine, e.toString());
+            return new Result(-1, "", String.valueOf(e), false, System.currentTimeMillis() - start);
+        }
+    }
+
     public static Result run(List<String> command, long timeout, TimeUnit unit) {
         long start = System.currentTimeMillis();
         String cmdLine = String.join(" ", command);

@@ -85,7 +85,10 @@ public final class ScrcpyConnection implements DeviceConnection {
         this.adb = adbClient;
         this.serial = sn;
         this.config = config;
+        this.runner = (cmd, t) -> com.hnscrcpy.util.ProcessRunner.run(cmd, t, java.util.concurrent.TimeUnit.SECONDS);
     }
+
+    private final AdbClient.CommandRunner runner;
 
     /** 音频能力门槛（官方 AudioEncoder 同款：API 30 / Android 11）。 */
     static boolean audioSupported(int sdkInt) {
@@ -126,12 +129,16 @@ public final class ScrcpyConnection implements DeviceConnection {
     VideoChannel establishVideo() throws IOException {
         RuntimeException last = null;
         for (int attempt = 1; attempt <= HANDSHAKE_MAX_ATTEMPTS; attempt++) {
+            // scid 清掉最高位：server 用 parseInt(value, 16) 解析，≥0x80000000 的
+            // 无符号 hex 会溢出 int 抛 NumberFormatException（真机 Android 9 实锤）
+            scidHex = String.format("%08x", new Random().nextInt() & 0x7FFFFFFF);
             try {
                 return establishVideoOnce();
             } catch (IOException | RuntimeException e) {
                 last = e instanceof RuntimeException re ? re : new RuntimeException(e);
                 if (attempt < HANDSHAKE_MAX_ATTEMPTS) {
-                    log.warn("handshake attempt {} failed ({}), restarting server", attempt, e.toString());
+                    log.warn("handshake attempt {} failed ({}), capturing server output", attempt, e.toString());
+                    captureServerOutput();
                     teardownTunnel();
                     closeVideoChannelQuietly();
                 }
@@ -140,18 +147,70 @@ public final class ScrcpyConnection implements DeviceConnection {
         throw last;
     }
 
+    /** 失败时前台运行 server 8s 抓真实报错 + jar md5 比对 + logcat 崩溃记录。 */
+    private void captureServerOutput() {
+        try {
+            List<String> cmd = new ArrayList<>(serverCommand("/sdcard/hnscrcpy-server.jar", ScrcpyServerLocator.SERVER_VERSION,
+                    config, scidHex, audioEnabled, tunnelForward));
+            cmd.add(0, adb.adbPath().toString());
+            cmd.add(1, "-s");
+            cmd.add(2, serial);
+            cmd.add(3, "shell");
+            cmd.add(cmd.size() - 1, "2>&1");
+            var r = runner.run(cmd, 8);
+            log.warn("server process output: exit={} out={}", r.exitCode(),
+                    r.output().isBlank() ? "(empty)" : r.output().replace("\n", " | "));
+        } catch (RuntimeException ex) {
+            log.debug("server output capture failed: {}", ex.toString());
+        }
+        try {
+            String localMd5 = adb.md5sumLocal(serverJar);
+            String remoteMd5 = adb.shell(serial, "su -c md5sum /sdcard/hnscrcpy-server.jar", 10)
+                    .split("\\s+")[0].trim();
+            log.warn("server jar md5: local={} remote={} {}", localMd5, remoteMd5,
+                    localMd5.equals(remoteMd5) ? "MATCH" : "MISMATCH!");
+        } catch (Exception e) {
+            log.debug("md5 check failed: {}", e.toString());
+        }
+        try {
+            var lc = com.hnscrcpy.util.ProcessRunner.run(List.of(adb.adbPath().toString(),
+                    "-s", serial, "logcat", "-d", "-t", "400"), 15, java.util.concurrent.TimeUnit.SECONDS);
+            for (String line : lc.stdout().split("\n")) {
+                String low = line.toLowerCase();
+                if (low.contains("scrcpy") || low.contains("app_process") || low.contains("sigabrt")
+                        || low.contains("fatal") || low.contains("abort")) {
+                    log.warn("logcat: {}", line.trim());
+                }
+            }
+        } catch (RuntimeException e) {
+            log.debug("logcat capture failed: {}", e.toString());
+        }
+    }
+
     private VideoChannel establishVideoOnce() throws IOException {
         closeVideoChannelQuietly();
-        scidHex = String.format("%08x", new Random().nextInt());
-        // 唯一远端路径：/data/local/tmp 里可能存在其他工具留下的 root 属主 scrcpy-server.jar，
-        // 直接覆盖会 "remote couldn't create file: Permission denied"（真机踩坑，见 ANDROID_COMPAT.md）
-        String remotePath = REMOTE_PATH_PREFIX + scidHex + ".jar";
-
-        // push 失败必须报错（真实原因随异常上 UI），绝不能忽略——否则设备上会运行
-        // 陈旧/不匹配的 server jar，导致握手后立即 EOF、无限重连的假性"无法投屏"
-        if (!adb.push(serial, serverJar, remotePath)) {
-            throw new AdapterException("server 推送失败（/data/local/tmp 不可写？详见日志）");
+        if (scidHex == null) {
+            scidHex = String.format("%08x", new Random().nextInt());
         }
+
+        // 推送候选（此 ROM 的 /data/local/tmp 对 shell 创建被 sepolicy 拒绝，
+        // /sdcard 走 FUSE+sdcard_rw 通道）：优先 sync 到 /sdcard，逐级回退
+        String remotePath = "/sdcard/hnscrcpy-server.jar";
+        boolean pushed = adb.push(serial, serverJar, remotePath);
+        if (!pushed) {
+            remotePath = "/data/local/tmp/hnscrcpy-server-" + scidHex + ".jar";
+            pushed = adb.push(serial, serverJar, remotePath);
+        }
+        if (!pushed) {
+            pushed = adb.pushViaShell(serial, serverJar, remotePath);
+        }
+        if (!pushed) {
+            pushed = adb.pushViaSu(serial, serverJar, remotePath);
+        }
+        if (!pushed) {
+            throw new AdapterException("server 推送失败（全部通道）: " + diagnosePush(serial, remotePath));
+        }
+        log.info("server jar at {}", remotePath);
 
         // 音频门控：Android 11（API 30）+ 才建音频通道（官方 AudioEncoder 同门槛）
         audioEnabled = adb.sdkInt(serial) >= 30;
@@ -229,6 +288,30 @@ public final class ScrcpyConnection implements DeviceConnection {
         } catch (IOException e) {
             return 27183 + new Random().nextInt(1000);
         }
+    }
+
+    /** push 失败时的设备侧诊断：当前用户、目录权限、实际写入测试（结果进异常消息）。 */
+    private String diagnosePush(String sn, String remotePath) {
+        var sb = new StringBuilder();
+        try {
+            sb.append("id=").append(adb.shell(sn, "id", 5).trim()).append(" | ");
+            sb.append("tmp权限=").append(adb.shell(sn, "ls -ld /data/local/tmp", 5).trim()).append(" | ");
+            String touch = adb.shell(sn, "touch /data/local/tmp/.hnscrcpy-probe 2>&1", 5).trim();
+            sb.append("写入测试=").append(touch.isEmpty() ? "OK" : touch).append(" | ");
+            adb.shell(sn, "rm -f /data/local/tmp/.hnscrcpy-probe", 5);
+            sb.append("磁盘=").append(adb.shell(sn, "df -h /data | tail -1", 5).trim()).append(" | ");
+            sb.append("目标文件=").append(adb.shell(sn, "ls -la /sdcard/hnscrcpy-server.jar /data/local/tmp/hnscrcpy-server-* 2>&1", 5).trim()).append(" | ");
+            // 逐写入通道探针：定位真正可用的传输方式
+            sb.append("stdin-cat=").append(adb.probeStdinWrite(sn,
+                    "/data/local/tmp/.hnscrcpy-probe2", "hi".getBytes())).append(" | ");
+            String b64 = java.util.Base64.getEncoder().encodeToString("hi".getBytes());
+            sb.append("base64写=").append(adb.shell(sn,
+                    "echo " + b64 + " | base64 -d > /data/local/tmp/.hnscrcpy-probe3 2>&1; wc -c < /data/local/tmp/.hnscrcpy-probe3 2>&1", 5).trim()).append(" | ");
+            sb.append("su=").append(adb.shell(sn, "su -c id 2>&1 | head -1", 5).trim());
+        } catch (RuntimeException e) {
+            sb.append("诊断失败: ").append(e.getMessage());
+        }
+        return sb.toString();
     }
 
     /** forward 模式：宿主主动连接（30×100ms 循环，对齐 QtScrcpy MAX_CONNECT_COUNT）。 */
