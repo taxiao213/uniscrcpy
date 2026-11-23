@@ -15,6 +15,7 @@ package com.hnscrcpy.adapter;
  * @param filePush       文件推送
  * @param installApp     应用安装（Android=APK）
  * @param multiOpen      同设备多开
+ * @param displayPower   熄屏投屏（SET_DISPLAY_POWER；scrcpy 控制通道专有）
  *
  * @Author: taxiao
  * Github: https://github.com/taxiao213
@@ -22,15 +23,15 @@ package com.hnscrcpy.adapter;
 public record DeviceCaps(boolean video, boolean audio, boolean touch, boolean keys,
                          boolean text, boolean clipboardTo, boolean clipboardFrom,
                          boolean record, boolean filePush, boolean installApp,
-                         boolean multiOpen) {
+                         boolean multiOpen, boolean displayPower) {
 
-    /** HarmonyOS（hosScrcpy）：无音频/录屏/推送/安装；剪贴板单向；同设备多开待真机验证。 */
+    /** HarmonyOS（hosScrcpy）：无音频/录屏/推送/安装/熄屏；剪贴板单向；同设备多开待真机验证。 */
     public static DeviceCaps harmony() {
         return new DeviceCaps(true, false, true, true, true, true, false,
-                false, false, false, false);
+                false, false, false, false, false);
     }
 
-    /** Android（scrcpy）：全能力；音频/录屏/推送/安装/剪贴板双向/同设备多开（scid）。 */
+    /** Android（scrcpy）：全能力；音频/录屏/推送/安装/剪贴板双向/同设备多开（scid）/熄屏投屏。 */
     public static DeviceCaps android() {
         return android(Integer.MAX_VALUE); // SDK 未知时按支持处理
     }
@@ -42,12 +43,12 @@ public record DeviceCaps(boolean video, boolean audio, boolean touch, boolean ke
     public static DeviceCaps android(int sdkInt) {
         boolean audio = sdkInt >= 30;
         return new DeviceCaps(true, audio, true, true, true, true, true,
-                true, true, true, true);
+                true, true, true, true, true);
     }
 
     /** iOS（预留，AirPlay 只读投屏起步）：仅观看。 */
     public static DeviceCaps iosViewOnly() {
         return new DeviceCaps(true, true, false, false, false, false, false,
-                false, false, false, false);
+                false, false, false, false, false);
     }
 }

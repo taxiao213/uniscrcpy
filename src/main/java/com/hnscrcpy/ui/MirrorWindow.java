@@ -105,7 +105,8 @@ public final class MirrorWindow {
         view.fitWidthProperty().bind(screenHolder.widthProperty());
         view.fitHeightProperty().bind(screenHolder.heightProperty());
 
-        this.toolbar = new SideToolbar(buildActions());
+        // 工具条按设备能力矩阵裁剪（会话异步建立前就要定 UI：不可用的功能不出现）
+        this.toolbar = new SideToolbar(buildActions(), capsFor(device));
         SideToolbar toolbar = this.toolbar;
         StackPane toolbarHolder = new StackPane(toolbar);
         toolbarHolder.setPadding(new Insets(2, 18, 2, 0));
@@ -288,6 +289,15 @@ public final class MirrorWindow {
 
     private static String linkType(DeviceInfo d) {
         return d.serial().matches("\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+") ? "WLAN" : "USB";
+    }
+
+    /** 会话建立前按设备平台/SDK 取能力矩阵（与 ControlCenterView.capsFor 同语义）。 */
+    private static com.hnscrcpy.adapter.DeviceCaps capsFor(DeviceInfo d) {
+        return switch (d.platform()) {
+            case ANDROID -> com.hnscrcpy.adapter.DeviceCaps.android(d.sdkInt());
+            case IOS -> com.hnscrcpy.adapter.DeviceCaps.iosViewOnly();
+            default -> com.hnscrcpy.adapter.DeviceCaps.harmony();
+        };
     }
 
     private void registerAccelerators(Scene scene, SideToolbar toolbar) {

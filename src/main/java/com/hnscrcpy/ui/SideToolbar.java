@@ -1,9 +1,11 @@
 package com.hnscrcpy.ui;
 
+import com.hnscrcpy.adapter.DeviceCaps;
 import com.hnscrcpy.util.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Group;
+import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Separator;
 import javafx.scene.input.KeyCode;
@@ -51,10 +53,18 @@ public final class SideToolbar extends VBox {
     private static final double MENU_ICON_CELL = 20;
 
     private final Actions actions;
+    private final DeviceCaps caps;
     private final Popup menu = new Popup();
 
+    /** 全能力工具条（测试便捷入口；实际窗口按设备能力裁剪）。 */
     public SideToolbar(Actions actions) {
+        this(actions, DeviceCaps.android());
+    }
+
+    /** 按设备能力矩阵渲染：不可用的按钮/菜单项不出现（而非置灰）。 */
+    public SideToolbar(Actions actions, DeviceCaps caps) {
         this.actions = actions;
+        this.caps = caps;
         getStyleClass().add("tool-pill");
         setAlignment(Pos.CENTER);
         setSpacing(4);
@@ -67,58 +77,92 @@ public final class SideToolbar extends VBox {
         shot.setOnAction(e -> actions.onScreenshot().run());
         Button rotate = iconButton(ToolIcons.svg(ToolIcons.ROTATE, ICON), "旋转");
         rotate.setOnAction(e -> actions.onRotate().run());
-        // 熄屏投屏：面板灭、镜像继续（scrcpy SET_DISPLAY_POWER）；激活态高亮
-        Button screenOff = iconButton(ToolIcons.svg(ToolIcons.DARK_MODE, ICON), "熄屏投屏");
-        screenOff.getStyleClass().add("screen-off-btn");
-        screenOff.setOnAction(e -> actions.onToggleScreenOff().run());
-        Button power = iconButton(ToolIcons.svg(ToolIcons.POWER, ICON), "电源");
-        power.setOnAction(e -> actions.onPower().run());
-        Button volUp = iconButton(ToolIcons.svg(ToolIcons.VOL_UP, ICON), "音量加");
-        volUp.setOnAction(e -> actions.onVolumeUp().run());
-        Button volDown = iconButton(ToolIcons.svg(ToolIcons.VOL_DOWN, ICON), "音量减");
-        volDown.setOnAction(e -> actions.onVolumeDown().run());
-        Button back = iconButton(ToolIcons.navBack(ICON), "返回");
-        back.setOnAction(e -> actions.onBack().run());
-        Button home = iconButton(ToolIcons.navHome(ICON), "主页");
-        home.setOnAction(e -> actions.onHome().run());
-        Button recent = iconButton(ToolIcons.navRecent(ICON), "最近任务");
-        recent.setOnAction(e -> actions.onRecent().run());
-        Button paste = iconButton(ToolIcons.svg(ToolIcons.PASTE, ICON), "粘贴到输入框");
-        paste.setOnAction(e -> actions.onPaste().run());
 
-        getChildren().addAll(close, menuBtn, hSep(), shot, rotate, screenOff,
-                power, volUp, volDown, paste, hSep(), back, home, recent);
+        List<Node> kids = new ArrayList<>();
+        kids.add(close);
+        kids.add(menuBtn);
+        kids.add(hSep());
+        if (caps.video()) {
+            kids.add(shot);
+        }
+        if (caps.keys()) {
+            kids.add(rotate);
+            // 熄屏投屏：面板灭、镜像继续（scrcpy SET_DISPLAY_POWER 专有）；激活态高亮
+            if (caps.displayPower()) {
+                Button screenOff = iconButton(ToolIcons.svg(ToolIcons.DARK_MODE, ICON), "熄屏投屏");
+                screenOff.getStyleClass().add("screen-off-btn");
+                screenOff.setOnAction(e -> actions.onToggleScreenOff().run());
+                kids.add(screenOff);
+            }
+            Button power = iconButton(ToolIcons.svg(ToolIcons.POWER, ICON), "电源");
+            power.setOnAction(e -> actions.onPower().run());
+            kids.add(power);
+            Button volUp = iconButton(ToolIcons.svg(ToolIcons.VOL_UP, ICON), "音量加");
+            volUp.setOnAction(e -> actions.onVolumeUp().run());
+            kids.add(volUp);
+            Button volDown = iconButton(ToolIcons.svg(ToolIcons.VOL_DOWN, ICON), "音量减");
+            volDown.setOnAction(e -> actions.onVolumeDown().run());
+            kids.add(volDown);
+        }
+        if (caps.text()) {
+            Button paste = iconButton(ToolIcons.svg(ToolIcons.PASTE, ICON), "粘贴到输入框");
+            paste.setOnAction(e -> actions.onPaste().run());
+            kids.add(paste);
+        }
+        if (caps.keys()) {
+            kids.add(hSep());
+            Button back = iconButton(ToolIcons.navBack(ICON), "返回");
+            back.setOnAction(e -> actions.onBack().run());
+            kids.add(back);
+            Button home = iconButton(ToolIcons.navHome(ICON), "主页");
+            home.setOnAction(e -> actions.onHome().run());
+            kids.add(home);
+            Button recent = iconButton(ToolIcons.navRecent(ICON), "最近任务");
+            recent.setOnAction(e -> actions.onRecent().run());
+            kids.add(recent);
+        }
+        getChildren().setAll(kids);
         refreshToggles();
     }
 
-    /** 菜单项列表（与下拉菜单、场景加速器共用同一定义）；每次打开菜单时重建，勾选态实时反映。 */
+    /** 菜单项列表（与下拉菜单、场景加速器共用同一定义）；按设备能力过滤 + 每次打开重建勾选态。 */
     public List<MenuEntry> menuEntries() {
         boolean top = actions.topState().getAsBoolean();
         List<MenuEntry> entries = new ArrayList<>();
         entries.add(new MenuEntry("窗口置顶", ToolIcons.svg(ToolIcons.PIN, MENU_ICON),
                 sc(KeyCode.T), null, actions.onToggleTop(), top));
-        entries.add(new MenuEntry("截图", ToolIcons.svg(ToolIcons.CAMERA, MENU_ICON, true),
-                sc(KeyCode.S, KeyCombination.SHIFT_DOWN), null, actions.onScreenshot(), false));
-        entries.add(new MenuEntry("旋转", ToolIcons.svg(ToolIcons.ROTATE, MENU_ICON),
-                sc(KeyCode.R), null, actions.onRotate(), false));
-        entries.add(new MenuEntry("熄屏投屏", ToolIcons.svg(ToolIcons.DARK_MODE, MENU_ICON),
-                null, null, actions.onToggleScreenOff(), actions.screenOffState().getAsBoolean()));
-        entries.add(new MenuEntry("音量加", ToolIcons.svg(ToolIcons.VOL_UP, MENU_ICON),
-                sc(KeyCode.EQUALS, KeyCombination.SHIFT_DOWN), null, actions.onVolumeUp(), false));
-        entries.add(new MenuEntry("音量减", ToolIcons.svg(ToolIcons.VOL_DOWN, MENU_ICON),
-                sc(KeyCode.MINUS), null, actions.onVolumeDown(), false));
-        entries.add(new MenuEntry("返回", ToolIcons.navBack(MENU_ICON),
-                sc(KeyCode.BACK_SPACE), null, actions.onBack(), false));
-        entries.add(new MenuEntry("主页", ToolIcons.navHome(MENU_ICON),
-                sc(KeyCode.H, KeyCombination.SHIFT_DOWN), null, actions.onHome(), false));
-        entries.add(new MenuEntry("最近任务", ToolIcons.navRecent(MENU_ICON),
-                sc(KeyCode.O, KeyCombination.SHIFT_DOWN), null, actions.onRecent(), false));
-        entries.add(new MenuEntry("粘贴到输入框", ToolIcons.svg(ToolIcons.PASTE, MENU_ICON),
-                sc(KeyCode.V), null, actions.onPaste(), false));
-        entries.add(new MenuEntry("输入文本…", ToolIcons.svg(ToolIcons.KEYBOARD, MENU_ICON),
-                sc(KeyCode.I), null, actions.onTextInput(), false));
-        entries.add(new MenuEntry("电源", ToolIcons.svg(ToolIcons.POWER, MENU_ICON),
-                null, null, actions.onPower(), false));
+        if (caps.video()) {
+            entries.add(new MenuEntry("截图", ToolIcons.svg(ToolIcons.CAMERA, MENU_ICON, true),
+                    sc(KeyCode.S, KeyCombination.SHIFT_DOWN), null, actions.onScreenshot(), false));
+        }
+        if (caps.keys()) {
+            entries.add(new MenuEntry("旋转", ToolIcons.svg(ToolIcons.ROTATE, MENU_ICON),
+                    sc(KeyCode.R), null, actions.onRotate(), false));
+        }
+        if (caps.displayPower()) {
+            entries.add(new MenuEntry("熄屏投屏", ToolIcons.svg(ToolIcons.DARK_MODE, MENU_ICON),
+                    null, null, actions.onToggleScreenOff(), actions.screenOffState().getAsBoolean()));
+        }
+        if (caps.keys()) {
+            entries.add(new MenuEntry("音量加", ToolIcons.svg(ToolIcons.VOL_UP, MENU_ICON),
+                    sc(KeyCode.EQUALS, KeyCombination.SHIFT_DOWN), null, actions.onVolumeUp(), false));
+            entries.add(new MenuEntry("音量减", ToolIcons.svg(ToolIcons.VOL_DOWN, MENU_ICON),
+                    sc(KeyCode.MINUS), null, actions.onVolumeDown(), false));
+            entries.add(new MenuEntry("返回", ToolIcons.navBack(MENU_ICON),
+                    sc(KeyCode.BACK_SPACE), null, actions.onBack(), false));
+            entries.add(new MenuEntry("主页", ToolIcons.navHome(MENU_ICON),
+                    sc(KeyCode.H, KeyCombination.SHIFT_DOWN), null, actions.onHome(), false));
+            entries.add(new MenuEntry("最近任务", ToolIcons.navRecent(MENU_ICON),
+                    sc(KeyCode.O, KeyCombination.SHIFT_DOWN), null, actions.onRecent(), false));
+            entries.add(new MenuEntry("电源", ToolIcons.svg(ToolIcons.POWER, MENU_ICON),
+                    null, null, actions.onPower(), false));
+        }
+        if (caps.text()) {
+            entries.add(new MenuEntry("粘贴到输入框", ToolIcons.svg(ToolIcons.PASTE, MENU_ICON),
+                    sc(KeyCode.V), null, actions.onPaste(), false));
+            entries.add(new MenuEntry("输入文本…", ToolIcons.svg(ToolIcons.KEYBOARD, MENU_ICON),
+                    sc(KeyCode.I), null, actions.onTextInput(), false));
+        }
         entries.add(new MenuEntry("关于 hnscrcpy", ToolIcons.svg(ToolIcons.INFO, MENU_ICON),
                 null, null, actions.onAbout(), false));
         // 快捷键展示文本由 KeyCombination 生成，保持与注册一致
