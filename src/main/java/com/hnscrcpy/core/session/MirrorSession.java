@@ -48,6 +48,12 @@ public final class MirrorSession implements AutoCloseable {
     private static final long WATCHDOG_INTERVAL_MS = 10_000;
     /** 首帧宽限：设备侧 daemon 冷启动 + 编码器初始化可能超过 10s，期内只催 IDR 不判死。 */
     static final long STARTUP_GRACE_MS = 30_000;
+    /**
+     * 零画面输出判定宽限：已喂包、解码零失败、但从未解码出任何帧且超过此时长
+     * → 判定「设备侧不出帧」（畅享 70X 类设备缺陷：合成器不向虚拟屏交付帧，
+     * 只有 SPS 参数集到达）。只做诚实标注，不断流——OTA 修复后下代流自动恢复。
+     */
+    static final long NO_VIDEO_OUTPUT_GRACE_MS = 10_000;
     /** 输入预言机窗口：窗口内有触摸/键盘注入却画面不变 → 流大概率真死，快速重连。 */
     static final long INPUT_ACTIVE_WINDOW_MS = 15_000;
     /**
@@ -92,6 +98,9 @@ public final class MirrorSession implements AutoCloseable {
     private int silentTicks;
     /** 最近一次输入注入时间（nanoTime；0=从未输入）。看门狗"输入预言机"用。 */
     private final AtomicLong lastInputAtNanos = new AtomicLong();
+    /** 本代流零画面输出标记（每代重置；设备重插/重连即重测，不按 serial 持久）。 */
+    private final java.util.concurrent.atomic.AtomicBoolean noVideoOutput =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     private volatile State state = State.IDLE;
 
@@ -146,7 +155,8 @@ public final class MirrorSession implements AutoCloseable {
             }
         });
         renderScheduler.setStatsListener(fps -> status("FPS " + fps
-                + " | 解码 " + pump.decodedCount() + " | 丢帧 " + pump.droppedCount()));
+                + " | 解码 " + pump.decodedCount() + " | 丢帧 " + pump.droppedCount()
+                + (noVideoOutput.get() ? " | ⚠ 设备无画面输出（设备侧不出帧）" : "")));
         // 旋转自适应：解码帧宽高比变化时同步映射器
         renderScheduler.setFrameHook(() -> {
             var f = pump.latestFrame();
@@ -381,6 +391,7 @@ public final class MirrorSession implements AutoCloseable {
     private void startWatchdog() {
         watchdogLastDecoded.set(-1);
         silentTicks = 0;
+        noVideoOutput.set(false); // 每代流重新实测（重连/重插后不沿用旧结论）
         streamStartedAtMs = System.currentTimeMillis();
         if (watchdogTask != null) {
             watchdogTask.cancel(false);
@@ -422,6 +433,19 @@ public final class MirrorSession implements AutoCloseable {
                     onStreamFailure(new StreamStalledException());
                     return;
                 }
+                if (shouldMarkNoVideoOutput(
+                        System.currentTimeMillis() - streamStartedAtMs,
+                        decoded, pump.consumedCount(), pump.decodeFailedCount())) {
+                    noVideoOutput.set(true);
+                    DiagnosticRegistry.record(serial, Type.WATCHDOG_STALL,
+                            "会话已 " + (System.currentTimeMillis() - streamStartedAtMs)
+                                    + "ms、已喂包 " + pump.consumedCount()
+                                    + "，但从未解码出帧 → 设备侧无画面输出");
+                    status("已连接设备，但设备侧无画面输出（只收到参数集，合成器未交付帧）"
+                            + "——应用侧无法修复，OTA 或换设备");
+                    log.warn("no video output: fed {} pkts, 0 decoded in generation",
+                            pump.consumedCount());
+                }
                 log.debug("stream fed ({} pkts) but no decoded output (static screen?), keep waiting",
                         pump.consumedCount());
                 requestIdr();
@@ -452,6 +476,22 @@ public final class MirrorSession implements AutoCloseable {
         }
         log.debug("static screen (probe alive, {} silent ticks), keep waiting", silentTicks);
         requestIdr();
+    }
+
+    /**
+     * 零画面输出判定（纯函数，便于单测）：已喂包且解码零失败（流活着）、
+     * 但超宽限仍 0 解码输出 → 设备侧不出帧（区别于 Android 静态画面：
+     * 那种情况首帧早已解码、decoded>0，走不到这里）。
+     */
+    static boolean shouldMarkNoVideoOutput(long generationElapsedMs, long decodedCount,
+                                           long consumedCount, long decodeFailedCount) {
+        return consumedCount > 0 && decodeFailedCount == 0
+                && decodedCount == 0 && generationElapsedMs >= NO_VIDEO_OUTPUT_GRACE_MS;
+    }
+
+    /** 本代流是否判定为设备侧零画面输出（控制中心据此在设备卡片上打警示标签）。 */
+    public boolean isNoVideoOutput() {
+        return noVideoOutput.get();
     }
 
     /**

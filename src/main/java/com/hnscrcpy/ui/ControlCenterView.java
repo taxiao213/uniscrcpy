@@ -127,6 +127,8 @@ public final class ControlCenterView {
     private final Map<Platform, Pane> chevPanes = new LinkedHashMap<>();
     private final Map<Platform, VBox> rowBoxes = new LinkedHashMap<>();
     private volatile List<DeviceInfo> devices = List.of();
+    /** 当前活跃会话中被判定「设备侧无画面输出」的 serial 集（每次刷新实时计算，不持久）。 */
+    private volatile java.util.Set<String> noVideoSerials = java.util.Set.of();
     /** 列表重建去重快照：内容未变则跳过整树重建（3s 定时刷新不再每轮清空重挂）。 */
     private volatile String listSnapshot = "";
     /** 当前展开的设备操作弹窗：展开期间挂起重建（重建会替换 owner 节点把弹窗收走）。 */
@@ -323,10 +325,18 @@ public final class ControlCenterView {
 
     private void refreshDevices() {
         String q = searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase();
+        // 零画面输出集实时计算（会话每代重测，不按 serial 持久）
+        java.util.Set<String> noVideo = new java.util.HashSet<>();
+        for (MirrorSession s : sessions.active()) {
+            if (s.isNoVideoOutput()) {
+                noVideo.add(s.serial());
+            }
+        }
         StringBuilder snapBuf = new StringBuilder();
         for (DeviceInfo d : devices) {
             snapBuf.append(d.serial()).append('\u0001').append(d.state()).append('\u0001')
-                    .append((int) sessions.countBy(d.platform(), d.serial())).append('\u0002');
+                    .append((int) sessions.countBy(d.platform(), d.serial())).append('\u0001')
+                    .append(noVideo.contains(d.serial())).append('\u0002');
         }
         snapBuf.append(filter).append('\u0001').append(q).append('\u0001').append(listMode)
                 .append('\u0001').append(folded).append('\u0001').append(selectedSerials);
@@ -339,6 +349,7 @@ public final class ControlCenterView {
             return;
         }
         listSnapshot = snap;
+        noVideoSerials = java.util.Set.copyOf(noVideo);
         groupsBox.getChildren().clear();
         chevPanes.clear();
         rowBoxes.clear();
@@ -498,6 +509,12 @@ public final class ControlCenterView {
             }
         }
         meta.getChildren().add(state);
+        if (live && noVideoSerials.contains(d.serial())) {
+            Label noVideo = label("黑屏 · 设备无画面", "tag", "tag-warn");
+            noVideo.setTooltip(new Tooltip("会话已建立但设备侧不出帧（合成器未交付画面），"
+                    + "应用侧无法修复。断开重连会自动重测。"));
+            meta.getChildren().add(noVideo);
+        }
         DeviceCaps caps = capsFor(d);
         if (d.unauthorized()) {
             meta.getChildren().add(label("请允许 USB 调试", "tag", "tag-warn"));
