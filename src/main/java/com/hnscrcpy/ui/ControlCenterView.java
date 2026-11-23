@@ -9,7 +9,6 @@ import com.hnscrcpy.device.DeviceInfo;
 import com.hnscrcpy.ui.UiLog.Entry;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
-import javafx.geometry.HPos;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -33,6 +32,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Text;
@@ -67,6 +67,9 @@ public final class ControlCenterView {
     private static final String WEB_ANDROID = "#34d399";
     private static final String WEB_HARMONY = "#38bdf8";
     private static final String WEB_IOS = "#d1d5db";
+    /** 设备卡片固定尺寸：容器内按 320px 流式排列，自动多列/换行多行。 */
+    private static final double CARD_WIDTH = 320;
+    private static final double CARD_HEIGHT = 152;
 
     /** 无线地址校验（自 MainView 移植，纯静态便于单测）。 */
     public static String validateAddr(String addr) {
@@ -332,9 +335,9 @@ public final class ControlCenterView {
         devCounts.setText("在线 " + devices.size() + " · 投屏中 " + live);
 
         addGroup(Platform.HARMONY, byPlatform.getOrDefault(Platform.HARMONY, List.of()),
-                "HarmonyOS NEXT", "hdc（四平台内置）· hosScrcpy 1.0.20-beta");
+                "HarmonyOS NEXT");
         addGroup(Platform.ANDROID, byPlatform.getOrDefault(Platform.ANDROID, List.of()),
-                "Android", "adb · scrcpy-server v3.3.4");
+                "Android");
         addIosGroup();
 
         refreshBatchChips();
@@ -348,30 +351,21 @@ public final class ControlCenterView {
         return q.isEmpty() || (d.model() + " " + d.serial()).toLowerCase().contains(q);
     }
 
-    private void addGroup(Platform platform, List<DeviceInfo> devs, String title, String hint) {
+    private void addGroup(Platform platform, List<DeviceInfo> devs, String title) {
         boolean foldedNow = Boolean.TRUE.equals(folded.get(platform));
-        HBox head = groupHead(platform, title, devs.size(), hint, foldedNow);
+        HBox head = groupHead(platform, title, devs.size(), foldedNow);
         VBox cardBox = new VBox();
         VBox rowBox = new VBox(6);
         rowBox.setVisible(false);
         rowBox.setManaged(false);
 
         if (!devs.isEmpty()) {
-            GridPane grid = new GridPane(10, 10);
-            for (int i = 0; i < 3; i++) {
-                ColumnConstraints cc = new ColumnConstraints();
-                cc.setHgrow(Priority.ALWAYS);
-                cc.setHalignment(HPos.LEFT);
-                grid.getColumnConstraints().add(cc);
-            }
-            int col = 0, row = 0;
+            // 固定宽度卡片流式布局：容器变宽自动多列、变窄换行成多行（替代固定 3 列拉伸）
+            FlowPane grid = new FlowPane(10, 10);
+            grid.getStyleClass().add("card-flow");
+            grid.setMaxWidth(Double.MAX_VALUE);
             for (DeviceInfo d : devs) {
-                grid.add(deviceCard(d), col, row);
-                col++;
-                if (col == 3) {
-                    col = 0;
-                    row++;
-                }
+                grid.getChildren().add(deviceCard(d));
                 rowBox.getChildren().add(deviceRow(d));
             }
             cardBox.getChildren().add(grid);
@@ -393,12 +387,15 @@ public final class ControlCenterView {
             }
         });
 
-        if (!foldedNow) {
-            cardBox.setVisible(true);
-            cardBox.setManaged(true);
-        } else {
-            cardBox.setVisible(false);
-            cardBox.setManaged(false);
+        // 视图模式（卡片/列表）与折叠态在重建时一并应用。此前 listMode 只在点击
+        // 折叠头时生效，导致切换到列表后任何整树重建（定时刷新/搜索）都回落成卡片。
+        boolean showCards = !foldedNow && !listMode;
+        boolean showRows = !foldedNow && listMode;
+        cardBox.setVisible(showCards);
+        cardBox.setManaged(showCards);
+        rowBox.setVisible(showRows);
+        rowBox.setManaged(showRows);
+        if (foldedNow) {
             Node chev = chevPanes.get(platform).getChildren().isEmpty()
                     ? null : chevPanes.get(platform).getChildren().get(0);
             if (chev != null) {
@@ -408,8 +405,7 @@ public final class ControlCenterView {
         groupsBox.getChildren().add(group);
     }
 
-    private HBox groupHead(Platform platform, String title, int count, String hint,
-                           boolean foldedNow) {
+    private HBox groupHead(Platform platform, String title, int count, boolean foldedNow) {
         HBox head = new HBox(8);
         head.setAlignment(Pos.CENTER_LEFT);
         Pane chev = Icons.icon("chev", 13, WEB_TXT3);
@@ -418,19 +414,21 @@ public final class ControlCenterView {
         if (chevPath != null && foldedNow) {
             chevPath.setRotate(-90);
         }
+        // 固定格子容器：折叠旋转（-90°）后墨迹仍以格子为中心，与圆点/文字垂直对齐
+        StackPane chevCell = new StackPane(chev);
+        chevCell.setMinSize(16, 16);
+        chevCell.setPrefSize(16, 16);
+        chevCell.setMaxSize(16, 16);
         Pane dot = coloredDot(platformColor(platform));
-        head.getChildren().addAll(chev, dot, label(title, "muted", "group-title"),
+        head.getChildren().addAll(chevCell, dot, label(title, "muted", "group-title"),
                 label("· " + count + " 台在线", "faint"));
-        Region grow = new Region();
-        HBox.setHgrow(grow, Priority.ALWAYS);
-        head.getChildren().addAll(grow, label(hint, "faint"));
         head.setPadding(new Insets(2, 0, 2, 0));
         head.setCursor(javafx.scene.Cursor.HAND);
         return head;
     }
 
     private void addIosGroup() {
-        HBox head = groupHead(Platform.IOS, "iOS", 0, "预留槽位（AirPlay 只读投屏，见架构文档 §4.3）", false);
+        HBox head = groupHead(Platform.IOS, "iOS", 0, false);
         HBox card = new HBox(10);
         card.setPadding(new Insets(12, 13, 12, 13));
         card.getStyleClass().addAll("card", "dashed");
@@ -456,7 +454,8 @@ public final class ControlCenterView {
         if (live) {
             card.getStyleClass().add("live");
         }
-        card.setMaxWidth(Double.MAX_VALUE);
+        card.setPrefSize(CARD_WIDTH, CARD_HEIGHT);
+        card.setMaxSize(CARD_WIDTH, CARD_HEIGHT);
 
         HBox top = new HBox(9);
         top.setAlignment(Pos.CENTER_LEFT);
@@ -506,12 +505,7 @@ public final class ControlCenterView {
             p.setTooltip(new Tooltip("同一设备可开多个窗口（独立端口 + scid）"));
             p.setOnAction(e -> onDeviceSelected.accept(d));
             ops.getChildren().add(p);
-        } else if (live) {
-            Button p = primaryBtn("再开一窗", "plus");
-            p.setDisable(true);
-            p.setTooltip(new Tooltip("同设备多开受设备侧单例限制，验证通过后放开"));
-            ops.getChildren().add(p);
-        } else {
+        } else if (!live) {
             Button p = primaryBtn("投屏", "monitor");
             p.setOnAction(e -> onDeviceSelected.accept(d));
             ops.getChildren().add(p);
@@ -653,6 +647,8 @@ public final class ControlCenterView {
             row.getStyleClass().add("live");
         }
         row.setAlignment(Pos.CENTER_LEFT);
+        row.setPrefHeight(44);
+        row.setMaxHeight(44);
         Label name = label(d.model().isBlank() ? d.serial() : d.model(), "dev-name");
         name.setPrefWidth(104);
         name.setMinWidth(104);
@@ -947,15 +943,22 @@ public final class ControlCenterView {
         headOps.getChildren().addAll(all, clear);
         p.getChildren().add(headOps);
         p.getChildren().add(batchChips);
-        HBox batch = new HBox(6);
+        // 3 列 × 2 行网格：按钮与投屏参数控件区等宽，不再单行挤压
+        GridPane batch = new GridPane(6, 6);
+        for (int c = 0; c < 3; c++) {
+            ColumnConstraints cc = new ColumnConstraints();
+            cc.setPercentWidth(100.0 / 3);
+            cc.setHgrow(Priority.ALWAYS);
+            batch.getColumnConstraints().add(cc);
+        }
         String[][] batchBtns = {{"camera", "截图"}, {"back", "返回"}, {"home", "主页"},
                 {"recents", "任务"}, {"volup", "音量+"}, {"voldown", "音量-"}};
-        for (String[] def : batchBtns) {
+        for (int i = 0; i < batchBtns.length; i++) {
+            final String[] def = batchBtns[i];
             Button b = ghostBtn(def[1], def[0], "");
             b.setMaxWidth(Double.MAX_VALUE);
-            HBox.setHgrow(b, Priority.ALWAYS);
             b.setOnAction(e -> broadcast(def[0]));
-            batch.getChildren().add(b);
+            batch.add(b, i % 3, i / 3);
         }
         p.getChildren().add(batch);
         batchHint.getStyleClass().add("panel-hint");
