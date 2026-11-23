@@ -117,8 +117,8 @@ public final class ControlCenterView {
     private final ToggleGroup viewGroup = new ToggleGroup();
     private final ToggleGroup platGroup = new ToggleGroup();
     private final ComboBox<String> resolutionBox = new ComboBox<>();
-    private final Slider bitRateSlider = new Slider(2, 40, 12);
-    private final Label bitRateValue = new Label("12 Mbps");
+    private final Slider bitRateSlider = new Slider(2, 40, 30);
+    private final Label bitRateValue = new Label("30 Mbps");
     private final ComboBox<String> fpsBox = new ComboBox<>();
 
     private volatile String filter = "all";
@@ -482,7 +482,7 @@ public final class ControlCenterView {
         top.getChildren().addAll(
                 Icons.icon(platformIcon(d.platform()), 18, platformColor(d.platform())),
                 new VBox(2, label(d.model().isBlank() ? d.serial() : d.model(), "dev-name"),
-                        label(linkType(d) + " · " + d.serial(), "dev-sub")));
+                        copyableText(linkType(d) + " · " + d.serial(), "dev-sub")));
 
         HBox meta = new HBox(6);
         meta.setAlignment(Pos.CENTER_LEFT);
@@ -682,7 +682,7 @@ public final class ControlCenterView {
         Label name = label(d.model().isBlank() ? d.serial() : d.model(), "dev-name");
         name.setPrefWidth(104);
         name.setMinWidth(104);
-        Label addr = label(d.serial(), "addr");
+        TextField addr = copyableText(d.serial(), "addr");
         addr.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(addr, Priority.ALWAYS);
         Label state = label(live ? "投屏中 ×" + liveCount : "已连接 · 空闲",
@@ -787,6 +787,21 @@ public final class ControlCenterView {
             l.getStyleClass().add(c);
         }
         return l;
+    }
+
+    /** 外观同标签但支持左键拖选 + ⌘C 复制的文本（TextField 伪装，样式见 .copyable）。 */
+    private TextField copyableText(String text, String... classes) {
+        TextField t = new TextField(text);
+        t.setEditable(false);
+        t.getStyleClass().add("copyable");
+        // TextField 默认 prefColumnCount=12 会把长文本（IP:端口）截到约 12 字符宽，
+        // 按内容长度放开，父容器再钳到卡片宽度内
+        t.setPrefColumnCount(Math.max(8, text.length()));
+        t.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        for (String c : classes) {
+            t.getStyleClass().add(c);
+        }
+        return t;
     }
 
     private Pane coloredDot(String color) {
@@ -900,7 +915,7 @@ public final class ControlCenterView {
         VBox p = panel("gear", "投屏参数", "新会话生效 · 双平台共用");
         p.getChildren().add(label("通用（Android / HarmonyOS）", "subhead"));
         resolutionBox.getItems().addAll("480p", "720p", "1080p", "原始");
-        resolutionBox.getSelectionModel().select(1);
+        resolutionBox.getSelectionModel().select(2); // 默认 1080p
         resolutionBox.getStyleClass().add("combo");
         resolutionBox.setMaxWidth(130);
         p.getChildren().add(paramRow("分辨率上限", resolutionBox));
@@ -924,16 +939,25 @@ public final class ControlCenterView {
         p.getChildren().add(paramRow("ASCII 打字快通道", segOf("开")));
         p.getChildren().add(paramRow("键码表", label("内置 · 真机标定", "tag")));
 
+        HBox saveRow = new HBox(8);
         Button save = ghostBtn("保存为默认配置", null, "");
         save.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(save, Priority.ALWAYS);
         save.setOnAction(e -> {
+            config.setMaxResolution(selectedMaxSize());
             config.setBitRateMbps((int) bitRateSlider.getValue());
             config.setFps(Integer.parseInt(fpsBox.getValue()));
             config.save();
-            UiLog.info("默认投屏参数已保存："
+            UiLog.info("默认投屏参数已保存：" + resolutionBox.getValue() + " / "
                     + (int) bitRateSlider.getValue() + "Mbps / " + fpsBox.getValue() + "fps");
         });
-        p.getChildren().add(save);
+        Button reset = ghostBtn("恢复默认", null, "");
+        reset.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(reset, Priority.ALWAYS);
+        reset.setTooltip(new Tooltip("恢复默认参数：1080p / 30Mbps / 60fps"));
+        reset.setOnAction(e -> applyConfig(1080, 30, 60));
+        saveRow.getChildren().addAll(save, reset);
+        p.getChildren().add(saveRow);
         return p;
     }
 
@@ -1146,19 +1170,33 @@ public final class ControlCenterView {
     // ================= 外部接口 =================
 
     public VideoConfig videoConfig() {
-        int maxSize = switch (resolutionBox.getValue()) {
+        int fps = Integer.parseInt(fpsBox.getValue());
+        int mbps = (int) bitRateSlider.getValue();
+        return new VideoConfig(selectedMaxSize(), mbps, fps, 2000, 1);
+    }
+
+    /** 分辨率下拉当前值 → maxSize（480/720/1080；0=原始分辨率）。 */
+    private int selectedMaxSize() {
+        return switch (resolutionBox.getValue()) {
             case "480p" -> 480;
             case "720p" -> 720;
             case "1080p" -> 1080;
             default -> 0; // 原始分辨率
         };
-        int fps = Integer.parseInt(fpsBox.getValue());
-        int mbps = (int) bitRateSlider.getValue();
-        return new VideoConfig(maxSize, mbps, fps, 2000, 1);
     }
 
-    public void applyConfig(int bitRateMbps, int fps) {
+    /** 应用持久化参数（App 启动时）。maxResolution：480/720/1080，0=原始，非法值回落 1080。 */
+    public void applyConfig(int maxResolution, int bitRateMbps, int fps) {
+        int resIdx = switch (maxResolution) {
+            case 480 -> 0;
+            case 720 -> 1;
+            case 1080 -> 2;
+            case 0 -> 3;
+            default -> 2;
+        };
+        resolutionBox.getSelectionModel().select(resIdx);
         bitRateSlider.setValue(bitRateMbps);
+        bitRateValue.setText((int) bitRateSlider.getValue() + " Mbps");
         int idx = switch (fps) {
             case 30 -> 0;
             case 120 -> 2;

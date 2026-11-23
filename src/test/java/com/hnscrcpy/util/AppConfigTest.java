@@ -23,6 +23,7 @@ class AppConfigTest {
         Path file = dir.resolve("config.properties");
         AppConfig cfg = AppConfig.load(file);
         cfg.setLastSerial("SN42");
+        cfg.setMaxResolution(480);
         cfg.setBitRateMbps(20);
         cfg.setFps(90);
         cfg.setNoControl(true);
@@ -30,6 +31,7 @@ class AppConfigTest {
 
         AppConfig loaded = AppConfig.load(file);
         assertThat(loaded.lastSerial()).isEqualTo("SN42");
+        assertThat(loaded.maxResolution()).isEqualTo(480);
         assertThat(loaded.bitRateMbps()).isEqualTo(20);
         assertThat(loaded.fps()).isEqualTo(90);
         assertThat(loaded.noControl()).isTrue();
@@ -40,6 +42,7 @@ class AppConfigTest {
     void load_missing_defaults(@TempDir Path dir) {
         AppConfig cfg = AppConfig.load(dir.resolve("nope.properties"));
         assertThat(cfg.lastSerial()).isEmpty();
+        assertThat(cfg.maxResolution()).isEqualTo(1080);
         assertThat(cfg.bitRateMbps()).isEqualTo(30);
         assertThat(cfg.fps()).isEqualTo(60);
         assertThat(cfg.noControl()).isFalse();

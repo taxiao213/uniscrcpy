@@ -105,7 +105,7 @@ public class App extends Application {
                 this::closeSessionsOf, this::focusSessionsOf,
                 this::pushFileToDevice, this::installApkOnDevice,
                 sessions, config);
-        controlCenter.applyConfig(config.bitRateMbps(), config.fps());
+        controlCenter.applyConfig(config.maxResolution(), config.bitRateMbps(), config.fps());
         controlCenter.setWirelessAddr(config.lastWirelessAddr());
 
         // 工具可用性探测（状态栏如实显示 + 日志）
@@ -280,6 +280,7 @@ public class App extends Application {
     private void onDeviceSelected(DeviceInfo device) {
         log.info("opening mirror for {}", device.displayName());
         config.setLastSerial(device.serial());
+        config.setMaxResolution(controlCenter.videoConfig().maxSize());
         config.setBitRateMbps(controlCenter.videoConfig().bitRateMbps());
         config.setFps(controlCenter.videoConfig().fps());
         config.save();

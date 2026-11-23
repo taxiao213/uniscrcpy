@@ -26,6 +26,8 @@ public final class AppConfig {
     private final Path file;
     private String lastSerial = "";
     private String lastWirelessAddr = "";
+    /** 分辨率上限（480/720/1080；0=原始分辨率），默认 1080。 */
+    private int maxResolution = 1080;
     private int bitRateMbps = 30;
     private int fps = 60;
     private boolean noControl;
@@ -49,6 +51,7 @@ public final class AppConfig {
             p.load(in);
             cfg.lastSerial = p.getProperty("lastSerial", "");
             cfg.lastWirelessAddr = p.getProperty("lastWirelessAddr", "");
+            cfg.maxResolution = parseInt(p.getProperty("maxResolution"), 1080);
             cfg.bitRateMbps = parseInt(p.getProperty("bitRateMbps"), 30);
             cfg.fps = parseInt(p.getProperty("fps"), 60);
             cfg.noControl = Boolean.parseBoolean(p.getProperty("noControl", "false"));
@@ -70,6 +73,7 @@ public final class AppConfig {
         Properties p = new Properties();
         p.setProperty("lastSerial", lastSerial);
         p.setProperty("lastWirelessAddr", lastWirelessAddr);
+        p.setProperty("maxResolution", String.valueOf(maxResolution));
         p.setProperty("bitRateMbps", String.valueOf(bitRateMbps));
         p.setProperty("fps", String.valueOf(fps));
         p.setProperty("noControl", String.valueOf(noControl));
@@ -97,6 +101,14 @@ public final class AppConfig {
 
     public void setLastWirelessAddr(String addr) {
         this.lastWirelessAddr = addr == null ? "" : addr;
+    }
+
+    public int maxResolution() {
+        return maxResolution;
+    }
+
+    public void setMaxResolution(int v) {
+        this.maxResolution = v;
     }
 
     public int bitRateMbps() {

@@ -196,6 +196,14 @@
 .menu-item > .label { -fx-text-fill: -txt2; -fx-font-size: 12px; }
 .menu-item:hover > .label, .menu-item:armed > .label, .menu-item:focused > .label { -fx-text-fill: #ffffff; }
 
+/* ---------- 可复制文本（TextField 伪装标签） ---------- */
+.text-field.copyable { -fx-background-color: transparent; -fx-background-insets: 0;
+                      -fx-border-color: transparent; -fx-padding: 0;
+                      -fx-highlight-fill: rgba(91, 140, 255, 0.45); }
+.text-field.copyable:focused { -fx-background-color: transparent; -fx-border-color: transparent;
+                               -fx-background-insets: 0; }
+.text-field.copyable .content { -fx-background-color: transparent; -fx-padding: 0; }
+
 /* ---------- 其它 ---------- */
 .scroll-pane.surface { -fx-background-color: transparent; }
 .scroll-pane.surface > .viewport { -fx-background-color: transparent; }
