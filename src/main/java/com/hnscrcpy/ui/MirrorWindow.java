@@ -480,6 +480,13 @@ public final class MirrorWindow {
                 .tool-btn:pressed { -fx-background-color: rgba(91, 140, 255, 0.28); }
                 .tool-btn.active { -fx-background-color: rgba(91, 140, 255, 0.30); }
                 .tool-sep { -fx-background-color: rgba(255, 255, 255, 0.14); }
+                /* Separator 的亮线是内部 .line（Modena 默认白线），必须盖 .line 才生效 */
+                .tool-sep .line, .menu-sep .line {
+                    -fx-background-color: rgba(255, 255, 255, 0.16);
+                    -fx-border-color: transparent;
+                    -fx-border-insets: 0;
+                    -fx-background-insets: 0;
+                }
                 .menu-panel {
                     -fx-background-color: #1b202b;
                     -fx-background-radius: 12;
@@ -496,7 +503,7 @@ public final class MirrorWindow {
                 }
                 .menu-row:hover { -fx-background-color: rgba(91, 140, 255, 0.14); }
                 .menu-label { -fx-text-fill: #e8eaf0; -fx-font-size: 13; }
-                .menu-shortcut { -fx-text-fill: #9aa3b2; -fx-font-size: 12; }
+                .menu-shortcut { -fx-text-fill: #a9b3c4; -fx-font-size: 12; }
                 .menu-check { -fx-text-fill: #34d399; -fx-font-size: 13; -fx-font-weight: bold; }
                 .menu-sep { -fx-background-color: rgba(255, 255, 255, 0.10); }
                 .about-dialog { -fx-background-color: #161a22; }

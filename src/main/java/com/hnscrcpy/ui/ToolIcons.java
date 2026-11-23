@@ -20,7 +20,8 @@ import javafx.scene.shape.Shape;
 
 public final class ToolIcons {
 
-    public static final Color ICON_COLOR = Color.web("#3a3a40");
+    /** 图标颜色：深色玻璃拟态表面（工具条/菜单）上的浅色灰，硬编码进 SVG 填充/描边。 */
+    public static final Color ICON_COLOR = Color.web("#c9d1de");
 
     // ---- 24dp 路径数据（Material Design） ----
     public static final String CLOSE =
