@@ -187,13 +187,14 @@
 .combo-box-popup .list-cell { -fx-background-color: transparent; -fx-text-fill: -txt2;
                               -fx-font-size: 11px; -fx-padding: 4 8 4 8; }
 .combo-box-popup .list-cell:hover:filled,
-.combo-box-popup .list-cell:filled:selected { -fx-background-color: -accent-bg; -fx-text-fill: -txt; }
+.combo-box-popup .list-cell:filled:selected { -fx-background-color: -accent; -fx-text-fill: #ffffff; }
 .context-menu { -fx-background-color: #1e2430; -fx-border-color: -line2;
                 -fx-background-radius: 10; -fx-border-radius: 10; -fx-padding: 5; }
 .menu-item { -fx-background-radius: 7; -fx-padding: 5 9 5 9; }
-.menu-item:hover { -fx-background-color: -accent-bg; }
+/* 选中/hover/键盘导航统一主题 accent 实底 + 白字（与主窗口按钮一致，禁止落回 Modena 亮蓝深字） */
+.menu-item:hover, .menu-item:armed, .menu-item:focused { -fx-background-color: -accent; }
 .menu-item > .label { -fx-text-fill: -txt2; -fx-font-size: 12px; }
-.menu-item:hover > .label { -fx-text-fill: -txt; }
+.menu-item:hover > .label, .menu-item:armed > .label, .menu-item:focused > .label { -fx-text-fill: #ffffff; }
 
 /* ---------- 其它 ---------- */
 .scroll-pane.surface { -fx-background-color: transparent; }
@@ -222,6 +223,7 @@
 .title { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -txt2; }
 .group-title { -fx-font-weight: bold; }
 .dot-ok { -fx-text-fill: -ok; -fx-font-size: 11px; }
+.dot-bad { -fx-text-fill: -err; -fx-font-size: 11px; }
 
 /* ---------- 按压/聚焦态：:armed 才给按压反馈色；:focused 只保圆角不改配色——
    否则点过的未选中控件会一直残留按压色，和选中态混淆。

@@ -127,6 +127,10 @@ public final class ControlCenterView {
     private final Map<Platform, Pane> chevPanes = new LinkedHashMap<>();
     private final Map<Platform, VBox> rowBoxes = new LinkedHashMap<>();
     private volatile List<DeviceInfo> devices = List.of();
+    /** 列表重建去重快照：内容未变则跳过整树重建（3s 定时刷新不再每轮清空重挂）。 */
+    private volatile String listSnapshot = "";
+    /** 当前展开的设备操作弹窗：展开期间挂起重建（重建会替换 owner 节点把弹窗收走）。 */
+    private ContextMenu openDeviceMenu;
     /** 批量控制勾选集（serial；空 = 作用于全部活跃会话）。 */
     private final java.util.Set<String> selectedSerials = new java.util.HashSet<>();
 
@@ -319,6 +323,22 @@ public final class ControlCenterView {
 
     private void refreshDevices() {
         String q = searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase();
+        StringBuilder snapBuf = new StringBuilder();
+        for (DeviceInfo d : devices) {
+            snapBuf.append(d.serial()).append('\u0001').append(d.state()).append('\u0001')
+                    .append((int) sessions.countBy(d.platform(), d.serial())).append('\u0002');
+        }
+        snapBuf.append(filter).append('\u0001').append(q).append('\u0001').append(listMode)
+                .append('\u0001').append(folded).append('\u0001').append(selectedSerials);
+        String snap = snapBuf.toString();
+        if (snap.equals(listSnapshot) && !groupsBox.getChildren().isEmpty()) {
+            return;
+        }
+        // 有弹窗展开时挂起重建；弹窗关闭回调会立即补刷（在此期间 UI 最多滞后一轮）
+        if (openDeviceMenu != null && openDeviceMenu.isShowing()) {
+            return;
+        }
+        listSnapshot = snap;
         groupsBox.getChildren().clear();
         chevPanes.clear();
         rowBoxes.clear();
@@ -544,8 +564,18 @@ public final class ControlCenterView {
             refreshBatchChips();
         });
         Button more = iconBtn("more", "更多操作");
-        more.setOnAction(e -> deviceMenu(d, live, wireless)
-                .show(more, javafx.geometry.Side.BOTTOM, 0, 4));
+        more.setOnAction(e -> {
+            ContextMenu menu = deviceMenu(d, live, wireless);
+            openDeviceMenu = menu;
+            menu.setOnHidden(ev -> {
+                if (openDeviceMenu == menu) {
+                    openDeviceMenu = null;
+                }
+                listSnapshot = ""; // 展开期间被挂起的变更，关闭后立即补刷一轮
+                refreshDevices();
+            });
+            menu.show(more, javafx.geometry.Side.BOTTOM, 0, 4);
+        });
         ops.getChildren().addAll(grow, select, more);
 
         card.getChildren().addAll(top, meta, ops);
@@ -1086,17 +1116,31 @@ public final class ControlCenterView {
         return bar;
     }
 
-    /** 工具可用性如实显示（App 启动时探测）。 */
+    /** 工具可用性如实显示（App 启动时探测）：全部就绪只显示一颗绿点，异常才红点+点名。 */
     public void setToolStatus(boolean adbOk, boolean hdcOk, boolean serverOk) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(adbOk ? "● adb ✓" : "● adb ✗");
-        sb.append("   ");
-        sb.append(hdcOk ? "● hdc 内置 ✓" : "● hdc ✗");
-        sb.append("   ");
-        sb.append(serverOk ? "● scrcpy-server v3.3.4 ✓" : "● scrcpy-server 未就绪 ✗");
-        statusTools.setText(sb.toString());
-        statusTools.getStyleClass().remove("dot-ok");
-        statusTools.getStyleClass().add(adbOk && hdcOk && serverOk ? "dot-ok" : "muted");
+        statusTools.getStyleClass().removeAll("dot-ok", "dot-bad");
+        statusTools.setTooltip(new Tooltip("内置工具状态： "
+                + (adbOk ? "adb ✓" : "adb ✗") + " · "
+                + (hdcOk ? "hdc（内置）✓" : "hdc ✗") + " · "
+                + (serverOk ? "scrcpy-server v3.3.4 ✓" : "scrcpy-server ✗")));
+        if (adbOk && hdcOk && serverOk) {
+            statusTools.setText("●");
+            statusTools.getStyleClass().add("dot-ok");
+        } else {
+            StringBuilder sb = new StringBuilder("● ");
+            if (!adbOk) {
+                sb.append("adb ");
+            }
+            if (!hdcOk) {
+                sb.append("hdc ");
+            }
+            if (!serverOk) {
+                sb.append("scrcpy-server ");
+            }
+            sb.append("未就绪");
+            statusTools.setText(sb.toString());
+            statusTools.getStyleClass().add("dot-bad");
+        }
     }
 
     // ================= 外部接口 =================
