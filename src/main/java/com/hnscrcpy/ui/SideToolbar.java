@@ -32,10 +32,12 @@ public final class SideToolbar extends VBox {
 
     /** 工具条与菜单共用的动作集；topState 供「窗口置顶」菜单项显示勾选状态。 */
     public record Actions(Runnable onClose, Runnable onScreenshot, Runnable onRotate,
-                          Runnable onPower, Runnable onVolumeUp, Runnable onVolumeDown,
-                          Runnable onBack, Runnable onHome, Runnable onRecent,
-                          Runnable onPaste, Runnable onTextInput, Runnable onToggleTop,
-                          Runnable onAbout, java.util.function.BooleanSupplier topState) {
+                          Runnable onToggleScreenOff, Runnable onPower, Runnable onVolumeUp,
+                          Runnable onVolumeDown, Runnable onBack, Runnable onHome,
+                          Runnable onRecent, Runnable onPaste, Runnable onTextInput,
+                          Runnable onToggleTop, Runnable onAbout,
+                          java.util.function.BooleanSupplier topState,
+                          java.util.function.BooleanSupplier screenOffState) {
     }
 
     /** 菜单项：图标 + 文案 + 快捷键（可空）+ 勾选态。MirrorWindow 用 shortcut 注册加速器。 */
@@ -65,6 +67,10 @@ public final class SideToolbar extends VBox {
         shot.setOnAction(e -> actions.onScreenshot().run());
         Button rotate = iconButton(ToolIcons.svg(ToolIcons.ROTATE, ICON), "旋转");
         rotate.setOnAction(e -> actions.onRotate().run());
+        // 熄屏投屏：面板灭、镜像继续（scrcpy SET_DISPLAY_POWER）；激活态高亮
+        Button screenOff = iconButton(ToolIcons.svg(ToolIcons.DARK_MODE, ICON), "熄屏投屏");
+        screenOff.getStyleClass().add("screen-off-btn");
+        screenOff.setOnAction(e -> actions.onToggleScreenOff().run());
         Button power = iconButton(ToolIcons.svg(ToolIcons.POWER, ICON), "电源");
         power.setOnAction(e -> actions.onPower().run());
         Button volUp = iconButton(ToolIcons.svg(ToolIcons.VOL_UP, ICON), "音量加");
@@ -80,8 +86,9 @@ public final class SideToolbar extends VBox {
         Button paste = iconButton(ToolIcons.svg(ToolIcons.PASTE, ICON), "粘贴到输入框");
         paste.setOnAction(e -> actions.onPaste().run());
 
-        getChildren().addAll(close, menuBtn, hSep(), shot, rotate, power,
-                volUp, volDown, paste, hSep(), back, home, recent);
+        getChildren().addAll(close, menuBtn, hSep(), shot, rotate, screenOff,
+                power, volUp, volDown, paste, hSep(), back, home, recent);
+        refreshToggles();
     }
 
     /** 菜单项列表（与下拉菜单、场景加速器共用同一定义）；每次打开菜单时重建，勾选态实时反映。 */
@@ -94,6 +101,8 @@ public final class SideToolbar extends VBox {
                 sc(KeyCode.S, KeyCombination.SHIFT_DOWN), null, actions.onScreenshot(), false));
         entries.add(new MenuEntry("旋转", ToolIcons.svg(ToolIcons.ROTATE, MENU_ICON),
                 sc(KeyCode.R), null, actions.onRotate(), false));
+        entries.add(new MenuEntry("熄屏投屏", ToolIcons.svg(ToolIcons.DARK_MODE, MENU_ICON),
+                null, null, actions.onToggleScreenOff(), actions.screenOffState().getAsBoolean()));
         entries.add(new MenuEntry("音量加", ToolIcons.svg(ToolIcons.VOL_UP, MENU_ICON),
                 sc(KeyCode.EQUALS, KeyCombination.SHIFT_DOWN), null, actions.onVolumeUp(), false));
         entries.add(new MenuEntry("音量减", ToolIcons.svg(ToolIcons.VOL_DOWN, MENU_ICON),
@@ -118,6 +127,21 @@ public final class SideToolbar extends VBox {
                         e.shortcut() != null ? displayText((KeyCodeCombination) e.shortcut()) : null,
                         e.action(), e.checked()))
                 .toList();
+    }
+
+    /** 熄屏按钮 active 高亮同步（toggle 后由 MirrorWindow 在 FX 线程调用）。 */
+    public void refreshToggles() {
+        markActive(".screen-off-btn", actions.screenOffState().getAsBoolean());
+    }
+
+    private void markActive(String styleClass, boolean active) {
+        for (var node : lookupAll(styleClass)) {
+            if (active) {
+                node.getStyleClass().add("active");
+            } else {
+                node.getStyleClass().remove("active");
+            }
+        }
     }
 
     private void showMenu(Button anchor) {

@@ -845,6 +845,15 @@ public final class ScrcpyConnection implements DeviceConnection {
         }
 
         @Override
+        public void setDisplayPower(boolean on) {
+            try {
+                writer().writeSetDisplayPower(on);
+            } catch (IOException e) {
+                throw new RuntimeException("set display power failed: " + e.getMessage(), e);
+            }
+        }
+
+        @Override
         public void setRotationHorizontal() {
             try {
                 writer().writeEmpty(ScrcpyProtocol.TYPE_ROTATE_DEVICE);

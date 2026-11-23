@@ -105,7 +105,8 @@ public final class MirrorWindow {
         view.fitWidthProperty().bind(screenHolder.widthProperty());
         view.fitHeightProperty().bind(screenHolder.heightProperty());
 
-        SideToolbar toolbar = new SideToolbar(buildActions());
+        this.toolbar = new SideToolbar(buildActions());
+        SideToolbar toolbar = this.toolbar;
         StackPane toolbarHolder = new StackPane(toolbar);
         toolbarHolder.setPadding(new Insets(2, 18, 2, 0));
         toolbarHolder.setMinWidth(64);
@@ -241,11 +242,15 @@ public final class MirrorWindow {
         }
     }
 
+    private volatile boolean screenOff;
+    private SideToolbar toolbar;
+
     private SideToolbar.Actions buildActions() {
         return new SideToolbar.Actions(
                 stage::close,
                 this::onScreenshot,
                 this::onRotate,
+                this::onToggleScreenOff,
                 () -> run(() -> session.controller().keyPower()),
                 () -> run(() -> session.controller().keyVolumeUp()),
                 () -> run(() -> session.controller().keyVolumeDown()),
@@ -256,7 +261,25 @@ public final class MirrorWindow {
                 this::onTextInput,
                 this::onToggleTop,
                 this::onAbout,
-                this::isAlwaysOnTop);
+                this::isAlwaysOnTop,
+                () -> screenOff);
+    }
+
+    /** 熄屏投屏 toggle：面板灭、虚拟显示继续出帧，触摸/按键远控照常。 */
+    private void onToggleScreenOff() {
+        MirrorSession s = session;
+        if (s == null) {
+            statusBar.setText("设备连接中，稍候再试");
+            return;
+        }
+        boolean target = !screenOff;
+        run(() -> s.controller().setDisplayPower(target));
+        screenOff = target;
+        statusBar.setText(target ? "已熄屏投屏（画面继续，触摸/按键仍有效）"
+                : "已恢复亮屏");
+        com.hnscrcpy.ui.UiLog.info("[" + device.serial() + "] "
+                + (target ? "熄屏投屏开启" : "熄屏投屏关闭"));
+        toolbar.refreshToggles();
     }
 
     private boolean isAlwaysOnTop() {

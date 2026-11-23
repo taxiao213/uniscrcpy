@@ -117,4 +117,11 @@ public final class ControlMessageWriter {
         out.writeByte(copyKey);
         out.flush();
     }
+
+    /** type(u8) on(u8)。熄屏投屏：物理屏灭，虚拟显示继续编码出帧（官方 -S 机制）。 */
+    public synchronized void writeSetDisplayPower(boolean on) throws IOException {
+        out.writeByte(ScrcpyProtocol.TYPE_SET_DISPLAY_POWER);
+        out.writeByte(on ? 1 : 0);
+        out.flush();
+    }
 }

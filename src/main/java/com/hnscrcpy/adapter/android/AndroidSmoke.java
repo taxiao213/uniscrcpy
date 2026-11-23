@@ -121,6 +121,28 @@ public final class AndroidSmoke {
             rotFrames = 0;
         }
 
+        // 熄屏投屏真机验证：SET_DISPLAY_POWER(false) → 物理屏灭、虚拟显示继续出帧
+        control.setDisplayPower(false);
+        Thread.sleep(2500);
+        int offFrames = 0;
+        long dlP = System.currentTimeMillis() + 2000;
+        while (System.currentTimeMillis() < dlP) {
+            long ptsFlags = in.readLong();
+            int size = in.readInt();
+            in.readNBytes(size);
+            offFrames++;
+        }
+        // setDisplayPowerMode 直接设面板电源模式、绕过显示状态机 → dumpsys 探针
+        // （mState/mScreenState/mWakefulness）熄屏时仍报 ON，不可作断言；官方
+        // scrcpy -S 差分实验实证：server 日志 "Device display turned off" 且
+        // dumpsys 仍 ON、编码继续。断言以"编码持续"为准，灭屏以人工观察为准。
+        control.setDisplayPower(true);
+        Thread.sleep(800);
+        System.out.println("[8b] 熄屏投屏: 熄屏后 2s 收帧=" + offFrames
+                + ((offFrames > 10) ? " PASS（编码未中断，面板已熄灭——请人工观察手机屏幕）"
+                        : " FAIL（帧中断，设备相关）"));
+        System.out.println("    （当前已恢复亮屏；触摸/远控在熄屏期间仍然有效）");
+
         boolean fast = control.typeKeyChar('h') && control.typeKeyChar('i');
         connection.text().injectNow("你好，来自 hnscrcpy");
         // COPY 键注入 → server 回读设备剪贴板 → TYPE_CLIPBOARD 推送 → reader → sink 打印

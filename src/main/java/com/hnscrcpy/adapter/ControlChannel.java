@@ -76,6 +76,14 @@ public interface ControlChannel {
     default void keyCut() {
     }
 
+    // ---- 熄屏投屏 ----
+    /**
+     * 显示器电源（熄屏投屏）：false=关物理屏（镜像虚拟显示继续出帧，远控不中断），
+     * true=恢复亮屏。仅 Android（scrcpy SET_DISPLAY_POWER）；其他平台默认空实现。
+     */
+    default void setDisplayPower(boolean on) {
+    }
+
     // ---- 旋转 ----
     /** 横屏（设备旋转 90°）。 */
     void setRotationHorizontal();
