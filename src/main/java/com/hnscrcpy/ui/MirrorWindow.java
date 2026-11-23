@@ -56,6 +56,9 @@ public final class MirrorWindow {
     private SessionManager sessions;
     /** 平台适配器（App 按 device.platform 路由注入）。 */
     private DeviceAdapter adapter;
+    /** 零画面判定/首帧确认回调（App 注册 → 控制中心卡片实时更新）。 */
+    private volatile Runnable noVideoSink;
+    private volatile Runnable videoOkSink;
     /** 会话槽位（""=首会话；Android 多开 "#2"/"#3"…）。 */
     private String slot = "";
     // 旋转窗口尺寸锚点：以打开时的窗口为竖屏基准，旋转时做绝对交换（非增量），
@@ -173,6 +176,19 @@ public final class MirrorWindow {
             return;
         }
         session = s;
+        // 实测结论事件化上报（无画面/首帧确认），控制中心据此维护卡片标签
+        s.onNoVideoOutput(() -> {
+            Runnable r = noVideoSink;
+            if (r != null) {
+                javafx.application.Platform.runLater(r);
+            }
+        });
+        s.onVideoVerified(() -> {
+            Runnable r = videoOkSink;
+            if (r != null) {
+                javafx.application.Platform.runLater(r);
+            }
+        });
         try {
             s.start();
         } catch (RuntimeException e) {
@@ -578,6 +594,16 @@ public final class MirrorWindow {
     /** 注册会话清理完成回调（App 据此维护 serial→窗口映射）。 */
     public void setOnClosed(Runnable onClosed) {
         this.onClosed = onClosed;
+    }
+
+    /** 注册零画面实测回调（App → 控制中心卡片；FX 线程回调）。 */
+    public void setOnNoVideoOutput(Runnable sink) {
+        this.noVideoSink = sink;
+    }
+
+    /** 注册首帧确认回调（App → 控制中心卡片；FX 线程回调）。 */
+    public void setOnVideoVerified(Runnable sink) {
+        this.videoOkSink = sink;
     }
 
     /** 已有同设备窗口时置前并聚焦，避免重复开会话互踢。 */

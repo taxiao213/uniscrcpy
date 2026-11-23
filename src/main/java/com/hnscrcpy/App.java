@@ -304,6 +304,9 @@ public class App extends Application {
         MirrorWindow window = new MirrorWindow();
         mirrorWindows.put(windowKey, window);
         window.setOnClosed(() -> mirrorWindows.remove(windowKey));
+        // 实测结论事件化 → 控制中心卡片（无画面判定/首帧确认，FX 线程回调）
+        window.setOnNoVideoOutput(() -> controlCenter.markNoVideoDevice(serial));
+        window.setOnVideoVerified(() -> controlCenter.markVideoOkDevice(serial));
         window.open(device, controlCenter.videoConfig(), !noControl, sessions, adapter, slot);
         UiLog.info("发起投屏[" + platform.displayName() + "]: " + serial
                 + (slot.isEmpty() ? "" : "（槽位 " + slot + "）"));

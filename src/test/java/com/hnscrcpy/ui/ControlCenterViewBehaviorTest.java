@@ -121,4 +121,32 @@ class ControlCenterViewBehaviorTest {
         assertThat(statusTools.getText()).isEqualTo("● hdc 未就绪");
         assertThat(statusTools.getStyleClass()).contains("dot-bad").doesNotContain("dot-ok");
     }
+
+    @Test
+    @DisplayName("实测结论生命周期：无画面标记加入 / 首帧确认移除 / 设备离线修剪")
+    void noVideoVerdict_lifecycle() throws Exception {
+        ControlCenterView view = newView();
+        var f = view.getClass().getDeclaredField("noVideoVerdicts");
+        f.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.Set<String> verdicts = (java.util.Set<String>) f.get(view);
+
+        // 前置：设备在线（结论只对在列表内的设备保留）
+        syncFx(() -> view.setDevices(List.of(
+                new DeviceInfo("SN-BAD", "畅享 70X", "5.0.0", Platform.HARMONY, "device", 0),
+                new DeviceInfo("SN-OK", "Pixel 5", "15", Platform.ANDROID, "device", 35))));
+
+        syncFx(() -> view.markNoVideoDevice("SN-BAD"));
+        assertThat(verdicts).contains("SN-BAD");
+
+        // 首帧确认 → 清除结论（重试成功场景）
+        syncFx(() -> view.markVideoOkDevice("SN-BAD"));
+        assertThat(verdicts).doesNotContain("SN-BAD");
+
+        // 设备离线（重插/列表变化）→ 修剪，不跨会话持久
+        syncFx(() -> view.markNoVideoDevice("SN-BAD"));
+        syncFx(() -> view.setDevices(List.of(
+                new DeviceInfo("SN-OK", "Pixel 5", "15", Platform.ANDROID, "device", 35))));
+        assertThat(verdicts).doesNotContain("SN-BAD");
+    }
 }

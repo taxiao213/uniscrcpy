@@ -101,6 +101,13 @@ public final class MirrorSession implements AutoCloseable {
     /** 本代流零画面输出标记（每代重置；设备重插/重连即重测，不按 serial 持久）。 */
     private final java.util.concurrent.atomic.AtomicBoolean noVideoOutput =
             new java.util.concurrent.atomic.AtomicBoolean();
+    /** 本代流是否已解码出帧（每代重置；首次出帧即向监听者确认「视频正常」）。 */
+    private final java.util.concurrent.atomic.AtomicBoolean videoVerified =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    /** 零画面判定回调（单次/代；MirrorWindow 注册，实现方线程调用）。 */
+    private volatile Runnable noVideoListener;
+    /** 首帧解码确认回调（单次/代；MirrorWindow 注册，实现方线程调用）。 */
+    private volatile Runnable videoOkListener;
 
     private volatile State state = State.IDLE;
 
@@ -154,9 +161,18 @@ public final class MirrorSession implements AutoCloseable {
                 }
             }
         });
-        renderScheduler.setStatsListener(fps -> status("FPS " + fps
-                + " | 解码 " + pump.decodedCount() + " | 丢帧 " + pump.droppedCount()
-                + (noVideoOutput.get() ? " | ⚠ 设备无画面输出（设备侧不出帧）" : "")));
+        renderScheduler.setStatsListener(fps -> {
+            // 首帧解码即确认本代视频正常（清「黑屏」判定；~1s 级延迟，比等看门狗 tick 快）
+            if (pump.decodedCount() > 0 && videoVerified.compareAndSet(false, true)) {
+                Runnable r = videoOkListener;
+                if (r != null) {
+                    r.run();
+                }
+            }
+            status("FPS " + fps
+                    + " | 解码 " + pump.decodedCount() + " | 丢帧 " + pump.droppedCount()
+                    + (noVideoOutput.get() ? " | ⚠ 设备无画面输出（设备侧不出帧）" : ""));
+        });
         // 旋转自适应：解码帧宽高比变化时同步映射器
         renderScheduler.setFrameHook(() -> {
             var f = pump.latestFrame();
@@ -392,6 +408,7 @@ public final class MirrorSession implements AutoCloseable {
         watchdogLastDecoded.set(-1);
         silentTicks = 0;
         noVideoOutput.set(false); // 每代流重新实测（重连/重插后不沿用旧结论）
+        videoVerified.set(false);
         streamStartedAtMs = System.currentTimeMillis();
         if (watchdogTask != null) {
             watchdogTask.cancel(false);
@@ -446,6 +463,10 @@ public final class MirrorSession implements AutoCloseable {
                                 + "——应用侧无法修复，OTA 或换设备");
                         log.warn("no video output: fed {} pkts, 0 decoded in generation",
                                 pump.consumedCount());
+                        Runnable r = noVideoListener;
+                        if (r != null) {
+                            r.run();
+                        }
                     }
                 }
                 log.debug("stream fed ({} pkts) but no decoded output (static screen?), keep waiting",
@@ -494,6 +515,16 @@ public final class MirrorSession implements AutoCloseable {
     /** 本代流是否判定为设备侧零画面输出（控制中心据此在设备卡片上打警示标签）。 */
     public boolean isNoVideoOutput() {
         return noVideoOutput.get();
+    }
+
+    /** 注册零画面判定回调（单次/代；实现方线程调用，消费方自行切线程）。 */
+    public void onNoVideoOutput(Runnable listener) {
+        this.noVideoListener = listener;
+    }
+
+    /** 注册首帧解码确认回调（单次/代；实现方线程调用，消费方自行切线程）。 */
+    public void onVideoVerified(Runnable listener) {
+        this.videoOkListener = listener;
     }
 
     /**

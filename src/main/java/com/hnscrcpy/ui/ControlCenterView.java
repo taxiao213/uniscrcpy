@@ -127,8 +127,10 @@ public final class ControlCenterView {
     private final Map<Platform, Pane> chevPanes = new LinkedHashMap<>();
     private final Map<Platform, VBox> rowBoxes = new LinkedHashMap<>();
     private volatile List<DeviceInfo> devices = List.of();
-    /** 当前活跃会话中被判定「设备侧无画面输出」的 serial 集（每次刷新实时计算，不持久）。 */
-    private volatile java.util.Set<String> noVideoSerials = java.util.Set.of();
+    /** 本次运行内「设备侧无画面」实测结论（事件驱动：无画面判定加入/首帧确认移除；
+     *  设备离线自动修剪，重插/重启归零——不跨会话持久）。 */
+    private final java.util.Set<String> noVideoVerdicts =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** 列表重建去重快照：内容未变则跳过整树重建（3s 定时刷新不再每轮清空重挂）。 */
     private volatile String listSnapshot = "";
     /** 当前展开的设备操作弹窗：展开期间挂起重建（重建会替换 owner 节点把弹窗收走）。 */
@@ -325,18 +327,13 @@ public final class ControlCenterView {
 
     private void refreshDevices() {
         String q = searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase();
-        // 零画面输出集实时计算（会话每代重测，不按 serial 持久）
-        java.util.Set<String> noVideo = new java.util.HashSet<>();
-        for (MirrorSession s : sessions.active()) {
-            if (s.isNoVideoOutput()) {
-                noVideo.add(s.serial());
-            }
-        }
+        // 修剪已离线设备的实测结论（重插/重启即重测，不按 serial 跨会话持久）
+        noVideoVerdicts.removeIf(sn -> devices.stream().noneMatch(d -> d.serial().equals(sn)));
         StringBuilder snapBuf = new StringBuilder();
         for (DeviceInfo d : devices) {
             snapBuf.append(d.serial()).append('\u0001').append(d.state()).append('\u0001')
                     .append((int) sessions.countBy(d.platform(), d.serial())).append('\u0001')
-                    .append(noVideo.contains(d.serial())).append('\u0002');
+                    .append(noVideoVerdicts.contains(d.serial())).append('\u0002');
         }
         snapBuf.append(filter).append('\u0001').append(q).append('\u0001').append(listMode)
                 .append('\u0001').append(folded).append('\u0001').append(selectedSerials);
@@ -349,7 +346,6 @@ public final class ControlCenterView {
             return;
         }
         listSnapshot = snap;
-        noVideoSerials = java.util.Set.copyOf(noVideo);
         groupsBox.getChildren().clear();
         chevPanes.clear();
         rowBoxes.clear();
@@ -509,10 +505,10 @@ public final class ControlCenterView {
             }
         }
         meta.getChildren().add(state);
-        if (live && noVideoSerials.contains(d.serial())) {
+        if (noVideoVerdicts.contains(d.serial())) {
             Label noVideo = label("黑屏 · 设备无画面", "tag", "tag-warn");
-            noVideo.setTooltip(new Tooltip("会话已建立但设备侧不出帧（合成器未交付画面），"
-                    + "应用侧无法修复。断开重连会自动重测。"));
+            noVideo.setTooltip(new Tooltip("上次实测：会话已建立但设备侧不出帧（合成器未交付画面），"
+                    + "应用侧无法修复。断开重连/重插设备会自动重测。"));
             meta.getChildren().add(noVideo);
         }
         DeviceCaps caps = capsFor(d);
@@ -543,7 +539,11 @@ public final class ControlCenterView {
             p.setOnAction(e -> onDeviceSelected.accept(d));
             ops.getChildren().add(p);
         } else if (!live) {
-            Button p = primaryBtn("投屏", "monitor");
+            boolean noVideo = noVideoVerdicts.contains(d.serial());
+            Button p = primaryBtn(noVideo ? "重试投屏" : "投屏", "monitor");
+            if (noVideo) {
+                p.setTooltip(new Tooltip("上次实测：设备侧无画面输出（设备缺陷，非应用问题）。点击重新探测。"));
+            }
             p.setOnAction(e -> onDeviceSelected.accept(d));
             ops.getChildren().add(p);
         }
@@ -715,7 +715,11 @@ public final class ControlCenterView {
             p = primaryBtn("聚焦", "pin");
             p.setOnAction(e -> onFocusSessions.accept(d.serial()));
         } else {
-            p = primaryBtn("投屏", "monitor");
+            boolean noVideo = noVideoVerdicts.contains(d.serial());
+            p = primaryBtn(noVideo ? "重试投屏" : "投屏", "monitor");
+            if (noVideo) {
+                p.setTooltip(new Tooltip("上次实测：设备侧无画面输出（设备缺陷）。点击重新探测。"));
+            }
             p.setOnAction(e -> onDeviceSelected.accept(d));
         }
         ops.getChildren().add(p);
@@ -1185,6 +1189,18 @@ public final class ControlCenterView {
     }
 
     // ================= 外部接口 =================
+
+    /** 实测判定：设备侧无画面输出（MirrorWindow 事件回调，FX 线程）。 */
+    public void markNoVideoDevice(String serial) {
+        noVideoVerdicts.add(serial);
+        refreshDevices();
+    }
+
+    /** 实测判定：本代流首帧解码成功（清除无画面结论）。 */
+    public void markVideoOkDevice(String serial) {
+        noVideoVerdicts.remove(serial);
+        refreshDevices();
+    }
 
     public VideoConfig videoConfig() {
         int fps = Integer.parseInt(fpsBox.getValue());
