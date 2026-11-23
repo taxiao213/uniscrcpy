@@ -436,15 +436,17 @@ public final class MirrorSession implements AutoCloseable {
                 if (shouldMarkNoVideoOutput(
                         System.currentTimeMillis() - streamStartedAtMs,
                         decoded, pump.consumedCount(), pump.decodeFailedCount())) {
-                    noVideoOutput.set(true);
-                    DiagnosticRegistry.record(serial, Type.WATCHDOG_STALL,
-                            "会话已 " + (System.currentTimeMillis() - streamStartedAtMs)
-                                    + "ms、已喂包 " + pump.consumedCount()
-                                    + "，但从未解码出帧 → 设备侧无画面输出");
-                    status("已连接设备，但设备侧无画面输出（只收到参数集，合成器未交付帧）"
-                            + "——应用侧无法修复，OTA 或换设备");
-                    log.warn("no video output: fed {} pkts, 0 decoded in generation",
-                            pump.consumedCount());
+                    // CAS 守卫：每代流只记一次告警（状态栏常驻提示由 FPS 统计行携带）
+                    if (noVideoOutput.compareAndSet(false, true)) {
+                        DiagnosticRegistry.record(serial, Type.WATCHDOG_STALL,
+                                "会话已 " + (System.currentTimeMillis() - streamStartedAtMs)
+                                        + "ms、已喂包 " + pump.consumedCount()
+                                        + "，但从未解码出帧 → 设备侧无画面输出");
+                        status("已连接设备，但设备侧无画面输出（只收到参数集，合成器未交付帧）"
+                                + "——应用侧无法修复，OTA 或换设备");
+                        log.warn("no video output: fed {} pkts, 0 decoded in generation",
+                                pump.consumedCount());
+                    }
                 }
                 log.debug("stream fed ({} pkts) but no decoded output (static screen?), keep waiting",
                         pump.consumedCount());
