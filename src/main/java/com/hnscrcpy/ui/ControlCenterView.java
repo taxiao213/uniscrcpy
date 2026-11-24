@@ -106,6 +106,8 @@ public final class ControlCenterView {
     private final VBox groupsBox = new VBox(4);
     private final VBox logBox = new VBox(2);
     private final FlowPane batchChips = new FlowPane(6, 6);
+    /** 批量动作按钮（无目标会话时置灰）。 */
+    private List<Button> batchButtons = List.of();
     private final TextField searchField = new TextField();
     private final TextField wirelessField = new TextField();
     private final Label wirelessResult = new Label();
@@ -1071,6 +1073,10 @@ public final class ControlCenterView {
             batch.add(b, i % 3, i / 3);
         }
         p.getChildren().add(batch);
+        batchButtons = new ArrayList<>();
+        for (javafx.scene.Node n : batch.getChildren()) {
+            batchButtons.add((Button) n);
+        }
         batchHint.getStyleClass().add("panel-hint");
         p.getChildren().add(batchHint);
         refreshBatchChips();
@@ -1088,7 +1094,8 @@ public final class ControlCenterView {
                         11, s.platform() == Platform.ANDROID ? WEB_ANDROID : WEB_HARMONY));
                 batchChips.getChildren().add(chip);
             }
-            batchHint.setText(active.isEmpty() ? "（暂无活跃会话）"
+            batchHint.setText(active.isEmpty()
+                    ? "（暂无活跃会话）批量控制作用于投屏中的会话：请先投屏，或点顶部「一键批量投屏」。"
                     : "作用于全部 " + active.size() + " 个活跃会话；勾选设备后仅作用于勾选集。");
         } else {
             for (String serial : selectedSerials) {
@@ -1096,7 +1103,18 @@ public final class ControlCenterView {
                 chip.setGraphic(Icons.icon("check", 11, WEB_ACCENT));
                 batchChips.getChildren().add(chip);
             }
-            batchHint.setText("作用于勾选集 " + targets.size() + " 个会话（清除勾选恢复全部）。");
+            batchHint.setText(targets.isEmpty()
+                    ? "勾选的 " + selectedSerials.size() + " 台设备均未在投屏：批量命令走投屏会话的"
+                            + "控制通道，请先对勾选设备发起投屏。"
+                    : "作用于勾选集 " + targets.size() + " 个会话（清除勾选恢复全部）。");
+        }
+        // 无目标会话时按钮置灰（诚实状态：死点击只会进日志，用户看不到原因）
+        boolean anyTarget = !targets.isEmpty();
+        for (Button b : batchButtons) {
+            b.setDisable(!anyTarget);
+            b.setTooltip(new Tooltip(anyTarget
+                    ? "向目标会话下发该按键"
+                    : "没有目标会话——批量控制作用于投屏中的会话，请先对设备发起投屏"));
         }
         statusCounts.setText("在线 " + devices.size() + " · 会话 " + active.size()
                 + " · 勾选 " + selectedSerials.size());
