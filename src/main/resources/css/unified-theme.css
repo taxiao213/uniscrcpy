@@ -259,16 +259,24 @@
     -fx-background-radius: 7 0 0 7; }
 .seg .toggle-button.seg-last:armed, .seg .toggle-button.seg-last:focused {
     -fx-background-radius: 0 7 7 0; }
-/* 选中段：胶囊高亮，两端全圆角（含首末段/按压/焦点组合态） */
+/* 选中段：accent 实底，圆角与按钮/容器几何一致（选中不改变形状） */
 .seg .toggle-button:selected,
-.seg .toggle-button:selected:focused,
-.seg .toggle-button.seg-first:selected,
-.seg .toggle-button.seg-last:selected,
-.seg .toggle-button.seg-first:selected:focused,
-.seg .toggle-button.seg-last:selected:focused {
+.seg .toggle-button:selected:focused {
     -fx-background-color: -accent; -fx-text-fill: white;
-    -fx-background-radius: 999; -fx-border-radius: 999; }
+    -fx-background-radius: 0; -fx-border-radius: 0; }
 .seg .toggle-button:selected:armed {
     -fx-background-color: derive(-accent, -12%);
-    -fx-background-radius: 999; -fx-border-radius: 999; }
+    -fx-background-radius: 0; -fx-border-radius: 0; }
+.seg .toggle-button.seg-first:selected,
+.seg .toggle-button.seg-first:selected:focused,
+.seg .toggle-button.seg-first:selected:armed {
+    -fx-background-radius: 7 0 0 7; -fx-border-radius: 7 0 0 7; }
+.seg .toggle-button.seg-last:selected,
+.seg .toggle-button.seg-last:selected:focused,
+.seg .toggle-button.seg-last:selected:armed {
+    -fx-background-radius: 0 7 7 0; -fx-border-radius: 0 7 7 0; }
+.seg .toggle-button.seg-first.seg-last:selected,
+.seg .toggle-button.seg-first.seg-last:selected:focused,
+.seg .toggle-button.seg-first.seg-last:selected:armed {
+    -fx-background-radius: 7; -fx-border-radius: 7; }
 .addr-chip:pressed { -fx-background-color: rgba(255, 255, 255, 0.10); }

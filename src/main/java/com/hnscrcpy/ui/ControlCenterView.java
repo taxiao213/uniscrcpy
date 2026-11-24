@@ -560,40 +560,7 @@ public final class ControlCenterView {
         }
         Region grow = new Region();
         HBox.setHgrow(grow, Priority.ALWAYS);
-        // 批量勾选（勾选后批量控制只作用于勾选设备）
-        ToggleButton select = new ToggleButton();
-        select.getStyleClass().addAll("btn", "btn-ghost");
-        select.setGraphic(Icons.icon("check", 13, selectedSerials.contains(d.serial())
-                ? WEB_ACCENT : WEB_TXT2));
-        select.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
-        select.setTooltip(new Tooltip("加入批量控制勾选"));
-        select.setSelected(selectedSerials.contains(d.serial()));
-        select.setOnAction(e -> {
-            if (select.isSelected()) {
-                selectedSerials.add(d.serial());
-                select.setGraphic(Icons.icon("check", 13, WEB_ACCENT));
-                card.getStyleClass().add("selected");
-            } else {
-                selectedSerials.remove(d.serial());
-                select.setGraphic(Icons.icon("check", 13, WEB_TXT2));
-                card.getStyleClass().remove("selected");
-            }
-            refreshBatchChips();
-        });
-        Button more = iconBtn("more", "更多操作");
-        more.setOnAction(e -> {
-            ContextMenu menu = deviceMenu(d, live, wireless);
-            openDeviceMenu = menu;
-            menu.setOnHidden(ev -> {
-                if (openDeviceMenu == menu) {
-                    openDeviceMenu = null;
-                }
-                listSnapshot = ""; // 展开期间被挂起的变更，关闭后立即补刷一轮
-                refreshDevices();
-            });
-            menu.show(more, javafx.geometry.Side.BOTTOM, 0, 4);
-        });
-        ops.getChildren().addAll(grow, select, more);
+        ops.getChildren().addAll(grow, selectToggle(d, card), moreButton(d, live, wireless));
 
         card.getChildren().addAll(top, meta, ops);
         if (selectedSerials.contains(d.serial())) {
@@ -656,6 +623,57 @@ public final class ControlCenterView {
         return menu;
     }
 
+    // ---- 卡片/列表共用操作件 ----
+
+    /** 批量勾选开关（勾选后批量控制只作用于勾选设备；shape 勾选时加 .selected 外观类）。 */
+    private ToggleButton selectToggle(DeviceInfo d, Region shape) {
+        ToggleButton select = new ToggleButton();
+        select.getStyleClass().addAll("btn", "btn-ghost");
+        select.setGraphic(Icons.icon("check", 13, selectedSerials.contains(d.serial())
+                ? WEB_ACCENT : WEB_TXT2));
+        select.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+        select.setTooltip(new Tooltip("加入批量控制勾选"));
+        select.setSelected(selectedSerials.contains(d.serial()));
+        if (shape != null && selectedSerials.contains(d.serial())) {
+            shape.getStyleClass().add("selected");
+        }
+        select.setOnAction(e -> {
+            if (select.isSelected()) {
+                selectedSerials.add(d.serial());
+                select.setGraphic(Icons.icon("check", 13, WEB_ACCENT));
+                if (shape != null) {
+                    shape.getStyleClass().add("selected");
+                }
+            } else {
+                selectedSerials.remove(d.serial());
+                select.setGraphic(Icons.icon("check", 13, WEB_TXT2));
+                if (shape != null) {
+                    shape.getStyleClass().remove("selected");
+                }
+            }
+            refreshBatchChips();
+        });
+        return select;
+    }
+
+    /** 更多操作按钮（弹窗展开期挂起整树重建，防止弹窗被定时刷新收走）。 */
+    private Button moreButton(DeviceInfo d, boolean live, boolean wireless) {
+        Button more = iconBtn("more", "更多操作");
+        more.setOnAction(e -> {
+            ContextMenu menu = deviceMenu(d, live, wireless);
+            openDeviceMenu = menu;
+            menu.setOnHidden(ev -> {
+                if (openDeviceMenu == menu) {
+                    openDeviceMenu = null;
+                }
+                listSnapshot = ""; // 展开期间被挂起的变更，关闭后立即补刷一轮
+                refreshDevices();
+            });
+            menu.show(more, javafx.geometry.Side.BOTTOM, 0, 4);
+        });
+        return more;
+    }
+
     private MenuItem menuItem(String icon, String text) {
         MenuItem mi = new MenuItem(text);
         mi.setGraphic(Icons.icon(icon, 13, WEB_TXT2));
@@ -689,9 +707,11 @@ public final class ControlCenterView {
 
     // ---- 紧凑列表行 ----
 
+    /** 紧凑列表行：操作集与卡片完全一致（勾选/更多菜单/重试投屏语义同源）。 */
     private Node deviceRow(DeviceInfo d) {
         int liveCount = (int) sessions.countBy(d.platform(), d.serial());
         boolean live = liveCount > 0;
+        boolean wireless = isWireless(d);
         HBox row = new HBox(10);
         row.getStyleClass().add("drow");
         if (live) {
@@ -708,32 +728,43 @@ public final class ControlCenterView {
         HBox.setHgrow(addr, Priority.ALWAYS);
         Label state = label(live ? "投屏中 ×" + liveCount : "已连接 · 空闲",
                 "badge", live ? "badge-live" : "badge-idle");
+        row.getChildren().addAll(coloredDot(platformColor(d.platform())), name, addr,
+                label(linkType(d), "faint"), state);
+
         HBox ops = new HBox(6);
         ops.setAlignment(Pos.CENTER_RIGHT);
-        boolean multiOpen = capsFor(d).multiOpen();
-        Button p;
-        if (live && multiOpen) {
-            p = primaryBtn("再开一窗", "plus");
+        if (d.unauthorized()) {
+            Button p = primaryBtn("待授权", null);
+            p.setDisable(true);
+            p.setTooltip(new Tooltip("在手机上允许 USB 调试授权后自动恢复"));
+            ops.getChildren().add(p);
+        } else if (live && capsFor(d).multiOpen()) {
+            Button p = primaryBtn("再开一窗", "plus");
+            p.setTooltip(new Tooltip("同一设备可开多个窗口（独立端口 + scid）"));
             p.setOnAction(e -> onDeviceSelected.accept(d));
-        } else if (live) {
-            p = primaryBtn("聚焦", "pin");
-            p.setOnAction(e -> onFocusSessions.accept(d.serial()));
-        } else {
+            ops.getChildren().add(p);
+        } else if (!live) {
             boolean noVideo = noVideoVerdicts.contains(d.serial());
-            p = primaryBtn(noVideo ? "重试投屏" : "投屏", "monitor");
+            Button p = primaryBtn(noVideo ? "重试投屏" : "投屏", "monitor");
             if (noVideo) {
-                p.setTooltip(new Tooltip("上次实测：设备侧无画面输出（设备缺陷）。点击重新探测。"));
+                p.setTooltip(new Tooltip("上次实测：设备侧无画面输出（设备缺陷，非应用问题）。点击重新探测。"));
             }
             p.setOnAction(e -> onDeviceSelected.accept(d));
+            ops.getChildren().add(p);
         }
-        ops.getChildren().add(p);
-        if (isWireless(d)) {
+        if (live && !d.unauthorized()) {
+            Button focus = ghostBtn("聚焦", "pin", "");
+            focus.setOnAction(e -> onFocusSessions.accept(d.serial()));
+            ops.getChildren().add(focus);
+        }
+        if (wireless && !d.unauthorized()) {
             Button disc = ghostBtn("断开", "x", "");
+            disc.setTooltip(new Tooltip("断开无线连接（设备将从列表移除）"));
             disc.setOnAction(e -> disconnectWireless.apply(d.serial(), d.platform()));
             ops.getChildren().add(disc);
         }
-        row.getChildren().addAll(coloredDot(platformColor(d.platform())), name, addr,
-                label(linkType(d), "faint"), state, ops);
+        ops.getChildren().addAll(selectToggle(d, row), moreButton(d, live, wireless));
+        row.getChildren().add(ops);
         return row;
     }
 
