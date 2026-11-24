@@ -214,7 +214,9 @@ public final class MirrorSession implements AutoCloseable {
                 System.getProperty("user.home"), "Pictures", "hnscrcpy");
         java.nio.file.Files.createDirectories(dir);
         String ts = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss").format(new java.util.Date());
-        java.nio.file.Path out = dir.resolve("screenshot-" + ts + ".png");
+        // 文件名带 serial：多设备同秒批量截图互不覆盖（实测：同秒两台后写覆盖先写，只留一个文件）
+        String tag = serial.replaceAll("[^A-Za-z0-9._-]", "-");
+        java.nio.file.Path out = dir.resolve("screenshot-" + tag + "-" + ts + ".png");
         var img = new java.awt.image.BufferedImage(f.width(), f.height(),
                 java.awt.image.BufferedImage.TYPE_INT_ARGB);
         int[] px = new int[f.width() * f.height()];

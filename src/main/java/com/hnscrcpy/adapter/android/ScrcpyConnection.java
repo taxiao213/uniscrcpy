@@ -568,7 +568,9 @@ public final class ScrcpyConnection implements DeviceConnection {
             java.nio.file.Files.createDirectories(dir);
             String ts = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss")
                     .format(new java.util.Date());
-            Path file = dir.resolve("record-" + ts + ".mp4");
+            // 文件名带 serial：多设备同秒批量录屏互不覆盖（与截图同教训）
+            String tag = serial.replaceAll("[^A-Za-z0-9._-]", "-");
+            Path file = dir.resolve("record-" + tag + "-" + ts + ".mp4");
             // 参数集就绪才落盘打开文件；中途启动的包由 muxer 缓冲（requestIDR 保证很快到达）
             recordingMuxer = Mp4Muxer.open(file, () -> new int[]{videoW, videoH},
                     config.fps());

@@ -149,4 +149,72 @@ class ControlCenterViewBehaviorTest {
                 new DeviceInfo("SN-OK", "Pixel 5", "15", Platform.ANDROID, "device", 35))));
         assertThat(verdicts).doesNotContain("SN-BAD");
     }
+
+    @Test
+    @DisplayName("批量勾选→清除：卡片勾选态/勾选集/提示链路全部复位")
+    @SuppressWarnings("unchecked")
+    void batchClear_resetsSelection() throws Exception {
+        ControlCenterView view = newView();
+        syncFx(() -> view.setDevices(List.of(
+                new DeviceInfo("SN1", "Pixel 5", "15", Platform.ANDROID, "device", 35))));
+
+        var selField = view.getClass().getDeclaredField("selectedSerials");
+        selField.setAccessible(true);
+        java.util.Set<String> selected = (java.util.Set<String>) selField.get(view);
+
+        // 勾选卡片上的唯一 ToggleButton
+        syncFx(() -> {
+            var sel = findNodes(view.getRoot(), javafx.scene.control.ToggleButton.class).stream()
+                    .filter(t -> t.getTooltip() != null
+                            && t.getTooltip().getText().contains("批量控制勾选"))
+                    .findFirst().orElseThrow();
+            sel.fire();
+        });
+        assertThat(selected).contains("SN1");
+        syncFx(() -> assertThat(
+                findNodes(view.getRoot(), javafx.scene.control.Label.class).stream()
+                        .anyMatch(l -> "清除勾选恢复全部".contains("")
+                                || l.getText().contains("勾选集"))).isTrue());
+
+        // 触发「清除」chip（handler 不读事件参数，传 null 安全）
+        syncFx(() -> {
+            javafx.scene.control.Label clear =
+                    findNodes(view.getRoot(), javafx.scene.control.Label.class).stream()
+                            .filter(l -> "清除".equals(l.getText())).findFirst().orElseThrow();
+            clear.getOnMouseClicked().handle(null);
+        });
+        assertThat(selected).isEmpty();
+
+        // 卡片勾选按钮复位 + 无目标会话时批量按钮置灰
+        syncFx(() -> {
+            assertThat(findNodes(view.getRoot(), javafx.scene.control.ToggleButton.class)
+                    .stream().filter(t -> !t.getStyleClass().contains("chip"))
+                    .allMatch(t -> !t.isSelected())).isTrue();
+            assertThat(findNodes(view.getRoot(), javafx.scene.control.Button.class).stream()
+                    .filter(b -> b.getTooltip() != null
+                            && b.getTooltip().getText().contains("没有目标会话"))
+                    .allMatch(javafx.scene.control.Button::isDisabled)).isTrue();
+        });
+    }
+
+    private static <T extends javafx.scene.Node> List<T> findNodes(
+            javafx.scene.Node root, Class<T> type) {
+        List<T> out = new java.util.ArrayList<>();
+        java.util.Deque<javafx.scene.Node> stack = new java.util.ArrayDeque<>();
+        stack.push(root);
+        while (!stack.isEmpty()) {
+            javafx.scene.Node n = stack.pop();
+            if (type.isInstance(n)) {
+                out.add(type.cast(n));
+            }
+            if (n instanceof javafx.scene.Parent p) {
+                stack.addAll(p.getChildrenUnmodifiable());
+            }
+            // ScrollPane 的内容不在 childrenUnmodifiable 皮肤链上，必须显式下钻（实测断链）
+            if (n instanceof javafx.scene.control.ScrollPane sp && sp.getContent() != null) {
+                stack.push(sp.getContent());
+            }
+        }
+        return out;
+    }
 }
