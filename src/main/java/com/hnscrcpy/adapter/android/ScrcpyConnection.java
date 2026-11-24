@@ -16,7 +16,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
-import java.io.FileOutputStream;
+import com.hnscrcpy.core.record.Mp4Muxer;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -80,8 +80,7 @@ public final class ScrcpyConnection implements DeviceConnection {
     private boolean tunnelForward;
     private volatile boolean audioEnabled;
     private volatile ScrcpyAudioChannel audioChannel;
-    private volatile FileOutputStream recordingStream;
-    private volatile Path recordingFile;
+    private volatile Mp4Muxer recordingMuxer;
 
     ScrcpyConnection(String sn, VideoConfig config) {
         this(sn, config, new AdbClient(AdbLocator.locate()));
@@ -557,11 +556,11 @@ public final class ScrcpyConnection implements DeviceConnection {
         log.info("scrcpy connection closed: {}", serial);
     }
 
-    // ---- 录屏（裸 Annex B 落盘，VLC 可播；mp4 remux 后续项） ----
+    // ---- 录屏（Annex B → MP4 封装；旋转时 Mp4Muxer 自动分段，返回最后一段） ----
 
     @Override
     public synchronized boolean startRecording() {
-        if (recordingStream != null) {
+        if (recordingMuxer != null) {
             return true;
         }
         try {
@@ -569,12 +568,13 @@ public final class ScrcpyConnection implements DeviceConnection {
             java.nio.file.Files.createDirectories(dir);
             String ts = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss")
                     .format(new java.util.Date());
-            Path file = dir.resolve("record-" + ts + ".h264");
-            recordingStream = new FileOutputStream(file.toFile());
-            recordingFile = file;
+            Path file = dir.resolve("record-" + ts + ".mp4");
+            // 参数集就绪才落盘打开文件；中途启动的包由 muxer 缓冲（requestIDR 保证很快到达）
+            recordingMuxer = Mp4Muxer.open(file, () -> new int[]{videoW, videoH},
+                    config.fps());
             log.info("recording started: {}", file);
             return true;
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             log.warn("recording start failed: {}", e.toString());
             return false;
         }
@@ -582,24 +582,22 @@ public final class ScrcpyConnection implements DeviceConnection {
 
     @Override
     public synchronized boolean isRecording() {
-        return recordingStream != null;
+        return recordingMuxer != null;
     }
 
     @Override
     public synchronized Path stopRecording() {
-        if (recordingStream == null) {
+        if (recordingMuxer == null) {
             return null;
         }
-        Path file = recordingFile;
-        try {
-            recordingStream.close();
-        } catch (IOException e) {
-            log.debug("recording close failed: {}", e.toString());
+        Path last = recordingMuxer.close();
+        recordingMuxer = null;
+        if (last == null) {
+            log.warn("recording stopped with no frames (no SPS/PPS arrived)");
+        } else {
+            log.info("recording stopped: {}", last);
         }
-        recordingStream = null;
-        recordingFile = null;
-        log.info("recording stopped: {}", file);
-        return file;
+        return last;
     }
 
     /**
@@ -626,13 +624,13 @@ public final class ScrcpyConnection implements DeviceConnection {
         return new int[]{x * vw / pw, y * vh / ph};
     }
 
-    /** 帧落盘（ScrcpyStream 帧循环调用；config 与帧都写）。 */
-    void writeRecording(byte[] annexB) {
-        FileOutputStream out = recordingStream;
-        if (out != null) {
+    /** 帧封装（ScrcpyStream 帧循环调用；config 与帧都送 muxer，Annex B + scrcpy meta）。 */
+    void writeRecording(byte[] annexB, long ptsAndFlags) {
+        Mp4Muxer muxer = recordingMuxer;
+        if (muxer != null) {
             try {
-                out.write(annexB);
-            } catch (IOException e) {
+                muxer.writePacket(annexB, ptsAndFlags);
+            } catch (RuntimeException e) {
                 log.warn("recording write failed: {}", e.toString());
             }
         }

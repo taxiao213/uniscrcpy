@@ -101,11 +101,12 @@ public final class ScrcpyStream implements StreamProvider {
     /**
      * 帧循环（独立静态便于伪造字节流单测）。
      * EOF（对端关闭）→ onStreamEnded；其余 IO/协议错误 → onStreamError；
-     * config 帧缓存并与下一关键帧拼接（官方 demuxer pending 策略）；全帧送录屏钩子。
+     * config 帧缓存并与下一关键帧拼接（官方 demuxer pending 策略）；全帧送录屏钩子
+     * （含 scrcpy 帧 meta：低 62 位微秒 pts + config/keyframe 标志，供 MP4 封装用）。
      */
     static void frameLoop(DataInputStream in, FrameSink sink,
                           java.util.function.BooleanSupplier running,
-                          java.util.function.Consumer<byte[]> recorder) throws IOException {
+                          java.util.function.BiConsumer<byte[], Long> recorder) throws IOException {
         try {
             // 每包独立下发（对齐鸿蒙管线语义）：config 包（SPS/PPS）先行为解码器提供参数，
             // 后续 IDR/inter 帧凭已存参数解码。合并成一个 AU 反而会让 DecoderPump 的
@@ -121,7 +122,7 @@ public final class ScrcpyStream implements StreamProvider {
                 if (data.length < size) {
                     throw new IOException("frame truncated");
                 }
-                recorder.accept(data);
+                recorder.accept(data, ptsAndFlags);
                 if (firstFrame) {
                     sink.onStreamReady();
                     firstFrame = false;

@@ -612,11 +612,15 @@ public final class ControlCenterView {
         MirrorSession session = live ? sessions.get(d.platform(), d.serial()) : null;
         if (live && session != null && session.caps().record()) {
             boolean recording = session.isRecording();
-            MenuItem rec = menuItem("rec", recording ? "停止录屏" : "开始录屏（H.264）");
+            MenuItem rec = menuItem("rec", recording ? "停止录屏" : "开始录屏（MP4）");
             rec.setOnAction(e -> {
                 if (recording) {
                     java.nio.file.Path f = session.stopRecording();
-                    UiLog.info("录屏完成[" + d.serial() + "]: " + f);
+                    if (f == null) {
+                        UiLog.warn("录屏完成[" + d.serial() + "]: 未录到画面（无视频流参数集）");
+                    } else {
+                        UiLog.info("录屏完成[" + d.serial() + "]: " + f);
+                    }
                 } else if (session.startRecording()) {
                     UiLog.info("录屏开始[" + d.serial() + "]");
                 } else {

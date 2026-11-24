@@ -71,7 +71,7 @@ class ScrcpyStreamFrameTest {
         var sink = new Sink();
         List<byte[]> recorded = new ArrayList<>();
         ScrcpyStream.frameLoop(new DataInputStream(new ByteArrayInputStream(out.toByteArray())),
-                sink, () -> true, recorded::add);
+                sink, () -> true, (b, pts) -> recorded.add(b));
         assertThat(sink.ready).isTrue();
         assertThat(sink.frames).hasSize(3); // 逐包透传（config AU 独立下发）
         assertThat(sink.frames.get(0)).containsExactly(1, 2, 3);
@@ -88,7 +88,7 @@ class ScrcpyStreamFrameTest {
         out.write(frame(1, new byte[]{9}), 0, 13);
         var sink = new Sink();
         ScrcpyStream.frameLoop(new DataInputStream(new ByteArrayInputStream(out.toByteArray())),
-                sink, () -> true, r -> {
+                sink, () -> true, (r, pts) -> {
                 });
         assertThat(sink.frames).hasSize(1);
         assertThat(sink.frames.get(0)).containsExactly(9);
@@ -102,7 +102,7 @@ class ScrcpyStreamFrameTest {
         var sink = new Sink();
         boolean[] run = {true};
         ScrcpyStream.frameLoop(new DataInputStream(new ByteArrayInputStream(out.toByteArray())),
-                sink, () -> run[0], r -> run[0] = false); // 首帧后停止
+                sink, () -> run[0], (r, pts) -> run[0] = false); // 首帧后停止
         assertThat(sink.frames).hasSize(1);
         assertThat(sink.ended).isFalse(); // 主动停止不触发 ended
         assertThat(sink.error).isNull();
@@ -116,7 +116,7 @@ class ScrcpyStreamFrameTest {
         var sink = new Sink();
         org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                         ScrcpyStream.frameLoop(new DataInputStream(new ByteArrayInputStream(out.toByteArray())),
-                                sink, () -> true, r -> {
+                                sink, () -> true, (r, pts) -> {
                                 }))
                 .isInstanceOf(IOException.class);
         assertThat(sink.frames).isEmpty();
