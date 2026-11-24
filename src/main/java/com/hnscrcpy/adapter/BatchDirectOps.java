@@ -48,29 +48,40 @@ public final class BatchDirectOps {
         void accept(boolean ok, String message);
     }
 
+    /** 直连执行结果：ok + 人读消息（截图成功也返回非 null 消息，禁止 null 哨兵）。 */
+    public record DirectResult(boolean ok, String message) {
+        static DirectResult ok(String message) {
+            return new DirectResult(true, message);
+        }
+
+        static DirectResult fail(String message) {
+            return new DirectResult(false, message);
+        }
+    }
+
     /** 异步执行（hdc/adb 阻塞子进程，绝不占 FX/会话线程）。 */
     public static void executeAsync(Platform platform, String serial, Action action,
                                     ResultCallback cb) {
         POOL.execute(() -> {
-            String msg;
+            DirectResult r;
             try {
-                msg = execute(platform, serial, action);
+                r = execute(platform, serial, action);
             } catch (Exception e) {
                 log.warn("batch direct {} {} failed: {}", serial, action, e.toString());
-                msg = "执行异常: " + e.getMessage();
+                r = DirectResult.fail("执行异常: " + e.getMessage());
             }
-            cb.accept(msg == null, msg == null ? "已下发" : msg);
+            cb.accept(r.ok(), r.message());
         });
     }
 
     /**
-     * 同步执行；返回 null = 成功，否则为失败/不支持说明。
-     * 阻塞（子进程最长 20s），仅供 {@link #executeAsync} 与测试调用。
+     * 同步执行。阻塞（子进程最长 20s），仅供 {@link #executeAsync} 与测试调用。
      */
-    public static String execute(Platform platform, String serial, Action action) {
+    public static DirectResult execute(Platform platform, String serial, Action action) {
         if (action == Action.SCREENSHOT) {
             Path f = screenshot(platform, serial);
-            return f == null ? "截图失败（详见应用日志）" : "已保存 " + f;
+            return f == null ? DirectResult.fail("截图失败（详见应用日志）")
+                    : DirectResult.ok("已保存 " + f);
         }
         if (platform == Platform.ANDROID) {
             Integer code = switch (action) {
@@ -82,22 +93,23 @@ public final class BatchDirectOps {
                 default -> null;
             };
             if (code == null) {
-                return "不支持的动作";
+                return DirectResult.fail("不支持的动作");
             }
             ProcessRunner.Result r = ProcessRunner.run(
                     adbKeyCommand(AdbLocator.locate().toString(), serial, code),
                     20, java.util.concurrent.TimeUnit.SECONDS);
-            return r.ok() ? null : "adb keyevent 失败: " + r.output().trim();
+            return r.ok() ? DirectResult.ok("已下发")
+                    : DirectResult.fail("adb keyevent 失败: " + r.output().trim());
         }
         // 鸿蒙（未投屏）
         String hdc = HdcLocator.locate().toString();
         return switch (action) {
             case BACK -> runHdc(hdcKeyCommand(hdc, serial, "Back"));
             case HOME -> runHdc(hdcKeyCommand(hdc, serial, "Home"));
-            case RECENTS -> "未投屏鸿蒙设备不支持最近任务（无注入通道），投屏后可用";
+            case RECENTS -> DirectResult.fail("未投屏鸿蒙设备不支持最近任务（无注入通道），投屏后可用");
             case VOLUME_UP -> runHdc(hdcUinputCommand(hdc, serial, 115));
             case VOLUME_DOWN -> runHdc(hdcUinputCommand(hdc, serial, 114));
-            default -> "不支持的动作";
+            default -> DirectResult.fail("不支持的动作");
         };
     }
 
@@ -174,12 +186,12 @@ public final class BatchDirectOps {
         return List.of(hdcPath, "-t", sn, "file", "recv", remotePath, local);
     }
 
-    private static String runHdc(List<String> command) {
+    private static DirectResult runHdc(List<String> command) {
         ProcessRunner.Result r = ProcessRunner.run(command, 20, java.util.concurrent.TimeUnit.SECONDS);
         // uitest/uinput 成功时输出 "No Error"/"you raised the key N"；非零退出或含 Fail/Error 才算失败
         if (r.ok() && !r.output().contains("Fail")) {
-            return null;
+            return DirectResult.ok("已下发");
         }
-        return "命令失败: " + r.output().trim();
+        return DirectResult.fail("命令失败: " + r.output().trim());
     }
 }

@@ -63,8 +63,9 @@ class BatchDirectOpsTest {
     @Test
     @DisplayName("鸿蒙未投屏「最近任务」明确不支持（而非静默失败）")
     void recentsIdleHarmony_unsupported() {
-        String msg = BatchDirectOps.execute(Platform.HARMONY, "nonexistent-device",
-                BatchDirectOps.Action.RECENTS);
-        assertThat(msg).contains("不支持最近任务");
+        BatchDirectOps.DirectResult r = BatchDirectOps.execute(Platform.HARMONY,
+                "nonexistent-device", BatchDirectOps.Action.RECENTS);
+        assertThat(r.ok()).isFalse();
+        assertThat(r.message()).contains("不支持最近任务");
     }
 }
