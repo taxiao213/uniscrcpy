@@ -72,7 +72,7 @@
                       -fx-background-color: rgba(255, 255, 255, 0.05); }
 .btn-ghost:disabled { -fx-opacity: 0.4; }
 .btn-ghost.accent   { -fx-border-color: -accent-bd; -fx-text-fill: #a9c4ff; }
-.btn-ghost.accent:hover { -fx-text-fill: #cfe0ff; -fx-background-color: -accent-bg; }
+.btn-ghost.accent:hover { -fx-text-fill: #ffffff; -fx-background-color: -accent-bg; }
 .iconbtn    { -fx-background-color: transparent; -fx-padding: 5; -fx-cursor: hand; }
 .iconbtn:hover { -fx-background-color: rgba(255, 255, 255, 0.08); }
 .iconbtn.on { -fx-background-color: -accent-bg; -fx-background-radius: 8; -fx-border-radius: 8; }
@@ -85,7 +85,7 @@
     -fx-font-weight: bold; -fx-cursor: hand;
 }
 .chip:hover, .seg .toggle-button:hover { -fx-text-fill: -txt; }
-.chip:selected { -fx-background-color: -accent-bg; -fx-text-fill: #cfe0ff;
+.chip:selected { -fx-background-color: -accent-bg; -fx-text-fill: #ffffff;
                  -fx-border-color: -accent-bd; }
 .seg { -fx-background-color: -field; -fx-background-radius: 7;
        -fx-border-color: -line2; -fx-border-radius: 7; -fx-border-width: 1; }

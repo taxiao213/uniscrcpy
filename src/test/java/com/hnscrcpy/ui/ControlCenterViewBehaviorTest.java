@@ -174,7 +174,7 @@ class ControlCenterViewBehaviorTest {
         syncFx(() -> assertThat(
                 findNodes(view.getRoot(), javafx.scene.control.Label.class).stream()
                         .anyMatch(l -> "清除勾选恢复全部".contains("")
-                                || l.getText().contains("勾选集"))).isTrue());
+                                || l.getText().contains("作用于勾选的"))).isTrue());
 
         // 触发「清除」chip（handler 不读事件参数，传 null 安全）
         syncFx(() -> {
@@ -192,7 +192,7 @@ class ControlCenterViewBehaviorTest {
                     .allMatch(t -> !t.isSelected())).isTrue();
             assertThat(findNodes(view.getRoot(), javafx.scene.control.Button.class).stream()
                     .filter(b -> b.getTooltip() != null
-                            && b.getTooltip().getText().contains("没有目标会话"))
+                            && b.getTooltip().getText().contains("先勾选设备"))
                     .allMatch(javafx.scene.control.Button::isDisabled)).isTrue();
         });
     }

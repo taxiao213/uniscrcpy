@@ -1,5 +1,6 @@
 package com.hnscrcpy.ui;
 
+import com.hnscrcpy.adapter.BatchDirectOps;
 import com.hnscrcpy.adapter.DeviceCaps;
 import com.hnscrcpy.adapter.Platform;
 import com.hnscrcpy.adapter.VideoConfig;
@@ -1038,10 +1039,10 @@ public final class ControlCenterView {
     private VBox batchPanel() {
         VBox p = panel("layers", "批量控制", null);
         HBox headOps = new HBox(8);
-        Label all = label("全选(活跃)", "addr-chip");
+        Label all = label("全选", "addr-chip");
         all.setOnMouseClicked(e -> {
-            for (MirrorSession s : sessions.active()) {
-                selectedSerials.add(s.serial());
+            for (DeviceInfo d : devices) {
+                selectedSerials.add(d.serial());
             }
             refreshDevices();
             refreshBatchChips();
@@ -1085,80 +1086,94 @@ public final class ControlCenterView {
 
     private void refreshBatchChips() {
         batchChips.getChildren().clear();
-        List<MirrorSession> active = sessions.active();
-        List<MirrorSession> targets = batchTargets(active);
-        if (selectedSerials.isEmpty()) {
-            for (MirrorSession s : active) {
-                Label chip = label(shortSerial(s.serial()), "sel-chip");
-                chip.setGraphic(Icons.icon(s.platform() == Platform.ANDROID ? "android" : "harmony",
-                        11, s.platform() == Platform.ANDROID ? WEB_ANDROID : WEB_HARMONY));
-                batchChips.getChildren().add(chip);
+        // 目标 = 勾选设备（不依赖投屏状态：未投屏设备走系统直连通道）
+        List<DeviceInfo> targets = devices.stream()
+                .filter(d -> selectedSerials.contains(d.serial()))
+                .toList();
+        int sessionsInTargets = 0;
+        for (DeviceInfo d : targets) {
+            Label chip = label(shortSerial(d.serial()), "sel-chip");
+            chip.setGraphic(Icons.icon(d.platform() == Platform.ANDROID ? "android" : "harmony",
+                    11, d.platform() == Platform.ANDROID ? WEB_ANDROID : WEB_HARMONY));
+            batchChips.getChildren().add(chip);
+            if (sessions.get(d.platform(), d.serial()) != null) {
+                sessionsInTargets++;
             }
-            batchHint.setText(active.isEmpty()
-                    ? "（暂无活跃会话）批量控制作用于投屏中的会话：请先投屏，或点顶部「一键批量投屏」。"
-                    : "作用于全部 " + active.size() + " 个活跃会话；勾选设备后仅作用于勾选集。");
-        } else {
-            for (String serial : selectedSerials) {
-                Label chip = label(shortSerial(serial), "sel-chip");
-                chip.setGraphic(Icons.icon("check", 11, WEB_ACCENT));
-                batchChips.getChildren().add(chip);
-            }
-            batchHint.setText(targets.isEmpty()
-                    ? "勾选的 " + selectedSerials.size() + " 台设备均未在投屏：批量命令走投屏会话的"
-                            + "控制通道，请先对勾选设备发起投屏。"
-                    : "作用于勾选集 " + targets.size() + " 个会话（清除勾选恢复全部）。");
         }
-        // 无目标会话时按钮置灰（诚实状态：死点击只会进日志，用户看不到原因）
+        batchHint.setText(targets.isEmpty()
+                ? "勾选设备后批量下发（未投屏设备走系统直连通道：鸿蒙 uitest/uinput · Android input keyevent）；未勾选时不动作。"
+                : "作用于勾选的 " + targets.size() + " 台设备（投屏会话 " + sessionsInTargets
+                        + " · 直连 " + (targets.size() - sessionsInTargets) + "）。");
         boolean anyTarget = !targets.isEmpty();
         for (Button b : batchButtons) {
             b.setDisable(!anyTarget);
             b.setTooltip(new Tooltip(anyTarget
-                    ? "向目标会话下发该按键"
-                    : "没有目标会话——批量控制作用于投屏中的会话，请先对设备发起投屏"));
+                    ? "向勾选设备下发（未投屏设备走系统直连通道）"
+                    : "先勾选设备（无论是否投屏）"));
         }
-        statusCounts.setText("在线 " + devices.size() + " · 会话 " + active.size()
+        statusCounts.setText("在线 " + devices.size() + " · 会话 " + sessions.active().size()
                 + " · 勾选 " + selectedSerials.size());
     }
 
-    /** 批量目标：勾选集非空时取其会话，否则全部活跃会话。 */
-    private List<MirrorSession> batchTargets(List<MirrorSession> active) {
-        if (selectedSerials.isEmpty()) {
-            return active;
-        }
-        List<MirrorSession> out = new ArrayList<>();
-        for (MirrorSession s : active) {
-            if (selectedSerials.contains(s.serial())) {
-                out.add(s);
-            }
-        }
-        return out;
+    /** 批量目标 = 勾选设备（不依赖投屏状态）。 */
+    private List<DeviceInfo> batchTargetDevices() {
+        return devices.stream()
+                .filter(d -> selectedSerials.contains(d.serial()))
+                .toList();
     }
 
     private void broadcast(String action) {
-        List<MirrorSession> active = batchTargets(sessions.active());
-        if (active.isEmpty()) {
-            UiLog.warn("批量" + action + "：没有目标会话");
+        List<DeviceInfo> targets = batchTargetDevices();
+        if (targets.isEmpty()) {
+            UiLog.warn("批量" + action + "：未勾选设备");
             return;
         }
-        for (MirrorSession s : active) {
-            s.controlExecutor().execute(() -> {
-                try {
-                    switch (action) {
-                        case "camera" -> UiLog.info("批量截图[" + s.serial() + "]: " + s.saveScreenshot());
-                        case "back" -> s.controller().keyBack();
-                        case "home" -> s.controller().keyHome();
-                        case "recents" -> s.controller().keyRecentTasks();
-                        case "volup" -> s.controller().keyVolumeUp();
-                        case "voldown" -> s.controller().keyVolumeDown();
-                        default -> {
+        int sessionUsed = 0;
+        for (DeviceInfo d : targets) {
+            MirrorSession s = sessions.get(d.platform(), d.serial());
+            if (s != null) {
+                sessionUsed++;
+                s.controlExecutor().execute(() -> {
+                    try {
+                        switch (action) {
+                            case "camera" -> UiLog.info("批量截图[" + d.serial() + "]: " + s.saveScreenshot());
+                            case "back" -> s.controller().keyBack();
+                            case "home" -> s.controller().keyHome();
+                            case "recents" -> s.controller().keyRecentTasks();
+                            case "volup" -> s.controller().keyVolumeUp();
+                            case "voldown" -> s.controller().keyVolumeDown();
+                            default -> {
+                            }
                         }
+                    } catch (Exception e) {
+                        UiLog.warn("批量" + action + "[" + d.serial() + "] 失败: " + e.getMessage());
                     }
-                } catch (Exception e) {
-                    UiLog.warn("批量" + action + "[" + s.serial() + "] 失败: " + e.getMessage());
-                }
-            });
+                });
+            } else {
+                BatchDirectOps.executeAsync(d.platform(), d.serial(), directAction(action),
+                        (ok, msg) -> {
+                            if (ok) {
+                                UiLog.info("批量" + action + "[" + d.serial() + "] 直连: " + msg);
+                            } else {
+                                UiLog.warn("批量" + action + "[" + d.serial() + "] 直连失败: " + msg);
+                            }
+                        });
+            }
         }
-        UiLog.info("批量" + action + " → " + active.size() + " 个会话");
+        UiLog.info("批量" + action + " → " + targets.size() + " 台设备（投屏会话 " + sessionUsed
+                + " · 直连 " + (targets.size() - sessionUsed) + "）");
+    }
+
+    private static BatchDirectOps.Action directAction(String action) {
+        return switch (action) {
+            case "camera" -> BatchDirectOps.Action.SCREENSHOT;
+            case "back" -> BatchDirectOps.Action.BACK;
+            case "home" -> BatchDirectOps.Action.HOME;
+            case "recents" -> BatchDirectOps.Action.RECENTS;
+            case "volup" -> BatchDirectOps.Action.VOLUME_UP;
+            case "voldown" -> BatchDirectOps.Action.VOLUME_DOWN;
+            default -> throw new IllegalArgumentException("unknown action: " + action);
+        };
     }
 
     private String shortSerial(String serial) {
