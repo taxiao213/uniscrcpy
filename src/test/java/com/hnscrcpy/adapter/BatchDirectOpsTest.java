@@ -29,12 +29,50 @@ class BatchDirectOpsTest {
     }
 
     @Test
-    @DisplayName("鸿蒙音量：uinput -K -d/-u（115=VOL_UP 114=VOL_DOWN，真机实测）")
+    @DisplayName("鸿蒙音量/最近任务：OHOS 键码 16/17/2720（uinput，M0+今日真机实测）")
     void hdcUinputCommand() {
-        assertThat(BatchDirectOps.hdcUinputCommand(HDC, "SN", 115))
+        assertThat(BatchDirectOps.hdcUinputCommand(HDC, "SN", 16))
                 .containsExactly(HDC, "-t", "SN", "shell", "uinput",
-                        "-K", "-d", "115", "-u", "115");
-        assertThat(BatchDirectOps.hdcUinputCommand(HDC, "SN", 114)).contains("-d", "114");
+                        "-K", "-d", "16", "-u", "16");
+        assertThat(BatchDirectOps.hdcUinputCommand(HDC, "SN", 17)).contains("-d", "17");
+        assertThat(BatchDirectOps.hdcUinputCommand(HDC, "SN", 2720)).contains("-d", "2720");
+    }
+
+    @Test
+    @DisplayName("熄屏直连：Android keyevent 26（电源键切换）/ 鸿蒙 uitest keyEvent Power")
+    void screenOffCommands() {
+        // Android 熄屏走电源键 26（未投屏无 SET_DISPLAY_POWER 通道，26 为亮/熄切换）
+        assertThat(BatchDirectOps.adbKeyCommand(ADB, "SN1", 26))
+                .containsExactly(ADB, "-s", "SN1", "shell", "input", "keyevent", "26");
+        // 鸿蒙熄屏走 uitest keyEvent Power（2026-11-24 70X 实测该键名有效）
+        assertThat(BatchDirectOps.hdcKeyCommand(HDC, "SN", "Power")).contains("keyEvent", "Power");
+    }
+
+    @Test
+    @DisplayName("未投屏支持矩阵：熄屏双平台可用；旋转仅投屏会话")
+    void supportsIdleMatrix() {
+        assertThat(BatchDirectOps.supportsIdle(com.hnscrcpy.adapter.Platform.ANDROID,
+                BatchDirectOps.Action.SCREEN_OFF)).isTrue();
+        assertThat(BatchDirectOps.supportsIdle(com.hnscrcpy.adapter.Platform.HARMONY,
+                BatchDirectOps.Action.SCREEN_OFF)).isTrue();
+        assertThat(BatchDirectOps.supportsIdle(com.hnscrcpy.adapter.Platform.ANDROID,
+                BatchDirectOps.Action.ROTATE_HORIZONTAL)).isFalse();
+        assertThat(BatchDirectOps.supportsIdle(com.hnscrcpy.adapter.Platform.HARMONY,
+                BatchDirectOps.Action.ROTATE_VERTICAL)).isFalse();
+    }
+
+    @Test
+    @DisplayName("未投屏旋转：明确拒绝并提示需投屏会话")
+    void rotateIdleRejected() {
+        BatchDirectOps.DirectResult r = BatchDirectOps.execute(
+                com.hnscrcpy.adapter.Platform.ANDROID, "SN1",
+                BatchDirectOps.Action.ROTATE_HORIZONTAL);
+        assertThat(r.ok()).isFalse();
+        assertThat(r.message()).contains("投屏");
+        BatchDirectOps.DirectResult rh = BatchDirectOps.execute(
+                com.hnscrcpy.adapter.Platform.HARMONY, "SN",
+                BatchDirectOps.Action.ROTATE_VERTICAL);
+        assertThat(rh.ok()).isFalse();
     }
 
     @Test
@@ -61,11 +99,11 @@ class BatchDirectOpsTest {
     }
 
     @Test
-    @DisplayName("鸿蒙未投屏「最近任务」明确不支持（而非静默失败）")
-    void recentsIdleHarmony_unsupported() {
-        BatchDirectOps.DirectResult r = BatchDirectOps.execute(Platform.HARMONY,
-                "nonexistent-device", BatchDirectOps.Action.RECENTS);
-        assertThat(r.ok()).isFalse();
-        assertThat(r.message()).contains("不支持最近任务");
+    @DisplayName("未投屏支持矩阵：双平台全动作可用")
+    void supportsIdle_allActions() {
+        for (BatchDirectOps.Action a : BatchDirectOps.Action.values()) {
+            assertThat(BatchDirectOps.supportsIdle(Platform.ANDROID, a)).isTrue();
+            assertThat(BatchDirectOps.supportsIdle(Platform.HARMONY, a)).isTrue();
+        }
     }
 }

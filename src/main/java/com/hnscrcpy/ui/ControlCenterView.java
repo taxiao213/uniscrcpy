@@ -1102,9 +1102,9 @@ public final class ControlCenterView {
             }
         }
         batchHint.setText(targets.isEmpty()
-                ? "勾选设备后批量下发。未投屏支持：Android 全部；鸿蒙仅 返回/主页/截图——音量±、最近任务需投屏。"
+                ? "勾选设备后批量下发。未投屏设备全功能支持（鸿蒙按键经 OHOS uinput 键码直连）。"
                 : "作用于勾选的 " + targets.size() + " 台设备（投屏会话 " + sessionsInTargets
-                        + " · 直连 " + (targets.size() - sessionsInTargets) + "）。未投屏鸿蒙仅支持 返回/主页/截图。");
+                        + " · 直连 " + (targets.size() - sessionsInTargets) + "）。");
         // 每个按钮按目标能力独立置灰/备注：未投屏鸿蒙仅支持 返回/主页/截图
         for (Button b : batchButtons) {
             String actionKey = (String) b.getUserData();

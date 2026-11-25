@@ -18,9 +18,11 @@ import java.util.concurrent.Executors;
  * 未投屏设备的批量直连命令通道（无需投屏会话；2026-11-25 nova/70X 真机实测）：
  * <ul>
  * <li>Android：{@code adb shell input keyevent <code>} + {@code screencap -p /sdcard → pull}</li>
- * <li>鸿蒙：{@code uitest uiInput keyEvent Back|Home}（音量键 uitest 不支持 →
- *     {@code uinput -K -d <code> -u <code>}）+ {@code snapshot_display → file recv}</li>
- * <li>鸿蒙「最近任务」未投屏无注入通道（uitest keyEvent 不接受该键名）→ 明确报错</li>
+ * <li>鸿蒙：{@code uitest uiInput keyEvent Back|Home} + OHOS uinput 键码
+ *     （音量 16/17、最近任务 2720=KEYCODE_APPSELECT，见 docs/HOS_SCRCPY_PROTOCOL.md §5）
+ *     + {@code snapshot_display → file recv}</li>
+ * <li>键码体系教训：OHOS uinput 用自家键码（16/17/2720），Linux 标准 115/114/187
+ *     "you raised the key" 回显成功但按的是别的键（2026-11-25 真机实证）</li>
  * </ul>
  * 执行走独立守护线程池（hdc/adb 子进程数百毫秒级），结果经回调回 FX 日志。
  *
@@ -33,19 +35,25 @@ public final class BatchDirectOps {
     private static final Logger log = LoggerFactory.getLogger(BatchDirectOps.class);
 
     /** 批量动作（与会话控制通道的动作集对应）。 */
-    public enum Action { BACK, HOME, RECENTS, VOLUME_UP, VOLUME_DOWN, SCREENSHOT }
+    public enum Action { BACK, HOME, RECENTS, VOLUME_UP, VOLUME_DOWN, SCREENSHOT,
+        /** 熄屏（未投屏=电源键切换；投屏会话=SET_DISPLAY_POWER 语义熄屏）。 */
+        SCREEN_OFF,
+        /** 横屏旋转（仅投屏会话：未投屏无注入通道）。 */
+        ROTATE_HORIZONTAL,
+        /** 竖屏旋转（仅投屏会话）。 */
+        ROTATE_VERTICAL }
 
     /**
-     * 未投屏支持矩阵（2026-11-25 nova 真机实测定格）：
-     * Android 全支持；鸿蒙仅 返回/主页/截图——音量±（uinput CLI 回显成功但无实际
-     * 效果，音量 HUD 从未出现）与最近任务（uitest keyEvent 不接受该键）无通道，
-     * 需投屏后经会话控制通道执行。UI 的按钮备注/置灰据此渲染。
+     * 未投屏支持矩阵（2026-11-25 nova 真机实测定格）：双平台全支持。
+     * 鸿蒙按键 = uitest keyEvent（Back/Home/Power）+ OHOS uinput 键码（音量 16/17、
+     * 最近任务 2720 实测打开多任务）。UI 的按钮备注/置灰据此渲染。
+     * 例外：旋转语义绑定投屏窗口（force-landscape），未投屏无通道 → 双平台不支持。
      */
     public static boolean supportsIdle(Platform platform, Action action) {
-        if (platform == Platform.ANDROID) {
-            return true;
+        if (action == Action.ROTATE_HORIZONTAL || action == Action.ROTATE_VERTICAL) {
+            return false;
         }
-        return action == Action.BACK || action == Action.HOME || action == Action.SCREENSHOT;
+        return true;
     }
 
     private static final ExecutorService POOL = Executors.newCachedThreadPool(r -> {
@@ -103,10 +111,13 @@ public final class BatchDirectOps {
                 case RECENTS -> 187;
                 case VOLUME_UP -> 24;
                 case VOLUME_DOWN -> 25;
+                case SCREEN_OFF -> 26;
                 default -> null;
             };
             if (code == null) {
-                return DirectResult.fail("不支持的动作");
+                return DirectResult.fail(action == Action.ROTATE_HORIZONTAL
+                        || action == Action.ROTATE_VERTICAL
+                        ? "未投屏设备无旋转通道，投屏后可用" : "不支持的动作");
             }
             ProcessRunner.Result r = ProcessRunner.run(
                     adbKeyCommand(AdbLocator.locate().toString(), serial, code),
@@ -119,9 +130,9 @@ public final class BatchDirectOps {
         return switch (action) {
             case BACK -> runHdc(hdcKeyCommand(hdc, serial, "Back"));
             case HOME -> runHdc(hdcKeyCommand(hdc, serial, "Home"));
-            case RECENTS -> DirectResult.fail("未投屏鸿蒙设备不支持最近任务（无注入通道），投屏后可用");
-            case VOLUME_UP -> runHdc(hdcUinputCommand(hdc, serial, 115));
-            case VOLUME_DOWN -> runHdc(hdcUinputCommand(hdc, serial, 114));
+            case RECENTS -> runHdc(hdcUinputCommand(hdc, serial, 2720));
+            case VOLUME_UP -> runHdc(hdcUinputCommand(hdc, serial, 16));
+            case VOLUME_DOWN -> runHdc(hdcUinputCommand(hdc, serial, 17));
             default -> DirectResult.fail("不支持的动作");
         };
     }
