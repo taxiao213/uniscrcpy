@@ -99,11 +99,16 @@ class BatchDirectOpsTest {
     }
 
     @Test
-    @DisplayName("未投屏支持矩阵：双平台全动作可用")
+    @DisplayName("未投屏支持矩阵：双平台全动作可用，唯旋转例外（绑定投屏窗口）")
     void supportsIdle_allActions() {
         for (BatchDirectOps.Action a : BatchDirectOps.Action.values()) {
-            assertThat(BatchDirectOps.supportsIdle(Platform.ANDROID, a)).isTrue();
-            assertThat(BatchDirectOps.supportsIdle(Platform.HARMONY, a)).isTrue();
+            boolean expected = a == BatchDirectOps.Action.ROTATE_HORIZONTAL
+                    || a == BatchDirectOps.Action.ROTATE_VERTICAL;
+            // 旋转 = force-landscape 窗口语义，未投屏无注入通道（2026-11-25 批量扩面决策）
+            assertThat(BatchDirectOps.supportsIdle(Platform.ANDROID, a))
+                    .as("ANDROID " + a).isNotEqualTo(expected);
+            assertThat(BatchDirectOps.supportsIdle(Platform.HARMONY, a))
+                    .as("HARMONY " + a).isNotEqualTo(expected);
         }
     }
 }
