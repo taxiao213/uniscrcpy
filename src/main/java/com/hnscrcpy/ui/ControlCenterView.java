@@ -1070,6 +1070,7 @@ public final class ControlCenterView {
             final String[] def = batchBtns[i];
             Button b = ghostBtn(def[1], def[0], "");
             b.setMaxWidth(Double.MAX_VALUE);
+            b.setUserData(def[0]); // 动作 key（刷新时按目标能力独立置灰/备注）
             b.setOnAction(e -> broadcast(def[0]));
             batch.add(b, i % 3, i / 3);
         }
@@ -1101,18 +1102,44 @@ public final class ControlCenterView {
             }
         }
         batchHint.setText(targets.isEmpty()
-                ? "勾选设备后批量下发（未投屏设备走系统直连通道：鸿蒙 uitest/uinput · Android input keyevent）；未勾选时不动作。"
+                ? "勾选设备后批量下发。未投屏支持：Android 全部；鸿蒙仅 返回/主页/截图——音量±、最近任务需投屏。"
                 : "作用于勾选的 " + targets.size() + " 台设备（投屏会话 " + sessionsInTargets
-                        + " · 直连 " + (targets.size() - sessionsInTargets) + "）。");
-        boolean anyTarget = !targets.isEmpty();
+                        + " · 直连 " + (targets.size() - sessionsInTargets) + "）。未投屏鸿蒙仅支持 返回/主页/截图。");
+        // 每个按钮按目标能力独立置灰/备注：未投屏鸿蒙仅支持 返回/主页/截图
         for (Button b : batchButtons) {
-            b.setDisable(!anyTarget);
-            b.setTooltip(new Tooltip(anyTarget
-                    ? "向勾选设备下发（未投屏设备走系统直连通道）"
-                    : "先勾选设备（无论是否投屏）"));
+            String actionKey = (String) b.getUserData();
+            boolean capable = hasCapableTarget(actionKey, targets);
+            b.setDisable(!capable);
+            b.setTooltip(new Tooltip(actionTooltip(actionKey, targets, capable)));
         }
         statusCounts.setText("在线 " + devices.size() + " · 会话 " + sessions.active().size()
                 + " · 勾选 " + selectedSerials.size());
+    }
+
+    /** 目标中是否存在该动作的可执行通道（投屏会话或该平台未投屏支持）。 */
+    private boolean hasCapableTarget(String actionKey, List<DeviceInfo> targets) {
+        if (targets.isEmpty()) {
+            return false;
+        }
+        BatchDirectOps.Action a = directAction(actionKey);
+        for (DeviceInfo d : targets) {
+            if (sessions.get(d.platform(), d.serial()) != null
+                    || BatchDirectOps.supportsIdle(d.platform(), a)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String actionTooltip(String actionKey, List<DeviceInfo> targets, boolean capable) {
+        if (!capable) {
+            boolean hasIdleHarmony = targets.stream().anyMatch(d ->
+                    sessions.get(d.platform(), d.serial()) == null && d.platform() == Platform.HARMONY);
+            return hasIdleHarmony
+                    ? "鸿蒙未投屏不支持该操作（无注入通道）：投屏后可用，或改勾选 Android 设备"
+                    : "先勾选设备（无论是否投屏）";
+        }
+        return "向勾选设备下发（未投屏设备走系统直连通道）";
     }
 
     /** 批量目标 = 勾选设备（不依赖投屏状态）。 */

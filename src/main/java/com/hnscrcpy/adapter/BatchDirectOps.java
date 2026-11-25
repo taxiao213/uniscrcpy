@@ -35,6 +35,19 @@ public final class BatchDirectOps {
     /** 批量动作（与会话控制通道的动作集对应）。 */
     public enum Action { BACK, HOME, RECENTS, VOLUME_UP, VOLUME_DOWN, SCREENSHOT }
 
+    /**
+     * 未投屏支持矩阵（2026-11-25 nova 真机实测定格）：
+     * Android 全支持；鸿蒙仅 返回/主页/截图——音量±（uinput CLI 回显成功但无实际
+     * 效果，音量 HUD 从未出现）与最近任务（uitest keyEvent 不接受该键）无通道，
+     * 需投屏后经会话控制通道执行。UI 的按钮备注/置灰据此渲染。
+     */
+    public static boolean supportsIdle(Platform platform, Action action) {
+        if (platform == Platform.ANDROID) {
+            return true;
+        }
+        return action == Action.BACK || action == Action.HOME || action == Action.SCREENSHOT;
+    }
+
     private static final ExecutorService POOL = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "batch-direct");
         t.setDaemon(true);
