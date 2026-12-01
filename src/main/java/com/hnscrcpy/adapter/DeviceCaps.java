@@ -54,8 +54,8 @@ public record DeviceCaps(
                 true,  TextLevel.FULL,
                 true,  false,                    // clipboardFrom ✅，clipboardTo 未实现
                 false, false, false, false, false,
-                true,                            // 最近任务：KEY_2720 已实现
-true                             // 旋转：hosScrcpy force-landscape/virtual 绑定投屏窗口
+                true,                            // 旋转：hosScrcpy force-landscape/virtual 绑定投屏窗口
+                true                             // 最近任务：KEY_2720 已实现
         );
     }
 
@@ -71,8 +71,8 @@ true                             // 旋转：hosScrcpy force-landscape/virtual �
                 true,  TextLevel.FULL,
                 true,  true,
                 true,  true, true, true, true,
-                true,                            // 最近任务：RECENT_TASKS 键
-true                             // 旋转：scrcpy setRotation
+                true,                            // 旋转：scrcpy setRotation
+                true                             // 最近任务：RECENT_TASKS 键
         );
     }
 
@@ -99,8 +99,8 @@ true                             // 旋转：scrcpy setRotation
                 true,  TextLevel.FULL,
                 false, false,
                 false, false, false, false, false,
-                true,                            // 最近任务：按钮固定显示，点击提示功能开发中（用户定稿）
-false                            // 旋转：daemon 无 rotation op
+                false,                           // 旋转：daemon 无 rotation op
+                true                             // 最近任务：固定显示，点击提示功能开发中（用户定稿）
         );
     }
 

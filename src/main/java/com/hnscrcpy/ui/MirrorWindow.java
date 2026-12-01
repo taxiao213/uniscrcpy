@@ -311,7 +311,7 @@ public final class MirrorWindow {
     private void onBack() {
         run(() -> session.controller().keyBack());
         if (device.platform() == com.hnscrcpy.adapter.Platform.IOS) {
-            statusBar.setText("已发送左缘滑动返回（1/3 屏距，部分应用有效）");
+            statusBar.setText("已发送左缘滑动返回");
         }
     }
 
