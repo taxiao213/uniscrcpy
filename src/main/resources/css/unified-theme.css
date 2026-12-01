@@ -1,30 +1,31 @@
 /*
- * UniScrcpy 统一主题（JavaFX CSS）— 对应设计稿 design/ui-mockup-v1.html v4
+ * hnscrcpy 统一主题（JavaFX CSS）— Apple-esque 浅色（2026-12-01 全局换肤）
+ * 参考：iphone-control 桌面端风格分析（docs/UI_STYLE_ANALYSIS_iphone-control.md）
  * 色板全部走 looked-up colors（JavaFX 的 CSS 变量），改色只动 .root 一处。
  * 生命周期约定：状态样式类由代码切换（如 .live / .selected），伪类只负责 hover/armed。
  */
 .root {
-    /* 基础色板 */
-    -bg:   #0b0d12;
-    -panel:  #14171e;
-    -panel2: #1a1f29;
-    -card:   #1b212c;
-    -field:  #12161d;
-    -line:  rgba(255, 255, 255, 0.08);
-    -line2: rgba(255, 255, 255, 0.14);
-    -txt:  #e8eaf0;
-    -txt2: #9aa3b2;
-    -txt3: #6b7484;
-    -accent:   #5b8cff;
-    -accent-d: #3e6ee0;
-    -accent-bg: rgba(91, 140, 255, 0.16);
-    -accent-bd: rgba(91, 140, 255, 0.50);
-    -android: #34d399;
-    -harmony: #38bdf8;
-    -ios:     #d1d5db;
-    -ok:   #34d399;
-    -warn: #fbbf24;
-    -err:  #f87171;
+    /* 基础色板（Apple HIG 浅色：画布灰 + 白卡片 + 细描边分层） */
+    -bg:   #F5F5F7;
+    -panel:  #FFFFFF;
+    -panel2: #FFFFFF;
+    -card:   #FFFFFF;
+    -field:  #F5F5F7;
+    -line:  #E5E5EA;
+    -line2: #D2D2D7;
+    -txt:  #1D1D1F;
+    -txt2: #6E6E73;
+    -txt3: #AEAEB2;
+    -accent:   #0A84FF;
+    -accent-d: #0071E3;
+    -accent-bg: rgba(10, 132, 255, 0.12);
+    -accent-bd: rgba(10, 132, 255, 0.45);
+    -android: #248A3D;
+    -harmony: #0E7DB8;
+    -ios:     #8E8E93;
+    -ok:   #248A3D;
+    -warn: #B25000;
+    -err:  #D70015;
 
     -fx-background-color: -bg;
     -fx-font-size: 12px;
@@ -45,10 +46,10 @@
 .app-bg     { -fx-background-color: -bg; }
 .win        { -fx-background-color: -panel; -fx-background-radius: 14;
               -fx-border-color: -line; -fx-border-radius: 14; }
-.titlebar   { -fx-background-color: rgba(255, 255, 255, 0.025);
+.titlebar   { -fx-background-color: rgba(0, 0, 0, 0.02);
               -fx-border-color: transparent transparent -line transparent;
               -fx-border-width: 0 0 1 0; -fx-padding: 0 14 0 14; }
-.statusbar  { -fx-background-color: rgba(0, 0, 0, 0.14);
+.statusbar  { -fx-background-color: rgba(0, 0, 0, 0.03);
               -fx-border-color: -line transparent transparent transparent;
               -fx-border-width: 1 0 0 0; -fx-padding: 5 14 5 14; }
 .panel      { -fx-background-color: -panel2; -fx-background-radius: 12;
@@ -64,17 +65,17 @@
                -fx-font-weight: bold; -fx-border-width: 0; }
 .btn-primary:hover   { -fx-background-color: -accent-d; }
 .btn-primary:pressed { -fx-background-color: derive(-accent-d, -10%); }
-.btn-primary:disabled{ -fx-background-color: rgba(255, 255, 255, 0.08);
+.btn-primary:disabled{ -fx-background-color: rgba(0, 0, 0, 0.06);
                        -fx-text-fill: -txt3; }
 .btn-ghost   { -fx-background-color: transparent; -fx-text-fill: -txt2;
                -fx-border-color: -line2; -fx-border-radius: 8; -fx-border-width: 1; }
-.btn-ghost:hover    { -fx-text-fill: -txt; -fx-border-color: rgba(255, 255, 255, 0.28);
-                      -fx-background-color: rgba(255, 255, 255, 0.05); }
+.btn-ghost:hover    { -fx-text-fill: -txt; -fx-border-color: rgba(0, 0, 0, 0.22);
+                      -fx-background-color: rgba(0, 0, 0, 0.04); }
 .btn-ghost:disabled { -fx-opacity: 0.4; }
-.btn-ghost.accent   { -fx-border-color: -accent-bd; -fx-text-fill: #a9c4ff; }
-.btn-ghost.accent:hover { -fx-text-fill: #ffffff; -fx-background-color: -accent-bg; }
+.btn-ghost.accent   { -fx-border-color: -accent-bd; -fx-text-fill: -accent; }
+.btn-ghost.accent:hover { -fx-text-fill: -accent; -fx-background-color: -accent-bg; }
 .iconbtn    { -fx-background-color: transparent; -fx-padding: 5; -fx-cursor: hand; }
-.iconbtn:hover { -fx-background-color: rgba(255, 255, 255, 0.08); }
+.iconbtn:hover { -fx-background-color: rgba(0, 0, 0, 0.05); }
 .iconbtn.on { -fx-background-color: -accent-bg; -fx-background-radius: 8; -fx-border-radius: 8; }
 
 /* ---------- chips（平台筛选）与 segmented ---------- */
@@ -85,10 +86,10 @@
     -fx-font-weight: bold; -fx-cursor: hand;
 }
 .chip:hover, .seg .toggle-button:hover { -fx-text-fill: -txt; }
-.chip:selected { -fx-background-color: -accent-bg; -fx-text-fill: #ffffff;
-                 -fx-border-color: -accent-bd; }
+.chip:selected { -fx-background-color: -accent; -fx-text-fill: #ffffff;
+                 -fx-border-color: -accent; }
 .seg { -fx-background-color: -field; -fx-background-radius: 7;
-       -fx-border-color: -line2; -fx-border-radius: 7; -fx-border-width: 1; }
+       -fx-border-color: -line; -fx-border-radius: 7; -fx-border-width: 1; }
 .seg .toggle-button { -fx-background-radius: 0; -fx-border-radius: 0;
                       -fx-border-width: 0; -fx-padding: 3 10 3 10; -fx-font-size: 11px; }
 
@@ -101,12 +102,12 @@
 .search-field:focused { -fx-border-color: -accent-bd; }
 .ip-field {
     -fx-background-color: -field; -fx-background-radius: 8;
-    -fx-border-color: -line2; -fx-border-radius: 8; -fx-border-width: 1;
+    -fx-border-color: -line; -fx-border-radius: 8; -fx-border-width: 1;
     -fx-padding: 6 11 6 11; -fx-text-fill: -txt; -fx-prompt-text-fill: -txt3;
     -fx-font-family: "Menlo", "Monospace"; -fx-font-size: 12px;
 }
 .ip-field:focused { -fx-border-color: -accent-bd; }
-.combo { -fx-background-color: -field; -fx-border-color: -line2; -fx-border-width: 1;
+.combo { -fx-background-color: -field; -fx-border-color: -line; -fx-border-width: 1;
          -fx-background-radius: 7; -fx-border-radius: 7;
          -fx-padding: 3 6 3 6; -fx-text-fill: -txt2; }
 .combo .list-cell { -fx-text-fill: -txt2; -fx-background-color: transparent;
@@ -119,17 +120,17 @@
         -fx-border-color: -line; -fx-border-radius: 12; -fx-border-width: 1;
         -fx-padding: 12 13 12 13; -fx-cursor: default; }
 .card:hover  { -fx-border-color: -line2; }
-.card.live   { -fx-border-color: rgba(52, 211, 153, 0.35);
-               -fx-effect: dropshadow(gaussian, rgba(52, 211, 153, 0.10), 14, 0.2, 0, 3); }
+.card.live   { -fx-border-color: rgba(36, 138, 61, 0.45);
+               -fx-effect: dropshadow(gaussian, rgba(36, 138, 61, 0.12), 14, 0.2, 0, 3); }
 .card.off    { -fx-opacity: 0.6; }
-.card.selected { -fx-border-color: rgba(91, 140, 255, 0.55);
-                 -fx-background-color: rgba(91, 140, 255, 0.06); }
+.card.selected { -fx-border-color: rgba(10, 132, 255, 0.60);
+                 -fx-background-color: rgba(10, 132, 255, 0.08); }
 .card.dashed { -fx-opacity: 0.75; }
 .drow { -fx-background-color: -card; -fx-background-radius: 9;
         -fx-border-color: -line; -fx-border-radius: 9; -fx-border-width: 1;
         -fx-padding: 6 12 6 12; }
 .drow:hover { -fx-border-color: -line2; }
-.drow.live  { -fx-border-color: rgba(52, 211, 153, 0.3); }
+.drow.live  { -fx-border-color: rgba(36, 138, 61, 0.40); }
 .dev-name { -fx-font-size: 13px; -fx-font-weight: bold; -fx-text-fill: -txt; }
 .dev-sub  { -fx-text-fill: -txt3; -fx-font-size: 11px; }
 .addr     { -fx-font-family: "Menlo", "Monospace"; -fx-font-size: 10.5px; -fx-text-fill: -txt3; }
@@ -137,34 +138,34 @@
 /* ---------- 徽标 / 标签 ---------- */
 .badge { -fx-background-radius: 999; -fx-border-radius: 999;
          -fx-padding: 2 9 2 9; -fx-font-size: 10.5px; -fx-font-weight: bold; }
-.badge-live  { -fx-background-color: rgba(52, 211, 153, 0.10);
-               -fx-border-color: rgba(52, 211, 153, 0.35); -fx-border-width: 1;
+.badge-live  { -fx-background-color: rgba(36, 138, 61, 0.10);
+               -fx-border-color: rgba(36, 138, 61, 0.40); -fx-border-width: 1;
                -fx-text-fill: -ok; }
-.badge-idle  { -fx-background-color: rgba(255, 255, 255, 0.05);
+.badge-idle  { -fx-background-color: rgba(0, 0, 0, 0.04);
                -fx-border-color: -line2; -fx-border-width: 1; -fx-text-fill: -txt2; }
-.badge-off   { -fx-background-color: rgba(255, 255, 255, 0.03);
+.badge-off   { -fx-background-color: rgba(0, 0, 0, 0.03);
                -fx-border-color: -line2; -fx-border-width: 1; -fx-text-fill: -txt3; }
 .tag { -fx-text-fill: -txt3; -fx-font-size: 10px;
        -fx-border-color: -line; -fx-border-radius: 6; -fx-border-width: 1;
        -fx-padding: 1 6 1 6; -fx-background-radius: 6; }
-.tag-warn { -fx-text-fill: -warn; -fx-border-color: rgba(251, 191, 36, 0.45); }
-.badge-warn { -fx-background-color: rgba(251, 191, 36, 0.12);
-              -fx-border-color: rgba(251, 191, 36, 0.45); -fx-border-width: 1;
+.tag-warn { -fx-text-fill: -warn; -fx-border-color: rgba(178, 80, 0, 0.45); }
+.badge-warn { -fx-background-color: rgba(255, 159, 10, 0.15);
+              -fx-border-color: rgba(178, 80, 0, 0.40); -fx-border-width: 1;
               -fx-text-fill: -warn; }
 .pbadge { -fx-background-radius: 999; -fx-border-radius: 999; -fx-padding: 2 8 2 8;
           -fx-font-size: 10.5px; -fx-font-weight: bold; -fx-border-width: 1; }
-.p-android { -fx-text-fill: -android; -fx-background-color: rgba(52, 211, 153, 0.10);
-             -fx-border-color: rgba(52, 211, 153, 0.35); }
-.p-harmony { -fx-text-fill: -harmony; -fx-background-color: rgba(56, 189, 248, 0.10);
-             -fx-border-color: rgba(56, 189, 248, 0.35); }
-.p-ios     { -fx-text-fill: -ios; -fx-background-color: rgba(209, 213, 219, 0.08);
-             -fx-border-color: rgba(209, 213, 219, 0.30); }
+.p-android { -fx-text-fill: -android; -fx-background-color: rgba(52, 199, 89, 0.12);
+             -fx-border-color: rgba(36, 138, 61, 0.40); }
+.p-harmony { -fx-text-fill: -harmony; -fx-background-color: rgba(14, 125, 184, 0.10);
+             -fx-border-color: rgba(14, 125, 184, 0.35); }
+.p-ios     { -fx-text-fill: -ios; -fx-background-color: rgba(142, 142, 147, 0.12);
+             -fx-border-color: rgba(142, 142, 147, 0.40); }
 .addr-chip { -fx-background-color: -field; -fx-text-fill: -txt2;
              -fx-border-color: -line; -fx-border-radius: 999; -fx-background-radius: 999;
              -fx-border-width: 1; -fx-padding: 3 9 3 9; -fx-font-size: 10.5px; -fx-cursor: hand; }
 .addr-chip:hover { -fx-text-fill: -txt; -fx-border-color: -line2; }
-.sel-chip { -fx-background-color: -accent-bg; -fx-text-fill: -txt;
-            -fx-border-color: rgba(91, 140, 255, 0.40); -fx-border-radius: 999;
+.sel-chip { -fx-background-color: -accent-bg; -fx-text-fill: -accent;
+            -fx-border-color: rgba(10, 132, 255, 0.40); -fx-border-radius: 999;
             -fx-background-radius: 999; -fx-border-width: 1; -fx-padding: 3 9 3 9;
             -fx-font-size: 11px; }
 
@@ -183,15 +184,17 @@
 /* ---------- ComboBox 下拉 / 菜单弹层 ---------- */
 .combo-box-popup .list-view { -fx-background-color: -panel2;
                               -fx-background-radius: 8; -fx-border-color: -line2;
-                              -fx-border-radius: 8; -fx-border-width: 1; -fx-padding: 4; }
+                              -fx-border-radius: 8; -fx-border-width: 1; -fx-padding: 4;
+                              -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.14), 12, 0.1, 0, 3); }
 .combo-box-popup .list-cell { -fx-background-color: transparent; -fx-text-fill: -txt2;
                               -fx-font-size: 11px; -fx-padding: 4 8 4 8; }
 .combo-box-popup .list-cell:hover:filled,
 .combo-box-popup .list-cell:filled:selected { -fx-background-color: -accent; -fx-text-fill: #ffffff; }
-.context-menu { -fx-background-color: #1e2430; -fx-border-color: -line2;
-                -fx-background-radius: 10; -fx-border-radius: 10; -fx-padding: 5; }
+.context-menu { -fx-background-color: -panel2; -fx-border-color: -line2;
+                -fx-background-radius: 10; -fx-border-radius: 10; -fx-padding: 5;
+                -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.16), 16, 0.1, 0, 4); }
 .menu-item { -fx-background-radius: 7; -fx-padding: 5 9 5 9; }
-/* 选中/hover/键盘导航统一主题 accent 实底 + 白字（与主窗口按钮一致，禁止落回 Modena 亮蓝深字） */
+/* 选中/hover/键盘导航统一主题 accent 实底 + 白字（与主窗口按钮一致，禁止落回 Modena 默认） */
 .menu-item:hover, .menu-item:armed, .menu-item:focused { -fx-background-color: -accent; }
 .menu-item > .label { -fx-text-fill: -txt2; -fx-font-size: 12px; }
 .menu-item:hover > .label, .menu-item:armed > .label, .menu-item:focused > .label { -fx-text-fill: #ffffff; }
@@ -199,7 +202,7 @@
 /* ---------- 可复制文本（TextField 伪装标签） ---------- */
 .text-field.copyable { -fx-background-color: transparent; -fx-background-insets: 0;
                       -fx-border-color: transparent; -fx-padding: 0;
-                      -fx-highlight-fill: rgba(91, 140, 255, 0.45); }
+                      -fx-highlight-fill: rgba(10, 132, 255, 0.35); }
 .text-field.copyable:focused { -fx-background-color: transparent; -fx-border-color: transparent;
                                -fx-background-insets: 0; }
 .text-field.copyable .content { -fx-background-color: transparent; -fx-padding: 0; }
@@ -210,7 +213,7 @@
 .scroll-pane.surface .scroll-bar:vertical { -fx-background-color: transparent; -fx-pref-width: 8; }
 .scroll-pane.surface .scroll-bar:vertical .track,
 .scroll-pane.surface .scroll-bar:vertical .track-background { -fx-background-color: transparent; }
-.scroll-pane.surface .scroll-bar:vertical .thumb { -fx-background-color: rgba(255, 255, 255, 0.16);
+.scroll-pane.surface .scroll-bar:vertical .thumb { -fx-background-color: rgba(0, 0, 0, 0.20);
                                                    -fx-background-radius: 999; }
 .scroll-pane.surface .scroll-bar .increment-button,
 .scroll-pane.surface .scroll-bar .decrement-button,
@@ -219,13 +222,13 @@
                                                    -fx-padding: 0; -fx-opacity: 0; }
 .log { -fx-font-family: "Menlo", "Monospace"; -fx-font-size: 10.5px; }
 .log-t { -fx-fill: -txt3; }
-.log-i { -fx-fill: #7dd3fc; }
+.log-i { -fx-fill: #0066CC; }
 .log-w { -fx-fill: -warn; }
 .log-m  { -fx-fill: -txt3; }
 .log-m-w { -fx-fill: -txt2; }
 .panel-hint-t { -fx-fill: -txt3; -fx-font-size: 10.5px; }
 .panel-hint-b { -fx-fill: -txt2; -fx-font-size: 10.5px; -fx-font-weight: bold; }
-.slider .track { -fx-background-color: rgba(255, 255, 255, 0.12); -fx-background-radius: 3; }
+.slider .track { -fx-background-color: rgba(0, 0, 0, 0.10); -fx-background-radius: 3; }
 .slider .thumb { -fx-background-color: -accent; -fx-background-radius: 999;
                  -fx-pref-width: 13; -fx-pref-height: 13; -fx-background-insets: 0; }
 .title { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -txt2; }
@@ -240,17 +243,17 @@
                            -fx-background-radius: 8; -fx-border-radius: 8; }
 .btn-primary:armed { -fx-background-color: -accent-d; -fx-text-fill: white;
                      -fx-background-radius: 8; -fx-background-insets: 0; }
-.btn-ghost:armed   { -fx-background-color: rgba(255, 255, 255, 0.10); }
-.btn-ghost.accent:armed { -fx-background-color: rgba(91, 140, 255, 0.18); }
+.btn-ghost:armed   { -fx-background-color: rgba(0, 0, 0, 0.07); }
+.btn-ghost.accent:armed { -fx-background-color: rgba(10, 132, 255, 0.15); }
 .btn-ghost:focused { -fx-border-color: -line2; -fx-background-radius: 8; -fx-border-radius: 8; }
-.iconbtn:armed     { -fx-background-color: rgba(255, 255, 255, 0.16); -fx-background-radius: 8; }
+.iconbtn:armed     { -fx-background-color: rgba(0, 0, 0, 0.10); -fx-background-radius: 8; }
 .chip:armed        { -fx-background-radius: 999; -fx-border-radius: 999;
-                     -fx-background-color: rgba(255, 255, 255, 0.06);
+                     -fx-background-color: rgba(0, 0, 0, 0.05);
                      -fx-border-color: -line2; }
 .chip:focused      { -fx-background-radius: 999; -fx-border-radius: 999; }
-.chip:selected:armed { -fx-background-color: -accent-bg; -fx-border-color: -accent-bd; }
+.chip:selected:armed { -fx-background-color: -accent-d; -fx-border-color: -accent-d; }
 /* 按压/焦点态：直角按压色（选中态规则在后，命中优先级更高） */
-.seg .toggle-button:armed { -fx-background-radius: 0; -fx-background-color: rgba(255, 255, 255, 0.10); }
+.seg .toggle-button:armed { -fx-background-radius: 0; -fx-background-color: rgba(0, 0, 0, 0.07); }
 .seg .toggle-button:focused { -fx-background-radius: 0; }
 /* seg 首末段未选中时：外侧圆角跟随容器 */
 .seg .toggle-button.seg-first { -fx-background-radius: 7 0 0 7; -fx-border-radius: 7 0 0 7; }
@@ -279,4 +282,4 @@
 .seg .toggle-button.seg-first.seg-last:selected:focused,
 .seg .toggle-button.seg-first.seg-last:selected:armed {
     -fx-background-radius: 7; -fx-border-radius: 7; }
-.addr-chip:pressed { -fx-background-color: rgba(255, 255, 255, 0.10); }
+.addr-chip:pressed { -fx-background-color: rgba(0, 0, 0, 0.06); }

@@ -15,7 +15,11 @@ import javafx.scene.effect.DropShadow;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.Background;
 import javafx.scene.layout.BackgroundFill;
+import javafx.scene.layout.Border;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.BorderStroke;
+import javafx.scene.layout.BorderStrokeStyle;
+import javafx.scene.layout.BorderWidths;
 import javafx.scene.layout.CornerRadii;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -27,8 +31,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * 投屏窗口：深色背景 + 圆角阴影画面（居中）+ 右侧悬浮竖排工具条 + 底部细状态栏。
- * 样式对标 DevEco Testing 远控面板；快捷键见 README（⌘ 在 Windows/Linux 为 Ctrl）。
+ * 投屏窗口：浅色画布 + 深色机身外框圆角画面（悬浮拟物）+ 右侧悬浮竖排工具条 + 底部细状态栏。
+ * 样式对齐 Apple HIG 浅色（参考 iphone-control 桌面端，见 docs/UI_STYLE_ANALYSIS_iphone-control.md）；
+ * 快捷键见 README（⌘ 在 Windows/Linux 为 Ctrl）。
  *
  * @Author: taxiao
  * WeChat：他晓
@@ -40,10 +45,15 @@ public final class MirrorWindow {
 
     private static final Logger log = LoggerFactory.getLogger(MirrorWindow.class);
 
-    private static final Color BG = Color.web("#1b1b1f");
-    private static final Color STATUS_BG = Color.web("#121215");
-    private static final Color STATUS_FG = Color.web("#9a9aa2");
-    private static final double SCREEN_RADIUS = 32;
+    private static final Color BG = Color.web("#F5F5F7");
+    private static final Color STATUS_BG = Color.web("#FFFFFF");
+    private static final Color STATUS_FG = Color.web("#6E6E73");
+    /** 设备机身外框：深色圆角薄边包住画面（拟物悬浮在浅色画布上）。 */
+    private static final Color BEZEL_BG = Color.web("#1D1D1F");
+    private static final double BEZEL_RADIUS = 30;
+    private static final double BEZEL_PAD = 10;
+    /** 内屏圆角 = 机身圆角 - 边厚（保持同心）。 */
+    private static final double SCREEN_RADIUS = 20;
 
     private final Stage stage = new Stage();
     private final Label statusBar = new Label("初始化…");
@@ -84,7 +94,7 @@ public final class MirrorWindow {
         com.hnscrcpy.core.render.FrameRenderer renderer = new com.hnscrcpy.core.render.FrameRenderer();
         ImageView view = renderer.getView();
         view.setPreserveRatio(true);
-        // 圆角裁剪 + 投影，营造设备悬浮感
+        // 内屏圆角裁剪（机身内衬同心）；投影挂机身上而非画面，浅色画布上更轻
         Rectangle clip = new Rectangle();
         clip.setArcWidth(SCREEN_RADIUS);
         clip.setArcHeight(SCREEN_RADIUS);
@@ -93,20 +103,27 @@ public final class MirrorWindow {
         clip.heightProperty().bind(view.layoutBoundsProperty()
                 .map(b -> b.getHeight()));
         view.setClip(clip);
-        DropShadow shadow = new DropShadow();
-        shadow.setRadius(18);
-        shadow.setOffsetY(6);
-        shadow.setColor(Color.rgb(0, 0, 0, 0.55));
-        view.setEffect(shadow);
 
-        StackPane screenHolder = new StackPane(view);
+        // 设备机身：深色圆角薄边包住画面，轻投影悬浮在浅色画布上。
+        // 画面 letterbox 的透明边条由机身色透出——黑边与机身融为一体（拟物）。
+        StackPane bezel = new StackPane(view);
+        bezel.setBackground(new Background(new BackgroundFill(BEZEL_BG,
+                new CornerRadii(BEZEL_RADIUS), Insets.EMPTY)));
+        bezel.setPadding(new Insets(BEZEL_PAD));
+        DropShadow shadow = new DropShadow();
+        shadow.setRadius(22);
+        shadow.setOffsetY(8);
+        shadow.setColor(Color.rgb(0, 0, 0, 0.18));
+        bezel.setEffect(shadow);
+
+        StackPane screenHolder = new StackPane(bezel);
         screenHolder.setPadding(new Insets(18, 10, 14, 18));
         // 关键：钉死 min/pref，切断「ImageView 当前大小 → 父级 pref → 更多空间分配」
         // 正反馈，否则窗口逐帧无限放大（实测每脉冲 +512px）
         screenHolder.setMinSize(0, 0);
         screenHolder.setPrefSize(0, 0);
-        view.fitWidthProperty().bind(screenHolder.widthProperty());
-        view.fitHeightProperty().bind(screenHolder.heightProperty());
+        view.fitWidthProperty().bind(bezel.widthProperty().subtract(BEZEL_PAD * 2));
+        view.fitHeightProperty().bind(bezel.heightProperty().subtract(BEZEL_PAD * 2));
 
         // 工具条按设备能力矩阵裁剪（会话异步建立前就要定 UI：不可用的功能不出现）
         this.toolbar = new SideToolbar(buildActions(), capsFor(device));
@@ -125,6 +142,9 @@ public final class MirrorWindow {
 
         statusBar.setTextFill(STATUS_FG);
         statusBar.setPadding(new Insets(5, 12, 5, 12));
+        statusBar.setBorder(new Border(new BorderStroke(
+                Color.web("#E5E5EA"), BorderStrokeStyle.SOLID, null,
+                new BorderWidths(1, 0, 0, 0))));
         BorderPane root = new BorderPane();
         root.setCenter(content);
         root.setBottom(statusBar);
@@ -510,16 +530,16 @@ public final class MirrorWindow {
         return UiStyles.dataUrl(toolbarCss());
     }
 
-    /** 工具条 + 菜单样式（深色玻璃拟态，与控制中心主题一致）；包可见便于离屏快照验证。 */
+    /** 工具条 + 菜单样式（浅色毛玻璃胶囊，Apple HIG 浅色，与控制中心主题一致）；包可见便于离屏快照验证。 */
     static String toolbarCss() {
         return """
                 .tool-pill {
-                    -fx-background-color: rgba(24, 28, 36, 0.88);
+                    -fx-background-color: rgba(255, 255, 255, 0.92);
                     -fx-background-radius: 18;
-                    -fx-border-color: rgba(255, 255, 255, 0.10);
+                    -fx-border-color: rgba(0, 0, 0, 0.08);
                     -fx-border-radius: 18;
                     -fx-padding: 5 7 5 7;
-                    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.55), 16, 0, 0, 4);
+                    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.14), 16, 0, 0, 4);
                 }
                 .tool-btn {
                     -fx-background-color: transparent;
@@ -527,24 +547,23 @@ public final class MirrorWindow {
                     -fx-cursor: hand;
                     -fx-padding: 6;
                 }
-                .tool-btn .glyph, .tool-btn Label { -fx-text-fill: #c6cdd9; }
-                .tool-btn:hover { -fx-background-color: rgba(91, 140, 255, 0.18); }
-                .tool-btn:pressed { -fx-background-color: rgba(91, 140, 255, 0.28); }
-                .tool-btn.active { -fx-background-color: rgba(91, 140, 255, 0.30); }
-                .tool-sep { -fx-background-color: rgba(255, 255, 255, 0.14); }
-                /* Separator 的亮线是内部 .line（Modena 默认白线），必须盖 .line 才生效 */
+                .tool-btn:hover { -fx-background-color: rgba(10, 132, 255, 0.12); }
+                .tool-btn:pressed { -fx-background-color: rgba(10, 132, 255, 0.20); }
+                .tool-btn.active { -fx-background-color: rgba(10, 132, 255, 0.16); }
+                .tool-sep { -fx-background-color: rgba(0, 0, 0, 0.10); }
+                /* Separator 的线是内部 .line（Modena 默认灰线），必须盖 .line 才生效 */
                 .tool-sep .line, .menu-sep .line {
-                    -fx-background-color: rgba(255, 255, 255, 0.16);
+                    -fx-background-color: rgba(0, 0, 0, 0.12);
                     -fx-border-color: transparent;
                     -fx-border-insets: 0;
                     -fx-background-insets: 0;
                 }
                 .menu-panel {
-                    -fx-background-color: #1b202b;
+                    -fx-background-color: #FFFFFF;
                     -fx-background-radius: 12;
                     -fx-padding: 8;
-                    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.55), 18, 0, 0, 4);
-                    -fx-border-color: rgba(255, 255, 255, 0.12);
+                    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.16), 18, 0, 0, 4);
+                    -fx-border-color: rgba(0, 0, 0, 0.10);
                     -fx-border-radius: 12;
                 }
                 .menu-row {
@@ -553,22 +572,22 @@ public final class MirrorWindow {
                     -fx-min-width: 230;
                     -fx-background-radius: 8;
                 }
-                .menu-row:hover { -fx-background-color: rgba(91, 140, 255, 0.14); }
-                .menu-label { -fx-text-fill: #e8eaf0; -fx-font-size: 13; }
-                .menu-shortcut { -fx-text-fill: #a9b3c4; -fx-font-size: 12; }
-                .menu-check { -fx-text-fill: #34d399; -fx-font-size: 13; -fx-font-weight: bold; }
-                .menu-sep { -fx-background-color: rgba(255, 255, 255, 0.10); }
-                .about-dialog { -fx-background-color: #161a22; }
+                .menu-row:hover { -fx-background-color: rgba(10, 132, 255, 0.10); }
+                .menu-label { -fx-text-fill: #1D1D1F; -fx-font-size: 13; }
+                .menu-shortcut { -fx-text-fill: #8E8E93; -fx-font-size: 12; }
+                .menu-check { -fx-text-fill: #248A3D; -fx-font-size: 13; -fx-font-weight: bold; }
+                .menu-sep { -fx-background-color: rgba(0, 0, 0, 0.08); }
+                .about-dialog { -fx-background-color: #FFFFFF; }
                 .about-dialog .button {
-                    -fx-background-color: #5b8cff;
+                    -fx-background-color: #0A84FF;
                     -fx-text-fill: #ffffff;
                     -fx-background-radius: 8;
                     -fx-padding: 6 22 6 22;
                     -fx-cursor: hand;
                 }
-                .about-dialog .button:hover { -fx-background-color: #3e6ee0; }
-                .about-dialog .button:pressed { -fx-background-color: #315bbf; }
-                .statusbar-label { -fx-text-fill: #9a9aa2; }
+                .about-dialog .button:hover { -fx-background-color: #0071E3; }
+                .about-dialog .button:pressed { -fx-background-color: #005BB8; }
+                .statusbar-label { -fx-text-fill: #6E6E73; }
                 """;
     }
 

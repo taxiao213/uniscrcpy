@@ -61,13 +61,13 @@ import java.util.function.Consumer;
  */
 public final class ControlCenterView {
 
-    private static final String WEB_TXT = "#e8eaf0";
-    private static final String WEB_TXT2 = "#9aa3b2";
-    private static final String WEB_TXT3 = "#6b7484";
-    private static final String WEB_ACCENT = "#5b8cff";
-    private static final String WEB_ANDROID = "#34d399";
-    private static final String WEB_HARMONY = "#38bdf8";
-    private static final String WEB_IOS = "#d1d5db";
+    private static final String WEB_TXT = "#1D1D1F";
+    private static final String WEB_TXT2 = "#6E6E73";
+    private static final String WEB_TXT3 = "#AEAEB2";
+    private static final String WEB_ACCENT = "#0A84FF";
+    private static final String WEB_ANDROID = "#34C759";
+    private static final String WEB_HARMONY = "#0E7DB8";
+    private static final String WEB_IOS = "#8E8E93";
     /** 设备卡片固定尺寸：容器内按 320px 流式排列，自动多列/换行多行。 */
     private static final double CARD_WIDTH = 320;
     private static final double CARD_HEIGHT = 152;
@@ -195,7 +195,7 @@ public final class ControlCenterView {
         side.setPrefWidth(340);
         side.setMinWidth(340);
         side.setBorder(new javafx.scene.layout.Border(new javafx.scene.layout.BorderStroke(
-                Color.web("#ffffff14"), javafx.scene.layout.BorderStrokeStyle.SOLID,
+                Color.web("#E5E5EA"), javafx.scene.layout.BorderStrokeStyle.SOLID,
                 null, new javafx.scene.layout.BorderWidths(0, 0, 0, 1))));
         ScrollPane sideScroll = wrap(side);
         sideScroll.setPrefWidth(340);
@@ -899,7 +899,7 @@ public final class ControlCenterView {
         }
         if (icon != null) {
             b.setGraphic(Icons.icon(icon, 14,
-                    extraClass.contains("accent") ? "#a9c4ff" : WEB_TXT2));
+                    extraClass.contains("accent") ? WEB_ACCENT : WEB_TXT2));
             b.setGraphicTextGap(6);
         }
         return b;
