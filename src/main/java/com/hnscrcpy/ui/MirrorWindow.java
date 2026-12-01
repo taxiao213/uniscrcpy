@@ -100,7 +100,8 @@ public final class MirrorWindow {
         view.setEffect(shadow);
 
         StackPane screenHolder = new StackPane(view);
-        screenHolder.setPadding(new Insets(18, 10, 14, 18));
+        // 画面与窗口边缘：底部加大间距（用户反馈 2026-12-01 画面贴底）
+        screenHolder.setPadding(new Insets(14, 10, 24, 10));
         // 关键：钉死 min/pref，切断「ImageView 当前大小 → 父级 pref → 更多空间分配」
         // 正反馈，否则窗口逐帧无限放大（实测每脉冲 +512px）
         screenHolder.setMinSize(0, 0);
@@ -124,7 +125,10 @@ public final class MirrorWindow {
         content.setBackground(new Background(new BackgroundFill(BG, CornerRadii.EMPTY, Insets.EMPTY)));
 
         statusBar.setTextFill(STATUS_FG);
-        statusBar.setPadding(new Insets(5, 12, 5, 12));
+        statusBar.setPadding(new Insets(6, 12, 8, 12));
+        // 中文渲染行高偏高：显式固定高度防缩放后文字下缘被裁（用户实测截图 2026-12-01）
+        statusBar.setMinHeight(32);
+        statusBar.setPrefHeight(32);
         // VBox 根：画面区 Vgrow ALWAYS 伸缩，状态栏固定 pref 高度永不裁切
         // （BorderPane 结构下窗口高度紧张时状态栏会被内容挤压裁切，白底后显眼）
         VBox root = new VBox(content, statusBar);
@@ -564,7 +568,7 @@ public final class MirrorWindow {
                 .menu-shortcut { -fx-text-fill: #a9b3c4; -fx-font-size: 12; }
                 .menu-check { -fx-text-fill: #34d399; -fx-font-size: 13; -fx-font-weight: bold; }
                 .menu-sep { -fx-background-color: rgba(255, 255, 255, 0.10); }
-                .about-dialog { -fx-background-color: #161a22; }
+                .about-dialog { -fx-background-color: #FFFFFF; }
                 .about-dialog .button {
                     -fx-background-color: #5b8cff;
                     -fx-text-fill: #ffffff;

@@ -199,6 +199,8 @@ public final class SideToolbar extends VBox {
         menu.show(anchor.getScene().getWindow(), pos.getX(), pos.getY());
         // Popup 有自己的 Scene，不继承主场景样式表——必须显式拷贝，否则菜单完全无样式
         menu.getScene().getStylesheets().setAll(anchor.getScene().getStylesheets());
+        // Popup 场景默认白底：圆角面板四角外露出白色直角残边——透明化
+        menu.getScene().setFill(javafx.scene.paint.Color.TRANSPARENT);
     }
 
     /** 菜单面板内容（分隔线只用于"关于"前的分组）；包可见便于离屏快照验证样式。 */
