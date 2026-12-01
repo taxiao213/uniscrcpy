@@ -93,7 +93,11 @@ final class IosConnection implements DeviceConnection {
             // 全部直连 daemon——viewer（HTTP :8200）只是 sock 不可用时的兜底通道，
             // 不再自动启（曾每次投屏弹 Terminal 窗口执行 iphone-control viewer）。
             String token = viewerToken();
-            boolean daemonReady = IpcHttpControl.daemonReady();
+            // 探测双通道：CLI status（daemonReady，PATH 敏感）|| ctl.sock 实测可连
+            // （sockAvailable，最可靠——sock 由 daemon 创建，可连即原生通道可用）。
+            // 2026-12-01 真机实锤：仅 CLI 探测时裸命令名找不到（PATH 无 ~/.local/bin）
+            // → 误判 ViewOnly（侧边栏只剩截图），而 ctl.sock 视频流实际正常
+            boolean daemonReady = IpcHttpControl.daemonReady() || IpcHttpControl.sockAvailable();
             if (daemonReady) {
                 probeResult = "ipc";
                 log.info("iOS iphone-control daemon 就绪");

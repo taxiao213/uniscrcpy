@@ -15,11 +15,11 @@ import javafx.scene.effect.DropShadow;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.Background;
 import javafx.scene.layout.BackgroundFill;
-import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.CornerRadii;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Rectangle;
 import javafx.stage.Stage;
@@ -125,13 +125,15 @@ public final class MirrorWindow {
 
         statusBar.setTextFill(STATUS_FG);
         statusBar.setPadding(new Insets(5, 12, 5, 12));
-        BorderPane root = new BorderPane();
-        root.setCenter(content);
-        root.setBottom(statusBar);
-        // BorderPane 的 bottom 不拉伸（子节点 maxWidth 默认=pref 宽）——白色状态栏
-        // 需显式拉满整行，右侧不露 Scene 白底
+        // VBox 根：画面区 Vgrow ALWAYS 伸缩，状态栏固定 pref 高度永不裁切
+        // （BorderPane 结构下窗口高度紧张时状态栏会被内容挤压裁切，白底后显眼）
+        VBox root = new VBox(content, statusBar);
+        VBox.setVgrow(content, Priority.ALWAYS);
+        // 状态栏拉满整行（VBox 子节点默认拉宽；右缘对齐由 HBox 行为兜底）
         root.setBackground(new Background(new BackgroundFill(BG, CornerRadii.EMPTY, Insets.EMPTY)));
         statusBar.setMaxWidth(Double.MAX_VALUE);
+        statusBar.setMaxHeight(Double.MAX_VALUE);
+        statusBar.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         statusBar.setBackground(new Background(new BackgroundFill(STATUS_BG, CornerRadii.EMPTY, Insets.EMPTY)));
 
         Scene scene = new Scene(root, 520, 920);
@@ -315,7 +317,10 @@ public final class MirrorWindow {
     private static com.hnscrcpy.adapter.DeviceCaps capsFor(DeviceInfo d) {
         return switch (d.platform()) {
             case ANDROID -> com.hnscrcpy.adapter.DeviceCaps.android(d.sdkInt());
-            case IOS -> com.hnscrcpy.adapter.DeviceCaps.iosViewOnly();
+            // iOS 侧边栏固定全功能按钮集（用户定稿 2026-12-01：不随探测动态变化）——
+            // 主页/后退/锁屏/音量±/截图/粘贴固定渲染；此前硬编码 iosViewOnly() 导致
+            // 侧边栏永远只有截图按钮
+            case IOS -> com.hnscrcpy.adapter.DeviceCaps.iosNativeControl();
             default -> com.hnscrcpy.adapter.DeviceCaps.harmony();
         };
     }
