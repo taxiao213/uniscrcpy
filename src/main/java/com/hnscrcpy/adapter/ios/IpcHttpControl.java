@@ -294,9 +294,14 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
         String opJson = buildDaemonOp(action, args);
         log.debug("control → action={} sockReady={} viewerReady={}", action, sockReady, viewerReady);
         if (sockReady) {
-            // 异步入队：调用线程绝不阻塞在 daemon 30-230ms 的处理上，
-            // 拖拽 move 由 IosDaemonSock 合并收敛（60Hz → daemon 实时吞吐）
-            daemonSock.enqueue(opJson);
+            // 触摸手势（touch/swipe）走队列：合并收敛 60Hz 采样、保手势时序（直发会
+            // 阻塞拖拽线程）；控制类单发 op（后退/音量/电源/主页/输入等）直发不排队
+            // ——用户定稿 2026-12-01：立即执行，响应由 reader 线程独立消费
+            if (isTouchAction(action)) {
+                daemonSock.enqueue(opJson);
+            } else {
+                daemonSock.sendDirect(opJson);
+            }
             return;
         }
         if (viewerReady) {
@@ -305,6 +310,11 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
             return;
         }
         cli(action, args);
+    }
+
+    /** 触摸手势类 op（需要队列合并与时序保序；其余控制 op 直发）。 */
+    private static boolean isTouchAction(String action) {
+        return "touch".equals(action) || "swipe".equals(action);
     }
 
     // ---- viewer HTTP + CLI fallback（ctl.sock 不可用时兜底）----

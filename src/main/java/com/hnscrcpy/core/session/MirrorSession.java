@@ -193,7 +193,13 @@ public final class MirrorSession implements AutoCloseable {
         renderScheduler.setFrameHook(() -> {
             var f = pump.latestFrame();
             if (f != null) {
-                mapper.setHorizontal(f.width() > f.height());
+                boolean landscape = f.width() > f.height();
+                if (landscape != mapper.isHorizontal()) {
+                    // 方向变化日志（旋转坐标错乱定位用：确认 mapper 与帧几何同步时机）
+                    log.info("[{}] rotate geometry: video {}x{} -> {}", serial,
+                            f.width(), f.height(), landscape ? "landscape" : "portrait");
+                }
+                mapper.setHorizontal(landscape);
                 lastGeometry = new int[]{f.width(), f.height()};
                 // 控制事件坐标空间跟随当前视频几何（旋转后 server 要求
                 // screenSize == 当前 videoSize，否则注入事件被丢弃）

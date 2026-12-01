@@ -34,6 +34,9 @@ public final class InputForwarder {
     private final DoubleSupplier viewWidth;
     private final DoubleSupplier viewHeight;
     private final java.util.concurrent.ExecutorService controlExecutor;
+    /** 最新帧几何 {w,h}（可空）：点击前自愈校正 mapper 方向——旋转后渲染停顿/静止帧
+     *  缺失时 frameHook 不跑，mapper 方向停旧值导致点击全错（用户实测 2026-12-02）。 */
+    private final java.util.function.Supplier<int[]> geometrySupplier;
 
     private boolean pressing;
     private MouseButton pressingButton;
@@ -56,11 +59,19 @@ public final class InputForwarder {
     public InputForwarder(ControlChannel controller, CoordinateMapper mapper,
                           DoubleSupplier viewWidth, DoubleSupplier viewHeight,
                           java.util.concurrent.ExecutorService controlExecutor) {
+        this(controller, mapper, viewWidth, viewHeight, controlExecutor, null);
+    }
+
+    public InputForwarder(ControlChannel controller, CoordinateMapper mapper,
+                          DoubleSupplier viewWidth, DoubleSupplier viewHeight,
+                          java.util.concurrent.ExecutorService controlExecutor,
+                          java.util.function.Supplier<int[]> geometrySupplier) {
         this.controller = controller;
         this.mapper = mapper;
         this.viewWidth = viewWidth;
         this.viewHeight = viewHeight;
         this.controlExecutor = controlExecutor;
+        this.geometrySupplier = geometrySupplier;
     }
 
     public void attach(Node node) {
@@ -71,6 +82,12 @@ public final class InputForwarder {
     }
 
     private int[] map(MouseEvent e) {
+        // 方向自愈：最新帧几何与 mapper 方向不符时先校正（旋转后渲染停顿期 frameHook
+        // 不跑，mapper 停旧方向——点击全错的根因）。帧方向=server 实际状态，可信。
+        var g = geometrySupplier == null ? null : geometrySupplier.get();
+        if (g != null && g[0] > 0 && (g[0] > g[1]) != mapper.isHorizontal()) {
+            mapper.setHorizontal(g[0] > g[1]);
+        }
         return mapper.toDevice(e.getX(), e.getY(), viewWidth.getAsDouble(), viewHeight.getAsDouble());
     }
 

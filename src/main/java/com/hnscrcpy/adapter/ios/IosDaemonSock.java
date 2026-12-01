@@ -43,8 +43,8 @@ final class IosDaemonSock {
     private static final int QUEUE_LIMIT = 64;
     /** 队列空闲多久自动断开连接（daemon 侧连接资源有限）。 */
     private static final long IDLE_DISCONNECT_MS = 10_000;
-    /** 单条请求等待响应上限（press_button 实测 ~1.2s，留 3s 余量）。 */
-    private static final long RESP_TIMEOUT_MS = 3000;
+    /** 写互斥：直发（控制单发 op）与 worker 队列写共用 channel，防 JSON 行交错。 */
+    private final Object writeLock = new Object();
 
     private final String sockPath;
     private final Object lock = new Object();
@@ -224,7 +224,6 @@ final class IosDaemonSock {
      * TCP 顺序保证 daemon 按发送序执行，响应错位读取无害（仅用于防缓冲膨胀）。
      */
     private void readLoop() {
-        ByteBuffer one = ByteBuffer.allocate(1);
         while (running) {
             SocketChannel ch = channel;
             if (ch == null || !ch.isOpen()) {
@@ -236,36 +235,66 @@ final class IosDaemonSock {
                 continue;
             }
             try {
-                ch.configureBlocking(false);
-                one.clear().limit(1);
-                int n = ch.read(one);
+                // 阻塞模式读（响应由本线程独占消费）；此前每次循环切非阻塞模式会与
+                // 写线程的 blocking write 竞争（写退化忙等、延迟抖动）
+                ch.configureBlocking(true);
+                ByteBuffer buf = ByteBuffer.allocate(4096);
+                int n = ch.read(buf);       // 阻塞等 daemon 响应
                 if (n < 0) {
-                    disconnectQuietly();   // daemon 关连接 → 写线程下次重连
-                    continue;
+                    disconnectQuietly();    // daemon 关连接 → 写线程下次重连
                 }
                 // 读到即丢弃（响应内容只防缓冲膨胀，不参与控制逻辑）
             } catch (Exception e) {
-                disconnectQuietly();
+                disconnectQuietly();        // close 会使阻塞 read 抛异常 → 退出/重连
             }
         }
     }
 
-    /** 只写不读（响应由 readLoop 消费）；失败重连一次，再失败丢条目（触摸事件可容忍）。 */
+    /** 只写不读（响应由 readLoop 消费）；writeLock 与直发互斥防 JSON 行交错。 */
     private void dispatch(String op) {
-        for (int attempt = 0; attempt < 2; attempt++) {
-            try {
-                ensureConnected();
-                ByteBuffer buf = StandardCharsets.UTF_8.encode(op + "\n");
-                while (buf.hasRemaining()) {
-                    if (channel.write(buf) < 0) {
-                        throw new IOException("write EOF");
+        synchronized (writeLock) {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    ensureConnected();
+                    ByteBuffer buf = StandardCharsets.UTF_8.encode(op + "\n");
+                    while (buf.hasRemaining()) {
+                        if (channel.write(buf) < 0) {
+                            throw new IOException("write EOF");
+                        }
+                    }
+                    return;
+                } catch (Exception e) {
+                    disconnectQuietly();
+                    if (attempt == 1) {
+                        log.debug("ctl.sock dispatch failed, dropped: {} ({})", op, e.toString());
                     }
                 }
-                return;
-            } catch (Exception e) {
-                disconnectQuietly();
-                if (attempt == 1) {
-                    log.debug("ctl.sock dispatch failed, dropped: {} ({})", op, e.toString());
+            }
+        }
+    }
+
+    /**
+     * 控制类单发 op 直写（绕过队列——用户定稿 2026-12-01：后退/音量等立即执行，
+     * 不排队）。调用线程同步写（μs 级，不等 daemon 处理）；与队列写 writeLock 互斥。
+     * 触摸手势序列仍走 enqueue（合并+时序必要，直发会阻塞拖拽线程）。
+     */
+    void sendDirect(String opLine) {
+        synchronized (writeLock) {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    ensureConnected();
+                    ByteBuffer buf = StandardCharsets.UTF_8.encode(opLine + "\n");
+                    while (buf.hasRemaining()) {
+                        if (channel.write(buf) < 0) {
+                            throw new IOException("write EOF");
+                        }
+                    }
+                    return;
+                } catch (Exception e) {
+                    disconnectQuietly();
+                    if (attempt == 1) {
+                        log.debug("sendDirect failed, dropped: {} ({})", opLine, e.toString());
+                    }
                 }
             }
         }

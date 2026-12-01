@@ -246,7 +246,8 @@ public final class MirrorWindow {
             InputForwarder forwarder = new InputForwarder(s.controller(), s.mapper(),
                     () -> view.getLayoutBounds().getWidth(),
                     () -> view.getLayoutBounds().getHeight(),
-                    s.controlExecutor());
+                    s.controlExecutor(),
+                    s::videoGeometry);   // 点击前方向自愈（旋转后渲染停顿期 mapper 停旧值）
             forwarder.attach(view);
             // 触摸点即输入焦点锚点：键盘打字 / ⌘V 粘贴注入到该位置
             forwarder.setTouchListener(s.textInjector()::setAnchor);
