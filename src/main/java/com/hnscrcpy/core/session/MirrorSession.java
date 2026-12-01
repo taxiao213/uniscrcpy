@@ -114,6 +114,11 @@ public final class MirrorSession implements AutoCloseable {
     private volatile Runnable videoOkListener;
     /** 最近解码帧几何 {w,h}（frameHook 每帧更新；供窗口比例锁定/旋转适配查询）。 */
     private volatile int[] lastGeometry;
+    /** 几何比例变化回调（窗口比例锁定用；比例值变化才回调，帧率高频下去重）。 */
+    private volatile java.util.function.Consumer<int[]> geometryListener;
+    private final java.util.concurrent.atomic.AtomicBoolean geometryNotified =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private volatile double lastNotifiedRatio = -1;
 
     private volatile State state = State.IDLE;
 
@@ -189,6 +194,15 @@ public final class MirrorSession implements AutoCloseable {
                 // screenSize == 当前 videoSize，否则注入事件被丢弃）
                 connection.updateVideoGeometry(f.width() > f.height(),
                         f.width(), f.height());
+                // 几何比例变化 → 通知窗口比例锁定（去重：比例值不变不回调）。
+                // ⚠️ 时序：videoVerified（首帧确认）可能早于首个 frameHook——窗口 fit
+                // 必须挂这里而不是首帧确认回调，否则读到 null 几何被静默跳过
+                double r = (double) f.width() / f.height();
+                var l = geometryListener;
+                if (l != null && Math.abs(r - lastNotifiedRatio) > 0.001) {
+                    lastNotifiedRatio = r;
+                    l.accept(lastGeometry);
+                }
             }
         });
         // 自适应降采样：解码输出尺寸跟随视图（×2 超采样，封顶原生），
@@ -218,6 +232,11 @@ public final class MirrorSession implements AutoCloseable {
     /** 最近视频几何 {w,h}（首帧后有值；窗口比例锁定用）。 */
     public int[] videoGeometry() {
         return lastGeometry;
+    }
+
+    /** 注册几何比例变化回调（实现方渲染线程调用；去重至比例值变化）。 */
+    public void onVideoGeometry(java.util.function.Consumer<int[]> listener) {
+        this.geometryListener = listener;
     }
 
     /** 保存当前画面截图到 ~/Pictures/hnscrcpy/，返回文件路径。 */

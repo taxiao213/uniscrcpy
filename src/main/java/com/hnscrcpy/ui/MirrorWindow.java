@@ -73,13 +73,21 @@ public final class MirrorWindow {
     private double rotateAnchorW;
     private double rotateAnchorH;
     private boolean windowLandscape;
-    /** 画面宽高比（w/h，首帧/几何变化更新）：窗口宽度锁定该比例——拖宽自动调高，
-     *  画面始终填满内容区（用户定稿「随意拉伸即缩放」；scrcpy 同款行为）。 */
+    /** 画面宽高比（w/h，首帧/几何变化更新）：窗口宽高双向锁定该比例——拖任意边
+     *  整体缩放，画面始终填满内容区（用户定稿「随意拉伸即缩放」；scrcpy 同款行为）。 */
     private volatile double videoRatio = -1;
     /** 首帧后窗口贴合画面比例只做一次（用户之后自由拖拽不被抢窗口）。 */
     private volatile boolean windowFitApplied;
     /** 中央内容区（画面+工具条），比例锁定的高度换算基准。 */
     private HBox content;
+    /** 画面区（bezel 的宿主），比例锁定以它的实际尺寸为基准（content 含工具条列不可用）。 */
+    private StackPane screenHolder;
+    /** 比例锁定递归深度：互逆公式一轮收敛，深度上限兜底。 */
+    private int ratioLockDepth;
+    /** chrome（窗口-画面区固定差：工具条+边距）在 fit 时缓存——listener 同步触发时
+     *  layout 未跑，「stage 新值 - screenHolder 旧值」会污染 chrome（实测 110→312）。 */
+    private volatile double chromeWCached = -1;
+    private volatile double chromeHCached = -1;
 
     public void open(DeviceInfo device, VideoConfig config, boolean controlEnabled,
                      SessionManager sessions, DeviceAdapter adapter) {
@@ -120,6 +128,7 @@ public final class MirrorWindow {
         StackPane screenHolder = new StackPane(bezel);
         // 画面与窗口边缘保持 5px（用户定稿 2026-12-01：不能紧贴上下边框）
         screenHolder.setPadding(new Insets(5));
+        this.screenHolder = screenHolder;
         // 关键：钉死 min/pref，切断「ImageView 当前大小 → 父级 pref → 更多空间分配」
         // 正反馈，否则窗口逐帧无限放大（实测每脉冲 +512px）
         screenHolder.setMinSize(0, 0);
@@ -165,11 +174,11 @@ public final class MirrorWindow {
         stage.setMinWidth(360);
         stage.setMinHeight(560);
         stage.setScene(scene);
-        // 窗口宽度 → 高度比例锁定（scrcpy 同款）：拖宽时高度自动跟随画面比例，
-        // 画面填满内容区（边缘留 padding 5px）——「随意拉伸即缩放」。
-        // 只监听宽度驱动高度（单向，避免双向循环）；高度差 ≤1.5px 不设防抖。
-        stage.widthProperty().addListener((obs, o, w) -> applyRatioLock());
-        stage.heightProperty().addListener((obs, o, h) -> { });
+        // 窗口宽高双向比例锁定（scrcpy 同款「拖拽即缩放」）：拖宽度→高度跟随、拖高度→宽度跟随，
+        // 公式互逆（g∘f=identity）保证一轮收敛；画面区以 screenHolder 实际尺寸为基准
+        // （content 含工具条列不可用）；深度上限兜底递归。
+        stage.widthProperty().addListener((obs, o, w) -> applyRatioLock(true));
+        stage.heightProperty().addListener((obs, o, h) -> applyRatioLock(false));
         // onCloseRequest 仅拦截标题栏 ✕；工具条关闭走 stage.close() 不触发它。
         // 清理统一挂 setOnHidden（所有关闭路径必经），否则留下僵尸会话无限重连，
         // 与活跃会话互踢设备侧 scrcpy 单例（2026-09-27 卡顿风暴根因）
@@ -221,10 +230,14 @@ public final class MirrorWindow {
             if (r != null) {
                 javafx.application.Platform.runLater(r);
             }
-            // 首帧确认：窗口贴合画面比例（每窗口一次；此后用户自由拖拽不被抢窗口）
-            int[] g = s.videoGeometry();
-            if (g != null && g[0] > 0 && !windowFitApplied) {
-                videoRatio = (double) g[0] / g[1];
+        });
+        // 窗口比例锁定挂「几何就绪」而非「首帧确认」：videoVerified 触发可能早于
+        // 首个 frameHook，此时 videoGeometry()==null，fit 会被静默跳过（单次机会
+        // 错过后永不生效——2026-12-01 真机实锤 fit 从未执行）。几何回调带去重，
+        // 旋转比例翻转时也会同步 videoRatio。
+        s.onVideoGeometry(g -> {
+            videoRatio = (double) g[0] / g[1];
+            if (!windowFitApplied && !windowClosed) {
                 windowFitApplied = true;
                 javafx.application.Platform.runLater(this::fitWindowToRatio);
             }
@@ -400,36 +413,69 @@ public final class MirrorWindow {
     }
 
     /**
-     * 窗口宽度 → 高度比例锁定（scrcpy 同款「拖拽即缩放」）：内容区宽/画面比 + chrome，
-     * 钳到屏幕可视区与 stage 最小高度。高度差 ≤1.5px 不设（防 listener 循环抖动）。
+     * 窗口宽高双向比例锁定（互逆公式）：画面区（screenHolder 实际尺寸）为基准——
+     * 拖宽度 → 高度 = 画面宽/r + chrome；拖高度 → 宽度 = 画面高*r + chrome。
+     * g∘f=identity 一轮收敛；差 ≤1.5px 不设防抖动；深度上限兜底。
+     *
+     * @param widthDriven true=宽度刚被用户改变（调高度）；false=高度刚被改变（调宽度）
      */
-    private void applyRatioLock() {
+    private void applyRatioLock(boolean widthDriven) {
         double r = videoRatio;
-        if (r <= 0 || windowClosed || content == null) {
-            return;
+        if (r <= 0 || windowClosed || screenHolder == null
+                || chromeWCached < 0 || ratioLockDepth >= 4) {
+            return; // 未布局完成（首帧前 ratio 本就为 -1）不参与计算，防 chrome 残缺误锁
         }
-        double chromeH = stage.getHeight() - content.getHeight();
-        double targetContentH = content.getWidth() / r;
-        double targetH = targetContentH + chromeH;
-        var screen = javafx.stage.Screen.getPrimary().getVisualBounds();
-        targetH = Math.min(targetH, screen.getHeight() - 40);
-        targetH = Math.max(targetH, stage.getMinHeight());
-        if (Math.abs(stage.getHeight() - targetH) > 1.5) {
-            stage.setHeight(targetH);
+        ratioLockDepth++;
+        try {
+            var screen = javafx.stage.Screen.getPrimary().getVisualBounds();
+            double[] t = ratioTargetSize(widthDriven, stage.getWidth(), stage.getHeight(),
+                    chromeWCached, chromeHCached, r,
+                    screen.getWidth() - 40, screen.getHeight() - 40,
+                    stage.getMinWidth(), stage.getMinHeight());
+            if (widthDriven && Math.abs(stage.getHeight() - t[1]) > 1.5) {
+                stage.setHeight(t[1]);
+            } else if (!widthDriven && Math.abs(stage.getWidth() - t[0]) > 1.5) {
+                stage.setWidth(t[0]);
+            }
+        } finally {
+            ratioLockDepth--;
         }
     }
 
-    /** 首帧确认后窗口贴合画面比例（一次）：宽取当前与屏幕/比例上限的较小者，同步旋转锚点。 */
+    /**
+     * 比例锁定目标尺寸（纯函数便于单测）：画面区 = 窗口 - chrome；拖宽度 → 画面高 =
+     * 画面宽/r（互逆：拖高度 → 画面宽 = 画面高*r）。钳到可用区与最小尺寸。
+     * 返回 {targetW, targetH}；非驱动维返回入参原值。
+     */
+    static double[] ratioTargetSize(boolean widthDriven, double newW, double newH,
+                                    double chromeW, double chromeH, double ratio,
+                                    double availW, double availH,
+                                    double minW, double minH) {
+        if (widthDriven) {
+            double h = (newW - chromeW) / ratio + chromeH;
+            h = Math.min(h, availH);
+            h = Math.max(h, minH);
+            return new double[]{newW, h};
+        }
+        double w = (newH - chromeH) * ratio + chromeW;
+        w = Math.min(w, availW);
+        w = Math.max(w, minW);
+        return new double[]{w, newH};
+    }
+
+    /** 首帧确认后窗口贴合画面比例（一次）：宽取当前与屏幕/比例上限的较小者，同步旋转锚点。
+     *  比例基准=画面区（screenHolder 实际尺寸），chrome=窗口-画面区（含工具条列）。 */
     private void fitWindowToRatio() {
         double r = videoRatio;
-        if (r <= 0 || windowClosed || content == null) {
+        if (r <= 0 || windowClosed || screenHolder == null
+                || screenHolder.getWidth() <= 0 || screenHolder.getHeight() <= 0) {
             return;
         }
         var screen = javafx.stage.Screen.getPrimary().getVisualBounds();
         double availW = screen.getWidth() - 60;
         double availH = screen.getHeight() - 60;
-        double chromeW = stage.getWidth() - content.getWidth();
-        double chromeH = stage.getHeight() - content.getHeight();
+        double chromeW = stage.getWidth() - screenHolder.getWidth();
+        double chromeH = stage.getHeight() - screenHolder.getHeight();
         double w = Math.min(stage.getWidth(), availW);
         double maxWByH = (availH - chromeH) * r + chromeW;
         w = Math.min(w, maxWByH);
@@ -439,9 +485,16 @@ public final class MirrorWindow {
         h = Math.max(h, stage.getMinHeight());
         stage.setWidth(w);
         stage.setHeight(h);
+        // chrome 缓存（布局稳定值）：listener 拖拽联动用，杜绝「新 stage 值 - 旧画面值」污染
+        chromeWCached = chromeW;
+        chromeHCached = chromeH;
         // 旋转锚点同步为「比例匹配」尺寸：交换后天然匹配横向画面，杜绝漂移
         rotateAnchorW = w;
         rotateAnchorH = h;
+        log.info("window fit to video ratio {}: {}x{} (anchors {}/{})",
+                String.format("%.3f", r),
+                Math.round(w), Math.round(h),
+                Math.round(rotateAnchorW), Math.round(rotateAnchorH));
     }
 
     /**
