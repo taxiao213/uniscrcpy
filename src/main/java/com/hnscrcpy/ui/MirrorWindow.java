@@ -568,7 +568,8 @@ public final class MirrorWindow {
                 .menu-row:hover { -fx-background-color: rgba(91, 140, 255, 0.14); }
                 .menu-label { -fx-text-fill: #e8eaf0; -fx-font-size: 13; }
                 .menu-shortcut { -fx-text-fill: #a9b3c4; -fx-font-size: 12; }
-                .menu-check { -fx-text-fill: #34d399; -fx-font-size: 13; -fx-font-weight: bold; }
+                .menu-check { -fx-text-fill: #34d399; -fx-font-size: 13;
+                             -fx-font-family: "PingFang SC Semibold"; -fx-font-weight: normal; }
                 .menu-sep { -fx-background-color: rgba(255, 255, 255, 0.10); }
                 .about-dialog { -fx-background-color: #161a22; }
                 .about-dialog .button {

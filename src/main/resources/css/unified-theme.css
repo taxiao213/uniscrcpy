@@ -37,10 +37,14 @@
     -fx-faint-focus-color: transparent;
 }
 
+/* 文字渲染锐化：整数字号（10.5px 全部收敛为 11px）消除小字发虚。
+   注意：不要加 -fx-font-smoothing-type: lcd——实测 macOS JavaFX 不支持 LCD 亚像素，
+   加了反而让 bold 中文笔画覆盖率暴跌（快照取证：n_dark_px 321→10），渲染更虚 */
+
 .label { -fx-text-fill: -txt; }
 .muted  { -fx-text-fill: -txt2; }
 .faint  { -fx-text-fill: -txt2; -fx-font-size: 11px; }
-.h-mono { -fx-font-family: "Menlo", "Monospace"; -fx-font-size: 10.5px; -fx-text-fill: -txt3; }
+.h-mono { -fx-font-family: "Menlo", "Monospace"; -fx-font-size: 11px; -fx-text-fill: -txt3; }
 .h-num  { -fx-font-family: "Menlo", "Monospace"; }
 
 /* ---------- 窗口骨架 ---------- */
@@ -55,16 +59,19 @@
               -fx-border-width: 1 0 0 0; -fx-padding: 5 14 5 14; }
 .panel      { -fx-background-color: -panel2; -fx-background-radius: 12;
               -fx-border-color: -line; -fx-border-radius: 12; -fx-border-width: 1; }
-.panel-title{ -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -txt; }
-.panel-hint { -fx-text-fill: -txt2; -fx-font-size: 10.5px; }
+/* 加粗一律用「Semibold 家族 + normal 字重」而非 font-weight: bold——
+   JavaFX 对 "PingFang SC"+bold 无法命中真实粗体字面（合成加粗笔画空心，快照取证
+   黑像素 26 vs 真字面 521），观感即「发灰」。family 直指真实字面修复。 */
+.panel-title{ -fx-font-size: 12px; -fx-font-family: "PingFang SC Semibold"; -fx-font-weight: normal; -fx-text-fill: -txt; }
+.panel-hint { -fx-text-fill: -txt2; -fx-font-size: 11px; }
 /* 节标题（通用/Android 专属…）须比参数标签醒目而非更淡——纯黑加粗（层级倒挂修复） */
-.subhead    { -fx-text-fill: -txt; -fx-font-size: 10.5px; -fx-font-weight: bold; }
+.subhead    { -fx-text-fill: -txt; -fx-font-size: 11px; -fx-font-family: "PingFang SC Semibold"; -fx-font-weight: normal; }
 
 /* ---------- 按钮：三层级 ---------- */
 .btn        { -fx-background-radius: 8; -fx-border-radius: 8;
               -fx-padding: 5 13 5 13; -fx-font-size: 12px; -fx-cursor: hand; }
 .btn-primary { -fx-background-color: -accent; -fx-text-fill: white;
-               -fx-font-weight: bold; -fx-border-width: 0; }
+               -fx-font-family: "PingFang SC Semibold"; -fx-font-weight: normal; -fx-border-width: 0; }
 .btn-primary:hover   { -fx-background-color: -accent-d; }
 .btn-primary:pressed { -fx-background-color: derive(-accent-d, -10%); }
 .btn-primary:disabled{ -fx-background-color: rgba(0, 0, 0, 0.06);
@@ -74,8 +81,8 @@
 .btn-ghost:hover    { -fx-text-fill: -txt; -fx-border-color: rgba(0, 0, 0, 0.22);
                       -fx-background-color: rgba(0, 0, 0, 0.04); }
 .btn-ghost:disabled { -fx-opacity: 0.4; }
-.btn-ghost.accent   { -fx-border-color: -accent-bd; -fx-text-fill: -accent; }
-.btn-ghost.accent:hover { -fx-text-fill: -accent; -fx-background-color: -accent-bg; }
+.btn-ghost.accent   { -fx-border-color: -accent-bd; -fx-text-fill: -txt; }
+.btn-ghost.accent:hover { -fx-text-fill: -txt; -fx-background-color: -accent-bg; }
 .iconbtn    { -fx-background-color: transparent; -fx-padding: 5; -fx-cursor: hand; }
 .iconbtn:hover { -fx-background-color: rgba(0, 0, 0, 0.05); }
 .iconbtn.on { -fx-background-color: -accent-bg; -fx-background-radius: 8; -fx-border-radius: 8; }
@@ -87,7 +94,7 @@
     -fx-background-color: transparent; -fx-text-fill: -txt2;
     -fx-border-color: -line; -fx-border-radius: 8; -fx-background-radius: 8;
     -fx-border-width: 1; -fx-padding: 4 12 4 12; -fx-font-size: 12px;
-    -fx-font-weight: bold; -fx-cursor: hand;
+    -fx-font-family: "PingFang SC Semibold"; -fx-font-weight: normal; -fx-cursor: hand;
 }
 .chip:hover, .seg .toggle-button:hover { -fx-text-fill: -txt; }
 /* 选中态（用户定稿 2026-12-01 第三轮）：淡蓝 tint 底 + 深蓝字——与蓝实底主按钮
@@ -106,13 +113,13 @@
 .search-field {
     -fx-background-color: -panel2; -fx-background-radius: 8;
     -fx-border-color: -line; -fx-border-radius: 8; -fx-border-width: 1;
-    -fx-padding: 5 14 5 14; -fx-text-fill: -txt; -fx-prompt-text-fill: -txt3;
+    -fx-padding: 5 14 5 14; -fx-text-fill: -txt; -fx-prompt-text-fill: -txt;
 }
 .search-field:focused { -fx-border-color: -accent; }
 .ip-field {
     -fx-background-color: -field; -fx-background-radius: 8;
     -fx-border-color: -line; -fx-border-radius: 8; -fx-border-width: 1;
-    -fx-padding: 6 11 6 11; -fx-text-fill: -txt; -fx-prompt-text-fill: -txt3;
+    -fx-padding: 6 11 6 11; -fx-text-fill: -txt; -fx-prompt-text-fill: -txt;
     -fx-font-family: "Menlo", "Monospace"; -fx-font-size: 12px;
 }
 .ip-field:focused { -fx-border-color: -accent-bd; }
@@ -140,13 +147,14 @@
         -fx-padding: 6 12 6 12; }
 .drow:hover { -fx-border-color: -line2; }
 .drow.live  { -fx-border-color: rgba(36, 138, 61, 0.40); }
-.dev-name { -fx-font-size: 13px; -fx-font-weight: bold; -fx-text-fill: -txt; }
+.dev-name { -fx-font-size: 13px; -fx-font-family: "PingFang SC Semibold"; -fx-font-weight: normal; -fx-text-fill: -txt; }
 .dev-sub  { -fx-text-fill: -txt2; -fx-font-size: 11px; }
-.addr     { -fx-font-family: "Menlo", "Monospace"; -fx-font-size: 10.5px; -fx-text-fill: -txt2; }
+.addr     { -fx-font-family: "Menlo", "Monospace"; -fx-font-size: 11px; -fx-text-fill: -txt2; }
 
 /* ---------- 徽标 / 标签（统一形状高度：同 padding/字号/6px 矩形圆角，卡片与列表行同源） ---------- */
 .badge { -fx-background-radius: 6; -fx-border-radius: 6;
-         -fx-padding: 6 10 6 10; -fx-font-size: 11px; -fx-font-weight: bold; }
+         -fx-padding: 6 10 6 10; -fx-font-size: 11px;
+         -fx-font-family: "PingFang SC Semibold"; -fx-font-weight: normal; }
 .badge-live  { -fx-background-color: rgba(36, 138, 61, 0.10);
                -fx-border-color: rgba(36, 138, 61, 0.40); -fx-border-width: 1;
                -fx-text-fill: -ok; }
@@ -162,7 +170,8 @@
               -fx-border-color: rgba(178, 80, 0, 0.40); -fx-border-width: 1;
               -fx-text-fill: -warn; }
 .pbadge { -fx-background-radius: 6; -fx-border-radius: 6; -fx-padding: 6 10 6 10;
-          -fx-font-size: 11px; -fx-font-weight: bold; -fx-border-width: 1; }
+          -fx-font-size: 11px; -fx-font-family: "PingFang SC Semibold";
+          -fx-font-weight: normal; -fx-border-width: 1; }
 .p-android { -fx-text-fill: -android; -fx-background-color: rgba(52, 199, 89, 0.12);
              -fx-border-color: rgba(36, 138, 61, 0.40); }
 .p-harmony { -fx-text-fill: -harmony; -fx-background-color: rgba(14, 125, 184, 0.10);
@@ -187,7 +196,7 @@
                -fx-padding: 4 12 4 12; -fx-alignment: center-left; }
 .search-pill > .text-field { -fx-background-color: transparent; -fx-background-radius: 0;
                              -fx-border-width: 0; -fx-padding: 0 0 0 0;
-                             -fx-text-fill: -txt; -fx-prompt-text-fill: -txt3; }
+                             -fx-text-fill: -txt; -fx-prompt-text-fill: -txt; }
 .search-pill > .text-field:focused { -fx-border-width: 0; }
 
 /* ---------- ComboBox 下拉 / 菜单弹层 ---------- */
@@ -229,19 +238,19 @@
 .scroll-pane.surface .scroll-bar .increment-arrow,
 .scroll-pane.surface .scroll-bar .decrement-arrow { -fx-background-color: transparent;
                                                    -fx-padding: 0; -fx-opacity: 0; }
-.log { -fx-font-family: "Menlo", "Monospace"; -fx-font-size: 10.5px; }
+.log { -fx-font-family: "Menlo", "Monospace"; -fx-font-size: 11px; }
 .log-t { -fx-fill: -txt3; }
 .log-i { -fx-fill: #0066CC; }
 .log-w { -fx-fill: -warn; }
 .log-m  { -fx-fill: -txt3; }
 .log-m-w { -fx-fill: -txt2; }
-.panel-hint-t { -fx-fill: -txt2; -fx-font-size: 10.5px; }
-.panel-hint-b { -fx-fill: -txt2; -fx-font-size: 10.5px; -fx-font-weight: bold; }
+.panel-hint-t { -fx-fill: -txt2; -fx-font-size: 11px; }
+.panel-hint-b { -fx-fill: -txt2; -fx-font-size: 11px; -fx-font-family: "PingFang SC Semibold"; -fx-font-weight: normal; }
 .slider .track { -fx-background-color: rgba(0, 0, 0, 0.10); -fx-background-radius: 3; }
 .slider .thumb { -fx-background-color: -accent; -fx-background-radius: 999;
                  -fx-pref-width: 13; -fx-pref-height: 13; -fx-background-insets: 0; }
-.title { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -txt2; }
-.group-title { -fx-font-weight: bold; }
+.title { -fx-font-size: 12px; -fx-font-family: "PingFang SC Semibold"; -fx-font-weight: normal; -fx-text-fill: -txt2; }
+.group-title { -fx-font-family: "PingFang SC Semibold"; -fx-font-weight: normal; }
 .dot-ok { -fx-text-fill: -ok; -fx-font-size: 11px; }
 .dot-bad { -fx-text-fill: -err; -fx-font-size: 11px; }
 
