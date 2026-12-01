@@ -145,6 +145,51 @@ public class AdbClient {
         return new ConnectResult(r.ok(), r.ok() ? "已断开" : r.output().trim());
     }
 
+    // ---- USB 转无线引导（USB 取 IP + 一键 tcpip）----
+
+    /** 引导步骤②：adb -s sn tcpip 5555（adbd 重启到 TCP 监听模式）。 */
+    public ConnectResult tcpip(String sn) {
+        ProcessRunner.Result r = runner.run(tcpipCommand(adb.toString(), sn), 15);
+        return parseTcpip((r.stdout() + r.stderr()).trim());
+    }
+
+    /** tcpip 命令构造（静态便于 golden 单测）。 */
+    public static List<String> tcpipCommand(String adbPath, String sn) {
+        return List.of(adbPath, "-s", sn, "tcpip", "5555");
+    }
+
+    /** 解析 tcpip 输出：成功形如 "restarting in TCP mode port: 5555"。 */
+    static ConnectResult parseTcpip(String output) {
+        String msg = output == null ? "" : output.trim();
+        boolean ok = msg.contains("TCP mode") || msg.contains("restarting");
+        return new ConnectResult(ok, ok ? msg : (msg.isEmpty() ? "tcpip 未确认" : msg));
+    }
+
+    /** 引导步骤①：读设备 Wi-Fi IP（adb shell ip route → wlan0 行的 src 地址）。 */
+    public String wifiIp(String sn) {
+        ProcessRunner.Result r = runner.run(ipRouteCommand(adb.toString(), sn), 15);
+        return parseWifiIp(r.stdout());
+    }
+
+    /** ip route 命令构造（静态便于 golden 单测）。 */
+    public static List<String> ipRouteCommand(String adbPath, String sn) {
+        return List.of(adbPath, "-s", sn, "shell", "ip", "route");
+    }
+
+    /**
+     * 解析 ip route 输出：取 {@code dev wlan0} 行的 {@code src <IPv4>}。
+     * 多接口只认 wlan0；无 wlan0/无 src 返回 null。
+     */
+    static String parseWifiIp(String output) {
+        if (output == null || output.isBlank()) {
+            return null;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "^.*\\bdev wlan0\\b.*\\bsrc\\s+(\\d{1,3}(?:\\.\\d{1,3}){3}).*$",
+                java.util.regex.Pattern.MULTILINE).matcher(output);
+        return m.find() ? m.group(1) : null;
+    }
+
     // ---- 隧道 / 传输 ----
 
     /**
