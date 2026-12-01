@@ -647,6 +647,12 @@ public final class ControlCenterView {
             card.getStyleClass().add("selected");
         }
         card.setOnMouseClicked(e -> {
+            // 鸿蒙 NEXT 真机投屏连接异常（用户反馈 2026-12-02）：禁用双击发起投屏，
+            // 避免反复失败体验；连接修复后移除此拦截
+            if (d.platform() == Platform.HARMONY && e.getClickCount() == 2) {
+                com.hnscrcpy.ui.UiLog.warn("[鸿蒙] 投屏连接暂时不可用，双击已禁用");
+                return;
+            }
             if (e.getClickCount() == 2) {
                 onDeviceSelected.accept(d);
             }
