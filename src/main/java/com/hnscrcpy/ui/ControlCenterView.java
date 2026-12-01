@@ -621,10 +621,6 @@ public final class ControlCenterView {
         } else if (!live) {
             boolean noVideo = noVideoVerdicts.contains(d.serial());
             Button p = primaryBtn(noVideo ? "重试投屏" : "投屏", "monitor");
-            if (d.platform() == Platform.HARMONY) {
-                p.setDisable(true);
-                p.setTooltip(new Tooltip("鸿蒙投屏连接暂时不可用（连接通道异常定位中）"));
-            }
             if (noVideo) {
                 p.setTooltip(new Tooltip("上次实测：设备侧无画面输出（设备缺陷，非应用问题）。点击重新探测。"));
             }
@@ -832,10 +828,6 @@ public final class ControlCenterView {
         } else if (!live) {
             boolean noVideo = noVideoVerdicts.contains(d.serial());
             Button p = primaryBtn(noVideo ? "重试投屏" : "投屏", "monitor");
-            if (d.platform() == Platform.HARMONY) {
-                p.setDisable(true);
-                p.setTooltip(new Tooltip("鸿蒙投屏连接暂时不可用（连接通道异常定位中）"));
-            }
             if (noVideo) {
                 p.setTooltip(new Tooltip("上次实测：设备侧无画面输出（设备缺陷，非应用问题）。点击重新探测。"));
             }
