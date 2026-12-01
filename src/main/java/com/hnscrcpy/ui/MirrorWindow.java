@@ -11,6 +11,7 @@ import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Label;
+import javafx.scene.effect.DropShadow;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.Background;
 import javafx.scene.layout.BackgroundFill;
@@ -26,9 +27,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * 投屏窗口：深色背景 + 深色机身外框圆角画面（悬浮）+ 右侧悬浮竖排工具条 + 底部细状态栏。
- * 深浅分工（用户定稿 2026-12-01）：控制中心浅色 Apple 风，投屏窗口保持深色（黑背景观感更好）。
- * 快捷键见 README（⌘ 在 Windows/Linux 为 Ctrl）。
+ * 投屏窗口：深色背景 + 圆角阴影画面（居中）+ 右侧悬浮竖排工具条 + 底部细状态栏。
+ * 样式对标 DevEco Testing 远控面板；快捷键见 README（⌘ 在 Windows/Linux 为 Ctrl）。
  *
  * @Author: taxiao
  * WeChat：他晓
@@ -41,16 +41,9 @@ public final class MirrorWindow {
     private static final Logger log = LoggerFactory.getLogger(MirrorWindow.class);
 
     private static final Color BG = Color.web("#1b1b1f");
-    /** 状态栏：白底（用户定稿 2026-12-01）+ 深灰字保证白底可读。 */
     private static final Color STATUS_BG = Color.web("#FFFFFF");
     private static final Color STATUS_FG = Color.web("#515154");
-    /** 机身外框与窗口底色同色融合（用户定稿：去掉画面底部黑色圆角带——
-     *  letterbox 黑边透出同色即不可见；深底上外框本就几乎不可见）。 */
-    private static final Color BEZEL_BG = Color.web("#1b1b1f");
-    private static final double BEZEL_RADIUS = 30;
-    private static final double BEZEL_PAD = 10;
-    /** 内屏圆角 = 机身圆角 - 边厚（保持同心）。 */
-    private static final double SCREEN_RADIUS = 20;
+    private static final double SCREEN_RADIUS = 32;
 
     private final Stage stage = new Stage();
     private final Label statusBar = new Label("初始化…");
@@ -73,21 +66,6 @@ public final class MirrorWindow {
     private double rotateAnchorW;
     private double rotateAnchorH;
     private boolean windowLandscape;
-    /** 画面宽高比（w/h，首帧/几何变化更新）：窗口宽高双向锁定该比例——拖任意边
-     *  整体缩放，画面始终填满内容区（用户定稿「随意拉伸即缩放」；scrcpy 同款行为）。 */
-    private volatile double videoRatio = -1;
-    /** 首帧后窗口贴合画面比例只做一次（用户之后自由拖拽不被抢窗口）。 */
-    private volatile boolean windowFitApplied;
-    /** 中央内容区（画面+工具条），比例锁定的高度换算基准。 */
-    private HBox content;
-    /** 画面区（bezel 的宿主），比例锁定以它的实际尺寸为基准（content 含工具条列不可用）。 */
-    private StackPane screenHolder;
-    /** 比例锁定递归深度：互逆公式一轮收敛，深度上限兜底。 */
-    private int ratioLockDepth;
-    /** chrome（窗口-画面区固定差：工具条+边距）在 fit 时缓存——listener 同步触发时
-     *  layout 未跑，「stage 新值 - screenHolder 旧值」会污染 chrome（实测 110→312）。 */
-    private volatile double chromeWCached = -1;
-    private volatile double chromeHCached = -1;
 
     public void open(DeviceInfo device, VideoConfig config, boolean controlEnabled,
                      SessionManager sessions, DeviceAdapter adapter) {
@@ -106,7 +84,7 @@ public final class MirrorWindow {
         com.hnscrcpy.core.render.FrameRenderer renderer = new com.hnscrcpy.core.render.FrameRenderer();
         ImageView view = renderer.getView();
         view.setPreserveRatio(true);
-        // 内屏圆角裁剪（机身内衬同心）；投影挂机身上，画面悬浮
+        // 圆角裁剪 + 投影，营造设备悬浮感
         Rectangle clip = new Rectangle();
         clip.setArcWidth(SCREEN_RADIUS);
         clip.setArcHeight(SCREEN_RADIUS);
@@ -115,26 +93,20 @@ public final class MirrorWindow {
         clip.heightProperty().bind(view.layoutBoundsProperty()
                 .map(b -> b.getHeight()));
         view.setClip(clip);
+        DropShadow shadow = new DropShadow();
+        shadow.setRadius(18);
+        shadow.setOffsetY(6);
+        shadow.setColor(Color.rgb(0, 0, 0, 0.55));
+        view.setEffect(shadow);
 
-        // 设备机身：与窗口底色同色融合（letterbox 黑边不可见），仅保留内屏圆角。
-        // maxSize 拉满：StackPane（screenHolder）对子节点默认居中按 pref 布局不拉伸——
-        // 不拉满则窗口缩放时 bezel 保持原尺寸，画面不跟随（2026-12-01 用户报「以前支持缩放」）
-        StackPane bezel = new StackPane(view);
-        bezel.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-        bezel.setBackground(new Background(new BackgroundFill(BEZEL_BG,
-                new CornerRadii(BEZEL_RADIUS), Insets.EMPTY)));
-        bezel.setPadding(new Insets(BEZEL_PAD));
-
-        StackPane screenHolder = new StackPane(bezel);
-        // 画面与窗口边缘保持 5px（用户定稿 2026-12-01：不能紧贴上下边框）
-        screenHolder.setPadding(new Insets(5));
-        this.screenHolder = screenHolder;
+        StackPane screenHolder = new StackPane(view);
+        screenHolder.setPadding(new Insets(18, 10, 14, 18));
         // 关键：钉死 min/pref，切断「ImageView 当前大小 → 父级 pref → 更多空间分配」
         // 正反馈，否则窗口逐帧无限放大（实测每脉冲 +512px）
         screenHolder.setMinSize(0, 0);
         screenHolder.setPrefSize(0, 0);
-        view.fitWidthProperty().bind(bezel.widthProperty().subtract(BEZEL_PAD * 2));
-        view.fitHeightProperty().bind(bezel.heightProperty().subtract(BEZEL_PAD * 2));
+        view.fitWidthProperty().bind(screenHolder.widthProperty());
+        view.fitHeightProperty().bind(screenHolder.heightProperty());
 
         // 工具条按设备能力矩阵裁剪（会话异步建立前就要定 UI：不可用的功能不出现）
         this.toolbar = new SideToolbar(buildActions(), capsFor(device));
@@ -145,7 +117,7 @@ public final class MirrorWindow {
         toolbarHolder.setMaxWidth(64);
 
         // 画面卡片与工具条卡片之间留出间隙：两个独立悬浮框的观感
-        this.content = new HBox(screenHolder, toolbarHolder);
+        HBox content = new HBox(screenHolder, toolbarHolder);
         content.setAlignment(Pos.CENTER);
         content.setSpacing(18);
         HBox.setHgrow(screenHolder, Priority.ALWAYS);
@@ -156,10 +128,8 @@ public final class MirrorWindow {
         BorderPane root = new BorderPane();
         root.setCenter(content);
         root.setBottom(statusBar);
-        // BorderPane 的 bottom 不拉伸宽度——statusBar 只覆盖文字区，右侧会露出
-        // Scene 默认白底（实测像素取证 f4f4f4）；root 整体铺底色兜底。
-        // 状态栏白底（用户定稿）：Background 必须铺满整行——maxWidth 拉满 + 白底，
-        // 未覆盖区由 root 深色兜底，但白色状态栏条需自身铺满才成「白条」效果
+        // BorderPane 的 bottom 不拉伸（子节点 maxWidth 默认=pref 宽）——白色状态栏
+        // 需显式拉满整行，右侧不露 Scene 白底
         root.setBackground(new Background(new BackgroundFill(BG, CornerRadii.EMPTY, Insets.EMPTY)));
         statusBar.setMaxWidth(Double.MAX_VALUE);
         statusBar.setBackground(new Background(new BackgroundFill(STATUS_BG, CornerRadii.EMPTY, Insets.EMPTY)));
@@ -174,11 +144,6 @@ public final class MirrorWindow {
         stage.setMinWidth(360);
         stage.setMinHeight(560);
         stage.setScene(scene);
-        // 窗口宽高双向比例锁定（scrcpy 同款「拖拽即缩放」）：拖宽度→高度跟随、拖高度→宽度跟随，
-        // 公式互逆（g∘f=identity）保证一轮收敛；画面区以 screenHolder 实际尺寸为基准
-        // （content 含工具条列不可用）；深度上限兜底递归。
-        stage.widthProperty().addListener((obs, o, w) -> applyRatioLock(true));
-        stage.heightProperty().addListener((obs, o, h) -> applyRatioLock(false));
         // onCloseRequest 仅拦截标题栏 ✕；工具条关闭走 stage.close() 不触发它。
         // 清理统一挂 setOnHidden（所有关闭路径必经），否则留下僵尸会话无限重连，
         // 与活跃会话互踢设备侧 scrcpy 单例（2026-09-27 卡顿风暴根因）
@@ -186,9 +151,6 @@ public final class MirrorWindow {
         stage.setOnHidden(e -> closeSession());
         registerAccelerators(scene, toolbar);
         stage.show();
-        log.info("mirror window bounds: pos=({}, {}) size={}x{} (automation 定位用)",
-                Math.round(stage.getX()), Math.round(stage.getY()),
-                Math.round(stage.getWidth()), Math.round(stage.getHeight()));
         rotateAnchorW = stage.getWidth();
         rotateAnchorH = stage.getHeight();
         windowLandscape = false;
@@ -229,17 +191,6 @@ public final class MirrorWindow {
             Runnable r = videoOkSink;
             if (r != null) {
                 javafx.application.Platform.runLater(r);
-            }
-        });
-        // 窗口比例锁定挂「几何就绪」而非「首帧确认」：videoVerified 触发可能早于
-        // 首个 frameHook，此时 videoGeometry()==null，fit 会被静默跳过（单次机会
-        // 错过后永不生效——2026-12-01 真机实锤 fit 从未执行）。几何回调带去重，
-        // 旋转比例翻转时也会同步 videoRatio。
-        s.onVideoGeometry(g -> {
-            videoRatio = (double) g[0] / g[1];
-            if (!windowFitApplied && !windowClosed) {
-                windowFitApplied = true;
-                javafx.application.Platform.runLater(this::fitWindowToRatio);
             }
         });
         try {
@@ -413,91 +364,6 @@ public final class MirrorWindow {
     }
 
     /**
-     * 窗口宽高双向比例锁定（互逆公式）：画面区（screenHolder 实际尺寸）为基准——
-     * 拖宽度 → 高度 = 画面宽/r + chrome；拖高度 → 宽度 = 画面高*r + chrome。
-     * g∘f=identity 一轮收敛；差 ≤1.5px 不设防抖动；深度上限兜底。
-     *
-     * @param widthDriven true=宽度刚被用户改变（调高度）；false=高度刚被改变（调宽度）
-     */
-    private void applyRatioLock(boolean widthDriven) {
-        double r = videoRatio;
-        if (r <= 0 || windowClosed || screenHolder == null
-                || chromeWCached < 0 || ratioLockDepth >= 4) {
-            return; // 未布局完成（首帧前 ratio 本就为 -1）不参与计算，防 chrome 残缺误锁
-        }
-        ratioLockDepth++;
-        try {
-            var screen = javafx.stage.Screen.getPrimary().getVisualBounds();
-            double[] t = ratioTargetSize(widthDriven, stage.getWidth(), stage.getHeight(),
-                    chromeWCached, chromeHCached, r,
-                    screen.getWidth() - 40, screen.getHeight() - 40,
-                    stage.getMinWidth(), stage.getMinHeight());
-            if (widthDriven && Math.abs(stage.getHeight() - t[1]) > 1.5) {
-                stage.setHeight(t[1]);
-            } else if (!widthDriven && Math.abs(stage.getWidth() - t[0]) > 1.5) {
-                stage.setWidth(t[0]);
-            }
-        } finally {
-            ratioLockDepth--;
-        }
-    }
-
-    /**
-     * 比例锁定目标尺寸（纯函数便于单测）：画面区 = 窗口 - chrome；拖宽度 → 画面高 =
-     * 画面宽/r（互逆：拖高度 → 画面宽 = 画面高*r）。钳到可用区与最小尺寸。
-     * 返回 {targetW, targetH}；非驱动维返回入参原值。
-     */
-    static double[] ratioTargetSize(boolean widthDriven, double newW, double newH,
-                                    double chromeW, double chromeH, double ratio,
-                                    double availW, double availH,
-                                    double minW, double minH) {
-        if (widthDriven) {
-            double h = (newW - chromeW) / ratio + chromeH;
-            h = Math.min(h, availH);
-            h = Math.max(h, minH);
-            return new double[]{newW, h};
-        }
-        double w = (newH - chromeH) * ratio + chromeW;
-        w = Math.min(w, availW);
-        w = Math.max(w, minW);
-        return new double[]{w, newH};
-    }
-
-    /** 首帧确认后窗口贴合画面比例（一次）：宽取当前与屏幕/比例上限的较小者，同步旋转锚点。
-     *  比例基准=画面区（screenHolder 实际尺寸），chrome=窗口-画面区（含工具条列）。 */
-    private void fitWindowToRatio() {
-        double r = videoRatio;
-        if (r <= 0 || windowClosed || screenHolder == null
-                || screenHolder.getWidth() <= 0 || screenHolder.getHeight() <= 0) {
-            return;
-        }
-        var screen = javafx.stage.Screen.getPrimary().getVisualBounds();
-        double availW = screen.getWidth() - 60;
-        double availH = screen.getHeight() - 60;
-        double chromeW = stage.getWidth() - screenHolder.getWidth();
-        double chromeH = stage.getHeight() - screenHolder.getHeight();
-        double w = Math.min(stage.getWidth(), availW);
-        double maxWByH = (availH - chromeH) * r + chromeW;
-        w = Math.min(w, maxWByH);
-        w = Math.max(w, stage.getMinWidth());
-        double h = (w - chromeW) / r + chromeH;
-        h = Math.min(h, availH);
-        h = Math.max(h, stage.getMinHeight());
-        stage.setWidth(w);
-        stage.setHeight(h);
-        // chrome 缓存（布局稳定值）：listener 拖拽联动用，杜绝「新 stage 值 - 旧画面值」污染
-        chromeWCached = chromeW;
-        chromeHCached = chromeH;
-        // 旋转锚点同步为「比例匹配」尺寸：交换后天然匹配横向画面，杜绝漂移
-        rotateAnchorW = w;
-        rotateAnchorH = h;
-        log.info("window fit to video ratio {}: {}x{} (anchors {}/{})",
-                String.format("%.3f", r),
-                Math.round(w), Math.round(h),
-                Math.round(rotateAnchorW), Math.round(rotateAnchorH));
-    }
-
-    /**
      * 旋转目标窗口尺寸（纯函数便于单测）：竖屏锚点 ↔ 横屏交换，钳到
      * stage 最小尺寸与屏幕可视区之内（屏幕 bounds 由 FX 线程调用方传入，0 表示不钳）。
      */
@@ -645,7 +511,7 @@ public final class MirrorWindow {
         return UiStyles.dataUrl(toolbarCss());
     }
 
-    /** 工具条 + 菜单样式（深色玻璃拟态——投屏窗口保持深色，与浅色控制中心分工）；包可见便于离屏快照验证。 */
+    /** 工具条 + 菜单样式（深色玻璃拟态，与控制中心主题一致）；包可见便于离屏快照验证。 */
     static String toolbarCss() {
         return """
                 .tool-pill {
@@ -662,6 +528,7 @@ public final class MirrorWindow {
                     -fx-cursor: hand;
                     -fx-padding: 6;
                 }
+                .tool-btn .glyph, .tool-btn Label { -fx-text-fill: #c6cdd9; }
                 .tool-btn:hover { -fx-background-color: rgba(91, 140, 255, 0.18); }
                 .tool-btn:pressed { -fx-background-color: rgba(91, 140, 255, 0.28); }
                 .tool-btn.active { -fx-background-color: rgba(91, 140, 255, 0.30); }
@@ -690,10 +557,9 @@ public final class MirrorWindow {
                 .menu-row:hover { -fx-background-color: rgba(91, 140, 255, 0.14); }
                 .menu-label { -fx-text-fill: #e8eaf0; -fx-font-size: 13; }
                 .menu-shortcut { -fx-text-fill: #a9b3c4; -fx-font-size: 12; }
-                .menu-check { -fx-text-fill: #34d399; -fx-font-size: 13;
-                             -fx-font-family: "PingFang SC Semibold"; -fx-font-weight: normal; }
+                .menu-check { -fx-text-fill: #34d399; -fx-font-size: 13; -fx-font-weight: bold; }
                 .menu-sep { -fx-background-color: rgba(255, 255, 255, 0.10); }
-                .about-dialog { -fx-background-color: #FFFFFF; }
+                .about-dialog { -fx-background-color: #161a22; }
                 .about-dialog .button {
                     -fx-background-color: #5b8cff;
                     -fx-text-fill: #ffffff;
