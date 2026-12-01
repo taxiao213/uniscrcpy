@@ -101,13 +101,19 @@ public final class MirrorWindow {
 
         StackPane screenHolder = new StackPane(view);
         // 画面与窗口边缘：底部间距最大（用户反馈画面贴底），顶部次之、不可缩小
-        screenHolder.setPadding(new Insets(20, 12, 28, 12));
+        Insets picPad = new Insets(20, 12, 28, 12);
+        screenHolder.setPadding(picPad);
         // 关键：钉死 min/pref，切断「ImageView 当前大小 → 父级 pref → 更多空间分配」
         // 正反馈，否则窗口逐帧无限放大（实测每脉冲 +512px）
         screenHolder.setMinSize(0, 0);
         screenHolder.setPrefSize(0, 0);
-        view.fitWidthProperty().bind(screenHolder.widthProperty());
-        view.fitHeightProperty().bind(screenHolder.heightProperty());
+        // fit 必须扣除 padding：绑全宽时画面适配盒比可视区大（左右 24/上下 48），
+        // 溢出部分被容器裁切——「画面贴边无间距/边角被切」的根因（基线自带，边距
+        // 加大后显眼）。clip 圆角同步按可视区。
+        view.fitWidthProperty().bind(screenHolder.widthProperty()
+                .subtract(picPad.getLeft() + picPad.getRight()));
+        view.fitHeightProperty().bind(screenHolder.heightProperty()
+                .subtract(picPad.getTop() + picPad.getBottom()));
 
         // 工具条按设备能力矩阵裁剪（会话异步建立前就要定 UI：不可用的功能不出现）
         this.toolbar = new SideToolbar(buildActions(), capsFor(device));
