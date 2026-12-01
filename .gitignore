@@ -25,3 +25,26 @@ hn_build/
 # 本地参考资料（不入库）
 QtScrcpy-4.2.1/
 QtScrcpy-4.2.1.zip
+/功能需求.txt
+/pairing.c
+
+# iOS 本地签名/证书材料（严禁入库）
+/self-signed.p12
+/selfIdentity.plist
+/supervision-cert.der
+/supervision-cert.pem
+/supervision-csr.csr
+/supervision-private-key.key
+/supervision-private-key.pem
+
+# iOS 实验产物与第三方镜像（本地调试用）
+/WebDriverAgentRunner-13.2.0.zip
+/WebDriverAgentRunner-*/
+/devicekit-ios-runner-*.ipa
+/devimages/
+/libs/
+/tools/
+
+# 工具二进制本地放置（体积大，CI build.yml 按平台自动下载，不入库）
+/src/main/resources/go-ios/
+/src/main/resources/iphone-control/
