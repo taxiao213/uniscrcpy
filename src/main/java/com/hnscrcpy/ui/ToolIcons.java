@@ -20,9 +20,9 @@ import javafx.scene.shape.Shape;
 
 public final class ToolIcons {
 
-    /** 图标颜色：浅色毛玻璃表面（工具条/菜单）上的深色描边（对齐 Apple：图标继承主文字色），
-     *  硬编码进 SVG 填充/描边（CSS 不可覆盖，改色只动这一处）。 */
-    public static final Color ICON_COLOR = Color.web("#1D1D1F");
+    /** 图标颜色：投屏窗口深色玻璃表面（工具条/菜单）上的浅色灰（仅投屏窗口使用，
+     *  控制中心图标走 Icons 工厂+WEB_* 常量），硬编码进 SVG 填充/描边（CSS 不可覆盖，改色只动这一处）。 */
+    public static final Color ICON_COLOR = Color.web("#c9d1de");
 
     // ---- 24dp 路径数据（Material Design） ----
     public static final String CLOSE =

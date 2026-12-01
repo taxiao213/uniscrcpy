@@ -61,9 +61,9 @@ import java.util.function.Consumer;
  */
 public final class ControlCenterView {
 
-    private static final String WEB_TXT = "#1D1D1F";
-    private static final String WEB_TXT2 = "#6E6E73";
-    private static final String WEB_TXT3 = "#AEAEB2";
+    private static final String WEB_TXT = "#000000";
+    private static final String WEB_TXT2 = "#515154";
+    private static final String WEB_TXT3 = "#8E8E93";
     private static final String WEB_ACCENT = "#0A84FF";
     private static final String WEB_ANDROID = "#34C759";
     private static final String WEB_HARMONY = "#0E7DB8";
