@@ -568,7 +568,7 @@ public final class ControlCenterView {
         top.setAlignment(Pos.CENTER_LEFT);
         top.getChildren().addAll(
                 Icons.icon(platformIcon(d.platform()), 18, platformColor(d.platform())),
-                new VBox(2, label(d.model().isBlank() ? d.serial() : d.model(), "dev-name"),
+                new VBox(2, copyableText(d.model().isBlank() ? d.serial() : d.model(), "dev-name"),
                         copyableText(linkType(d) + " · " + d.serial(), "dev-sub")));
 
         HBox meta = new HBox(6);
@@ -802,7 +802,7 @@ public final class ControlCenterView {
         row.setAlignment(Pos.CENTER_LEFT);
         row.setPrefHeight(44);
         row.setMaxHeight(44);
-        Label name = label(d.model().isBlank() ? d.serial() : d.model(), "dev-name");
+        TextField name = copyableText(d.model().isBlank() ? d.serial() : d.model(), "dev-name");
         name.setPrefWidth(104);
         name.setMinWidth(104);
         TextField addr = copyableText(d.serial(), "addr");
