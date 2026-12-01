@@ -477,34 +477,28 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
     @Override public void keyVolumeDown(){ send("button", "volume_down"); }
 
     /**
-     * iOS 无物理 back 键 → 左边缘右滑（Home Indicator 返回手势）。
-     * touch 序列直传（比合成 swipe 更真实）：从左缘 x=6 中线向右滑 40px。
+     * iOS 无物理 back 键 → 左边缘右滑返回手势（用户定稿 2026-12-01：滑动 1/3 屏幕距离，
+     * 部分应用有效）。touch 序列直传：从左缘 x=6 中线向右滑 screenWidth/3。
      */
     @Override
     public void keyBack() {
         int midY = Math.max(1, screenHeight / 2);
+        int toX = Math.max(46, screenWidth / 3);
         send("touch", "down", 6, midY);
-        send("touch", "move", 20, midY);
-        send("touch", "move", 46, midY);
-        send("touch", "up", 46, midY);
+        // 分段 move 模拟真实手指轨迹（两段直角折线会被识别为非连续手势）
+        int seg1 = 6 + (toX - 6) / 2;
+        send("touch", "move", seg1, midY);
+        send("touch", "move", toX, midY);
+        send("touch", "up", toX, midY);
     }
 
     /**
-     * iOS App Switcher 手势：底部边缘上滑至屏幕中部后停住。
-     * ⚠️ 平台限制（2026-12 实验定论）：iOS 27 对 HID 注入的底缘系统手势区触摸有
-     * 安全过滤，touch/swipe 通道均无法触发系统手势——此序列实际无效，保留供
-     * 后续 iOS 放开或替代通道接入。回主屏请用 keyHome（press_button 有效）。
+     * iOS App Switcher：iOS 27 HID 底缘手势区过滤（实验定论），touch 通道无法触发
+     * 系统手势——由 MirrorWindow 在点击时状态栏提示（用户定稿文案），此处不发送无效序列。
      */
     @Override
     public void keyRecentTasks() {
-        log.warn("iOS 27 HID 无法触发 App Switcher（系统手势区过滤），最近任务请在手机上手动操作");
-        int bottomY = Math.max(1, screenHeight - 8);
-        int midY = screenHeight / 2;
-        send("touch", "down", 207, bottomY);
-        send("touch", "move", 207, bottomY - 100);
-        send("touch", "move", 207, midY);
-        daemonSock.enqueuePause(600);   // 按住停顿 → App Switcher 弹出（iOS 27 实际不识别）
-        send("touch", "up", 207, midY);
+        log.info("keyRecentTasks: iOS 暂不支持（功能开发中），可在手机上从底部上滑操作");
     }
 
     /**

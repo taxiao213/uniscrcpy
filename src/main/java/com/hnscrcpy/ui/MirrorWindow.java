@@ -289,7 +289,7 @@ public final class MirrorWindow {
                 () -> run(() -> session.controller().keyVolumeDown()),
                 this::onBack,
                 () -> run(() -> session.controller().keyHome()),
-                () -> run(() -> session.controller().keyRecentTasks()),
+                this::onRecent,
                 this::onPaste,
                 this::onTextInput,
                 this::onToggleTop,
@@ -311,8 +311,18 @@ public final class MirrorWindow {
     private void onBack() {
         run(() -> session.controller().keyBack());
         if (device.platform() == com.hnscrcpy.adapter.Platform.IOS) {
-            statusBar.setText("iOS 27 系统限制：边缘返回手势不可用，请点击页面内的返回按钮");
+            statusBar.setText("已发送左缘滑动返回（1/3 屏距，部分应用有效）");
         }
+    }
+
+    /** iOS 最近任务：用户定稿点击提示「功能开发中」（HID 底缘手势区过滤，通道开发中）。 */
+    private void onRecent() {
+        if (device.platform() == com.hnscrcpy.adapter.Platform.IOS) {
+            statusBar.setText("最近任务：功能开发中，可先在手机上从底部上滑操作");
+            com.hnscrcpy.ui.UiLog.info("[" + device.serial() + "] iOS 最近任务点击（功能开发中）");
+            return;
+        }
+        run(() -> session.controller().keyRecentTasks());
     }
 
     /** 熄屏投屏 toggle：面板灭、虚拟显示继续出帧，触摸/按键远控照常。 */

@@ -30,7 +30,6 @@ import static org.bytedeco.ffmpeg.global.avutil.AVERROR_EAGAIN;
 import static org.bytedeco.ffmpeg.global.avutil.AVERROR_EOF;
 import static org.bytedeco.ffmpeg.global.avutil.AV_NOPTS_VALUE;
 import static org.bytedeco.ffmpeg.global.avutil.av_frame_alloc;
-import static org.bytedeco.ffmpeg.global.avutil.av_frame_apply_cropping;
 import static org.bytedeco.ffmpeg.global.avutil.av_frame_unref;
 import static org.bytedeco.ffmpeg.global.avutil.av_free;
 import static org.bytedeco.ffmpeg.global.avutil.av_mallocz;
@@ -294,7 +293,6 @@ public final class H265Decoder implements AutoCloseable {
 
     private VideoFrame receiveOne(int maxOutW, int maxOutH) {
         VideoFrame result = null;
-        boolean cropLogged = false;
         while (true) {
             av_frame_unref(frame);
             int ret = avcodec_receive_frame(ctx, frame);
@@ -305,18 +303,9 @@ public final class H265Decoder implements AutoCloseable {
                 log.warn("receive_frame failed (HEVC): {}", ret);
                 break;
             }
-            // HEVC 编码按 16 对齐（iPhone 12 mini 实测编码 832x1808 vs 真实显示区
-            // 828x1792，右 4px/底 16px 为宏块填充垃圾区）——SPS conformance window
-            // 声明的裁切由该调用应用到帧（裁 width/height 与 data 指针）；
-            // 无裁切元数据时为无操作。
-            av_frame_apply_cropping(frame, 0);
-            if (!cropLogged) {
-                cropLogged = true;
-                log.info("h265 decoded frame {}x{} (crop r={} b={} l={} t={})",
-                        frame.width(), frame.height(),
-                        frame.crop_right(), frame.crop_bottom(),
-                        frame.crop_left(), frame.crop_top());
-            }
+            // 按流原样展示（用户定稿 2026-12-01）：daemon screen_stream 的 832x1808
+            // 就是完整画面（iPhone 12 mini logical 416x904×2），不做 conformance
+            // window 裁切——此前裁切导致 iPhone 屏幕圆角弧被裁成直角观感
             result = convert(frame, maxOutW, maxOutH);
         }
         return result;

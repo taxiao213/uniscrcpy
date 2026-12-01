@@ -99,7 +99,7 @@ true                             // 旋转：scrcpy setRotation
                 true,  TextLevel.FULL,
                 false, false,
                 false, false, false, false, false,
-                false,                           // 最近任务：iOS 27 HID 底缘手势区过滤（实验定论无通道）
+                true,                            // 最近任务：按钮固定显示，点击提示功能开发中（用户定稿）
 false                            // 旋转：daemon 无 rotation op
         );
     }
