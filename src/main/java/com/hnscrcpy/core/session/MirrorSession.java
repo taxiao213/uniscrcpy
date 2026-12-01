@@ -112,6 +112,8 @@ public final class MirrorSession implements AutoCloseable {
     private volatile Runnable noVideoListener;
     /** 首帧解码确认回调（单次/代；MirrorWindow 注册，实现方线程调用）。 */
     private volatile Runnable videoOkListener;
+    /** 最近解码帧几何 {w,h}（frameHook 每帧更新；供窗口比例锁定/旋转适配查询）。 */
+    private volatile int[] lastGeometry;
 
     private volatile State state = State.IDLE;
 
@@ -182,6 +184,7 @@ public final class MirrorSession implements AutoCloseable {
             var f = pump.latestFrame();
             if (f != null) {
                 mapper.setHorizontal(f.width() > f.height());
+                lastGeometry = new int[]{f.width(), f.height()};
                 // 控制事件坐标空间跟随当前视频几何（旋转后 server 要求
                 // screenSize == 当前 videoSize，否则注入事件被丢弃）
                 connection.updateVideoGeometry(f.width() > f.height(),
@@ -212,8 +215,13 @@ public final class MirrorSession implements AutoCloseable {
     }
 
     /** 保存当前画面截图到 ~/Pictures/hnscrcpy/，返回文件路径。 */
-    public java.nio.file.Path saveScreenshot() throws java.io.IOException {
-        var f = pump.latestFrame();
+    /** 最近视频几何 {w,h}（首帧后有值；窗口比例锁定用）。 */
+    public int[] videoGeometry() {
+        return lastGeometry;
+    }
+
+    /** 保存当前画面截图到 ~/Pictures/hnscrcpy/，返回文件路径。 */
+    public java.nio.file.Path saveScreenshot() throws java.io.IOException {        var f = pump.latestFrame();
         if (f == null) {
             throw new SessionException("尚无画面可截图");
         }

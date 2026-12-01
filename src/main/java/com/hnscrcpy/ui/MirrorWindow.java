@@ -73,6 +73,13 @@ public final class MirrorWindow {
     private double rotateAnchorW;
     private double rotateAnchorH;
     private boolean windowLandscape;
+    /** 画面宽高比（w/h，首帧/几何变化更新）：窗口宽度锁定该比例——拖宽自动调高，
+     *  画面始终填满内容区（用户定稿「随意拉伸即缩放」；scrcpy 同款行为）。 */
+    private volatile double videoRatio = -1;
+    /** 首帧后窗口贴合画面比例只做一次（用户之后自由拖拽不被抢窗口）。 */
+    private volatile boolean windowFitApplied;
+    /** 中央内容区（画面+工具条），比例锁定的高度换算基准。 */
+    private HBox content;
 
     public void open(DeviceInfo device, VideoConfig config, boolean controlEnabled,
                      SessionManager sessions, DeviceAdapter adapter) {
@@ -111,7 +118,8 @@ public final class MirrorWindow {
         bezel.setPadding(new Insets(BEZEL_PAD));
 
         StackPane screenHolder = new StackPane(bezel);
-        screenHolder.setPadding(new Insets(18, 10, 14, 18));
+        // 画面与窗口边缘保持 5px（用户定稿 2026-12-01：不能紧贴上下边框）
+        screenHolder.setPadding(new Insets(5));
         // 关键：钉死 min/pref，切断「ImageView 当前大小 → 父级 pref → 更多空间分配」
         // 正反馈，否则窗口逐帧无限放大（实测每脉冲 +512px）
         screenHolder.setMinSize(0, 0);
@@ -128,7 +136,7 @@ public final class MirrorWindow {
         toolbarHolder.setMaxWidth(64);
 
         // 画面卡片与工具条卡片之间留出间隙：两个独立悬浮框的观感
-        HBox content = new HBox(screenHolder, toolbarHolder);
+        this.content = new HBox(screenHolder, toolbarHolder);
         content.setAlignment(Pos.CENTER);
         content.setSpacing(18);
         HBox.setHgrow(screenHolder, Priority.ALWAYS);
@@ -157,6 +165,11 @@ public final class MirrorWindow {
         stage.setMinWidth(360);
         stage.setMinHeight(560);
         stage.setScene(scene);
+        // 窗口宽度 → 高度比例锁定（scrcpy 同款）：拖宽时高度自动跟随画面比例，
+        // 画面填满内容区（边缘留 padding 5px）——「随意拉伸即缩放」。
+        // 只监听宽度驱动高度（单向，避免双向循环）；高度差 ≤1.5px 不设防抖。
+        stage.widthProperty().addListener((obs, o, w) -> applyRatioLock());
+        stage.heightProperty().addListener((obs, o, h) -> { });
         // onCloseRequest 仅拦截标题栏 ✕；工具条关闭走 stage.close() 不触发它。
         // 清理统一挂 setOnHidden（所有关闭路径必经），否则留下僵尸会话无限重连，
         // 与活跃会话互踢设备侧 scrcpy 单例（2026-09-27 卡顿风暴根因）
@@ -207,6 +220,13 @@ public final class MirrorWindow {
             Runnable r = videoOkSink;
             if (r != null) {
                 javafx.application.Platform.runLater(r);
+            }
+            // 首帧确认：窗口贴合画面比例（每窗口一次；此后用户自由拖拽不被抢窗口）
+            int[] g = s.videoGeometry();
+            if (g != null && g[0] > 0 && !windowFitApplied) {
+                videoRatio = (double) g[0] / g[1];
+                windowFitApplied = true;
+                javafx.application.Platform.runLater(this::fitWindowToRatio);
             }
         });
         try {
@@ -377,6 +397,51 @@ public final class MirrorWindow {
             stage.setWidth(t[0]);
             stage.setHeight(t[1]);
         });
+    }
+
+    /**
+     * 窗口宽度 → 高度比例锁定（scrcpy 同款「拖拽即缩放」）：内容区宽/画面比 + chrome，
+     * 钳到屏幕可视区与 stage 最小高度。高度差 ≤1.5px 不设（防 listener 循环抖动）。
+     */
+    private void applyRatioLock() {
+        double r = videoRatio;
+        if (r <= 0 || windowClosed || content == null) {
+            return;
+        }
+        double chromeH = stage.getHeight() - content.getHeight();
+        double targetContentH = content.getWidth() / r;
+        double targetH = targetContentH + chromeH;
+        var screen = javafx.stage.Screen.getPrimary().getVisualBounds();
+        targetH = Math.min(targetH, screen.getHeight() - 40);
+        targetH = Math.max(targetH, stage.getMinHeight());
+        if (Math.abs(stage.getHeight() - targetH) > 1.5) {
+            stage.setHeight(targetH);
+        }
+    }
+
+    /** 首帧确认后窗口贴合画面比例（一次）：宽取当前与屏幕/比例上限的较小者，同步旋转锚点。 */
+    private void fitWindowToRatio() {
+        double r = videoRatio;
+        if (r <= 0 || windowClosed || content == null) {
+            return;
+        }
+        var screen = javafx.stage.Screen.getPrimary().getVisualBounds();
+        double availW = screen.getWidth() - 60;
+        double availH = screen.getHeight() - 60;
+        double chromeW = stage.getWidth() - content.getWidth();
+        double chromeH = stage.getHeight() - content.getHeight();
+        double w = Math.min(stage.getWidth(), availW);
+        double maxWByH = (availH - chromeH) * r + chromeW;
+        w = Math.min(w, maxWByH);
+        w = Math.max(w, stage.getMinWidth());
+        double h = (w - chromeW) / r + chromeH;
+        h = Math.min(h, availH);
+        h = Math.max(h, stage.getMinHeight());
+        stage.setWidth(w);
+        stage.setHeight(h);
+        // 旋转锚点同步为「比例匹配」尺寸：交换后天然匹配横向画面，杜绝漂移
+        rotateAnchorW = w;
+        rotateAnchorH = h;
     }
 
     /**
