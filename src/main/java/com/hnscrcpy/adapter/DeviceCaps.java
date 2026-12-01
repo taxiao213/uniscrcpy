@@ -33,7 +33,8 @@ public record DeviceCaps(
         boolean keys, KeysLevel keysLevel,
         boolean text, TextLevel textLevel,
         boolean clipboardTo, boolean clipboardFrom,
-        boolean record, boolean filePush, boolean installApp, boolean multiOpen, boolean displayPower
+        boolean record, boolean filePush, boolean installApp, boolean multiOpen, boolean displayPower,
+        boolean rotation
 ) {
 
     // ---- 枚举 ----
@@ -52,7 +53,8 @@ public record DeviceCaps(
                 true,  KeysLevel.FULL,           // KEY_RECENT_TASKS=2720 已实现
                 true,  TextLevel.FULL,
                 true,  false,                    // clipboardFrom ✅，clipboardTo 未实现
-                false, false, false, false, false
+                false, false, false, false, false,
+                true                             // 旋转：hosScrcpy force-landscape/virtual 绑定投屏窗口
         );
     }
 
@@ -67,7 +69,8 @@ public record DeviceCaps(
                 true,  KeysLevel.FULL,
                 true,  TextLevel.FULL,
                 true,  true,
-                true,  true, true, true, true
+                true,  true, true, true, true,
+                true                             // 旋转：scrcpy setRotation
         );
     }
 
@@ -77,12 +80,13 @@ public record DeviceCaps(
      * iOS 27+ iphone-control 原生路线（零签名，CoreDevice + HID）。
      * 真实能力（MCP + viewer API 逆向 + README 交叉验证）：
      * <ul>
-     *   <li>触摸 SIMPLIFIED —— MCP 只有 tap/swipe/longpress，touchDown/Move/Up 由 TouchSynthesizer 合成</li>
-     *   <li>按键 PARTIAL —— press_button enum: home/volume_up/volume_down/lock；
-     *       back→左边缘swipe, recentTasks→底部swipe, power→长按lock 合成</li>
-     *   <li>文本 FULL —— iphone_type_text README 明确支持中文 emoji</li>
-     *   <li>剪贴板 NONE —— MCP + viewer API 都没暴露，iPhone 原生无公开剪贴板注入 API</li>
-     *   <li>文件推送/应用安装 NONE —— iphone-control 不提供（需 go-ios 辅助）</li>
+     *   <li>触摸 SIMPLIFIED —— touch down/move/up 直传 daemon（~30ms）</li>
+     *   <li>按键 PARTIAL —— press_button enum: home/volume_up/volume_down/lock（真机实测）；
+     *       back→左边缘swipe 合成（侧缘待实测）；recentTasks 无通道（iOS 27 底缘手势区过滤）；
+     *       power→press_button lock（锁屏，2026-12-01 改）</li>
+     *   <li>文本 FULL —— daemon type_text 含中文</li>
+     *   <li>剪贴板 NONE —— iPhone 原生无公开剪贴板注入 API</li>
+     *   <li>文件推送/应用安装/旋转 NONE —— iphone-control 不提供 rotation op</li>
      * </ul>
      */
     public static DeviceCaps iosNativeControl() {
@@ -92,7 +96,8 @@ public record DeviceCaps(
                 true,  KeysLevel.PARTIAL,
                 true,  TextLevel.FULL,
                 false, false,
-                false, false, false, false, false
+                false, false, false, false, false,
+                false                            // 旋转：daemon 无 rotation op
         );
     }
 
@@ -115,7 +120,8 @@ public record DeviceCaps(
                 true,  KeysLevel.PARTIAL,
                 true,  TextLevel.MIXED,
                 false, false,
-                false, true, true, false, false
+                false, true, true, false, false,
+                false                            // 旋转：DeviceKit/WDA 无旋转通道
         );
     }
 
@@ -130,7 +136,8 @@ public record DeviceCaps(
                 false, KeysLevel.NONE,
                 false, TextLevel.NONE,
                 false, false,
-                false, false, false, false, false
+                false, false, false, false, false,
+                false                            // 只读无任何注入
         );
     }
 }

@@ -85,7 +85,7 @@ public final class SideToolbar extends VBox {
         if (caps.video()) {
             kids.add(shot);
         }
-        if (caps.keys()) {
+        if (caps.keys() && caps.rotation()) {
             kids.add(rotate);
             // 熄屏投屏：面板灭、镜像继续（scrcpy SET_DISPLAY_POWER 专有）；激活态高亮
             if (caps.displayPower()) {
@@ -135,7 +135,7 @@ public final class SideToolbar extends VBox {
             entries.add(new MenuEntry("截图", ToolIcons.svg(ToolIcons.CAMERA, MENU_ICON, true),
                     sc(KeyCode.S, KeyCombination.SHIFT_DOWN), null, actions.onScreenshot(), false));
         }
-        if (caps.keys()) {
+        if (caps.keys() && caps.rotation()) {
             entries.add(new MenuEntry("旋转", ToolIcons.svg(ToolIcons.ROTATE, MENU_ICON),
                     sc(KeyCode.R), null, actions.onRotate(), false));
         }

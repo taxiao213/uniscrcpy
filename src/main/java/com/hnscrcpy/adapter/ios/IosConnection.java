@@ -102,7 +102,7 @@ final class IosConnection implements DeviceConnection {
                 int[] sz = ipc.screenSize();
                 caps = DeviceCaps.iosNativeControl();
                 control = ipc;
-                text = new GoIosText(null, null);
+                text = ipc;   // 粘贴/输入文本走 daemon type_text（2026-12-01 接通；此前误接 go-ios GoIosText）
                 screenSize = (sz != null && sz[0] > 0) ? sz : new int[]{0, 0};
                 log.info("iOS iphone-control 原生就绪：{}×{}（ctl.sock 直连，viewer 不参与）",
                         screenSize[0], screenSize[1]);

@@ -1,6 +1,7 @@
 package com.hnscrcpy.adapter.ios;
 
 import com.hnscrcpy.adapter.ControlChannel;
+import com.hnscrcpy.adapter.TextChannel;
 import com.hnscrcpy.util.ProcessRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,7 +28,7 @@ import java.util.concurrent.TimeUnit;
  * 三阶段触摸 (touchDown/Move/Up) → daemon touch op 直传（拖拽跟手）
  * 控制请求 → buildDaemonOp() 拼 ctl.sock JSON → UnixSocketClient 发 JSON line
  */
-public final class IpcHttpControl implements ControlChannel {
+public final class IpcHttpControl implements ControlChannel, TextChannel {
 
     private static final Logger log = LoggerFactory.getLogger(IpcHttpControl.class);
 
@@ -41,8 +42,6 @@ public final class IpcHttpControl implements ControlChannel {
     private static final int BACK_SWIPE_DX = 40;   // 从左边缘 x=5 滑到 x=45
     /** App Switcher 手势：底部上滑这段距离（iOS 底部 80%→70%）。 */
     private static final int RECENT_SWIPE_DY = 100; // 从 y=850 滑到 y=750
-    /** 电源菜单：长按 lock 键 3 秒。 */
-    private static final double POWER_LONG_PRESS_SEC = 3.0;
 
     private final String baseUrl;
     private final String token;
@@ -509,11 +508,13 @@ public final class IpcHttpControl implements ControlChannel {
     }
 
     /**
-     * iOS 无物理电源键 → 长按 lock 按钮 3s（弹出电源菜单）。
+     * 锁屏：press_button lock（按一下电源/锁屏键语义，2026-12-01 改）。
+     * 旧实现「长按屏幕中部」实际触发的是内容长按菜单而非电源——press_button 枚举
+     * 无时长参数，长按 lock 弹电源菜单不可达，锁屏语义优先。
      */
     @Override
     public void keyPower() {
-        send("long_press", 207, screenHeight / 2, POWER_LONG_PRESS_SEC);
+        send("button", "lock");
     }
 
     /**
@@ -545,6 +546,28 @@ public final class IpcHttpControl implements ControlChannel {
         send("type", String.valueOf(c));
         return true;
     }
+
+    // ---- TextChannel（粘贴/输入文本对话框路径，2026-12-01 接通 daemon type_text——
+    //      此前 daemon 路线误接 GoIosText(null,null)（go-ios CLI 封装），粘贴按钮点了没反应） ----
+
+    @Override public void setAnchor(int x, int y) { /* daemon 注入全局，无锚点概念 */ }
+
+    @Override
+    public void append(String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        send("type", text);
+    }
+
+    @Override
+    public void injectNow(String text) {
+        append(text);
+    }
+
+    @Override public void flushSync() { /* type_text 同步执行 */ }
+    @Override public void flush()     { /* 同上 */ }
+    @Override public void close()     { /* 无状态 */ }
 
     private static String escape(char c) {
         return switch (c) {
