@@ -38,7 +38,7 @@
 
 .label { -fx-text-fill: -txt; }
 .muted  { -fx-text-fill: -txt2; }
-.faint  { -fx-text-fill: -txt3; -fx-font-size: 11px; }
+.faint  { -fx-text-fill: -txt2; -fx-font-size: 11px; }
 .h-mono { -fx-font-family: "Menlo", "Monospace"; -fx-font-size: 10.5px; -fx-text-fill: -txt3; }
 .h-num  { -fx-font-family: "Menlo", "Monospace"; }
 
@@ -55,8 +55,9 @@
 .panel      { -fx-background-color: -panel2; -fx-background-radius: 12;
               -fx-border-color: -line; -fx-border-radius: 12; -fx-border-width: 1; }
 .panel-title{ -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -txt; }
-.panel-hint { -fx-text-fill: -txt3; -fx-font-size: 10.5px; }
-.subhead    { -fx-text-fill: -txt3; -fx-font-size: 10.5px; -fx-font-weight: bold; }
+.panel-hint { -fx-text-fill: -txt2; -fx-font-size: 10.5px; }
+/* 节标题（通用/Android 专属…）须比参数标签醒目而非更淡——纯黑加粗（层级倒挂修复） */
+.subhead    { -fx-text-fill: -txt; -fx-font-size: 10.5px; -fx-font-weight: bold; }
 
 /* ---------- 按钮：三层级 ---------- */
 .btn        { -fx-background-radius: 8; -fx-border-radius: 8;
@@ -88,8 +89,10 @@
     -fx-font-weight: bold; -fx-cursor: hand;
 }
 .chip:hover, .seg .toggle-button:hover { -fx-text-fill: -txt; }
-.chip:selected { -fx-background-color: -accent; -fx-text-fill: #ffffff;
-                 -fx-border-color: -accent; }
+/* 选中态（用户定稿 2026-12-01 第三轮）：淡蓝 tint 底 + 深蓝字——与蓝实底主按钮
+   形成浓淡层级（CTA 浓=动作，选中淡=状态），对齐 iOS 设置应用选中语言 */
+.chip:selected { -fx-background-color: -accent-bg; -fx-text-fill: -accent-d;
+                 -fx-border-color: rgba(10, 132, 255, 0.45); }
 /* 分段控件：灰色轨道容器内嵌段落，选中段 accent 实底白字（与主按钮一致） */
 .seg { -fx-background-color: rgba(0, 0, 0, 0.05); -fx-background-radius: 8;
        -fx-border-color: transparent; -fx-border-radius: 8; -fx-border-width: 0;
@@ -231,7 +234,7 @@
 .log-w { -fx-fill: -warn; }
 .log-m  { -fx-fill: -txt3; }
 .log-m-w { -fx-fill: -txt2; }
-.panel-hint-t { -fx-fill: -txt3; -fx-font-size: 10.5px; }
+.panel-hint-t { -fx-fill: -txt2; -fx-font-size: 10.5px; }
 .panel-hint-b { -fx-fill: -txt2; -fx-font-size: 10.5px; -fx-font-weight: bold; }
 .slider .track { -fx-background-color: rgba(0, 0, 0, 0.10); -fx-background-radius: 3; }
 .slider .thumb { -fx-background-color: -accent; -fx-background-radius: 999;
@@ -256,15 +259,18 @@
                      -fx-background-color: rgba(0, 0, 0, 0.05);
                      -fx-border-color: -line2; }
 .chip:focused      { -fx-background-radius: 8; -fx-border-radius: 8; }
-.chip:selected:armed { -fx-background-color: -accent-d; -fx-border-color: -accent-d; }
+.chip:selected:armed { -fx-background-color: rgba(10, 132, 255, 0.20);
+                       -fx-border-color: rgba(10, 132, 255, 0.45); }
 /* 按压/焦点态：:armed 才给按压反馈色；:focused 只保圆角不改配色。
-   选中段 = 主按钮同款 accent 实底白字（与设备卡「投屏」一致，用户定稿 2026-12-01） */
+   选中段 = 淡蓝 tint 底 + 深蓝字（与 chip 选中同语言，用户定稿 2026-12-01） */
 .seg .toggle-button:armed { -fx-background-color: rgba(0, 0, 0, 0.06); }
 .seg .toggle-button:selected,
 .seg .toggle-button:selected:focused {
-    -fx-background-color: -accent; -fx-text-fill: white;
-    -fx-background-radius: 6; -fx-border-radius: 6; }
+    -fx-background-color: -accent-bg; -fx-text-fill: -accent-d;
+    -fx-background-radius: 6; -fx-border-radius: 6;
+    -fx-border-color: rgba(10, 132, 255, 0.35); -fx-border-width: 1; }
 .seg .toggle-button:selected:armed {
-    -fx-background-color: derive(-accent, -12%);
-    -fx-background-radius: 6; -fx-border-radius: 6; }
+    -fx-background-color: rgba(10, 132, 255, 0.20);
+    -fx-background-radius: 6; -fx-border-radius: 6;
+    -fx-border-color: rgba(10, 132, 255, 0.35); -fx-border-width: 1; }
 .addr-chip:pressed { -fx-background-color: rgba(0, 0, 0, 0.06); }
