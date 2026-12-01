@@ -6,6 +6,11 @@ import com.hnscrcpy.adapter.FrameSink;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicLong;
@@ -49,6 +54,9 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
     private final AtomicLong droppedCount = new AtomicLong();
 
     private H264Decoder decoder;
+    private H265Decoder decoderH265;
+    /** 当前流编码：h264（默认）/ h265（daemon screen_stream HEVC）。由首帧通道决定。 */
+    private volatile String codec = "h264";
     /** 当前解码器创建时使用的参数集（用于检测旋转/分辨率变化引起的参数集更新）。 */
     private byte[] decoderParams;
     private Thread pumpThread;
@@ -96,6 +104,7 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
         }
         running = true;
         decoder = null; // 懒创建：等首个参数集到达后以其为 extradata 建解码器（规避多线程传播竞态）
+        decoderH265 = null;
         pumpThread = new Thread(this::pumpLoop, "decoder-pump");
         pumpThread.setDaemon(true);
         pumpThread.start();
@@ -117,9 +126,26 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
     @Override
     public void onH264Frame(byte[] data) {
         markSerial();
+        codec = "h264";
         if (H264Decoder.isParameterSets(data)) {
             paramSets = data;
         }
+        enqueue(data);
+    }
+
+    /**
+     * H.265/HEVC 帧（daemon screen_stream）。首条消息通常是 VPS/SPS/PPS+IDR 合体，
+     * pumpLoop 里先 extractParams 建解码器再整条喂入（参数集带内重发无害）。
+     */
+    @Override
+    public void onH265Frame(byte[] data) {
+        markSerial();
+        codec = "h265";
+        enqueue(data);
+    }
+
+    /** 入队（有界丢最旧），H.264/H.265 共用。 */
+    private void enqueue(byte[] data) {
         synchronized (queueLock) {
             if (pending.size() >= QUEUE_CAPACITY) {
                 pending.poll();
@@ -127,6 +153,41 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
             }
             pending.offer(data);
             queueLock.notify();
+        }
+    }
+
+    /**
+     * JPEG 帧路径（go-ios Instruments screenshot 实时 MJPEG）。
+     * 走 ImageIO 解码成 ARGB → VideoFrame，直接更新 latest（不走 H.264 泵队列）。
+     */
+    @Override
+    public void onJpegFrame(byte[] data) {
+        markSerial();
+        consumedCount.incrementAndGet();
+        try {
+            BufferedImage img = ImageIO.read(new ByteArrayInputStream(data));
+            if (img == null) {
+                log.warn("jpeg decode returned null, {} bytes", data.length);
+                return;
+            }
+            // 转 ARGB (JavaFX 兼容)
+            BufferedImage argb = img.getType() != BufferedImage.TYPE_INT_ARGB
+                    ? new BufferedImage(img.getWidth(), img.getHeight(), BufferedImage.TYPE_INT_ARGB)
+                    : img;
+            if (argb != img) {
+                argb.getGraphics().drawImage(img, 0, 0, null);
+            }
+            int[] pixels = ((DataBufferInt) argb.getRaster().getDataBuffer()).getData();
+            VideoFrame f = new VideoFrame(argb.getWidth(), argb.getHeight(),
+                    java.nio.IntBuffer.wrap(pixels), System.nanoTime() / 1000L,
+                    sequence.incrementAndGet());
+            latest.set(f);
+            decodedCount.incrementAndGet();
+        } catch (IOException e) {
+            decodeFailedCount.incrementAndGet();
+            if (running) {
+                log.warn("jpeg decode failed: {}", e.toString());
+            }
         }
     }
 
@@ -163,37 +224,98 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
             if (chunk == null) {
                 continue;
             }
-            consumedCount.incrementAndGet();
-            if (decoder == null) {
-                // 参数集一律以 extradata 注入（open 前生效，工作线程天然继承），
-                // 带内参数集包不再送解码器。首个参数集未到时 VCL 帧直接丢弃——
-                // 看门狗 IDR 机制会尽快带来参数集或触发重连。
-                if (paramSets != null) {
-                    createDecoder(paramSets);
-                } else {
-                    continue;
-                }
+            try {
+                pumpOne(chunk);
+            } catch (RuntimeException e) {
+                // 单条消息处理异常不得杀掉泵线程（泵死 = 队列无人消费 =
+                // 全部丢帧画面僵死，2026-12 stripParams 越界崩溃教训）
+                decodeFailedCount.incrementAndGet();
+                log.warn("pump chunk processing failed: {}", e.toString());
             }
-            if (H264Decoder.isParameterSets(chunk)) {
-                // 参数集变化（典型：旋转改分辨率）时旧参数解新帧会花屏——
-                // 必须以新参数集重建解码器；相同则是重复包，直接跳过
-                if (!java.util.Arrays.equals(chunk, decoderParams)) {
-                    log.info("param sets changed ({} -> {} bytes), recreating decoder",
-                            decoderParams == null ? 0 : decoderParams.length, chunk.length);
+        }
+    }
+
+    private void pumpOne(byte[] chunk) {
+        boolean h265 = "h265".equals(codec);
+        if (decoder == null && decoderH265 == null) {
+            if (h265) {
+                // H.265：从首条消息提取 VPS/SPS/PPS 建 extradata（参数集+IDR 合体消息整条照喂）
+                byte[] params = H265Decoder.extractParams(chunk);
+                if (params == null) {
+                    return; // 无参数集的 VCL 解不了，等带参数集的消息
+                }
+                createDecoderH265(params);
+            } else if (paramSets != null) {
+                createDecoder(paramSets);
+            } else {
+                return;
+            }
+        }
+            if (h265) {
+                // 参数集变化（旋转/分辨率）时重建解码器：提取并比对
+                byte[] params = H265Decoder.extractParams(chunk);
+                if (params != null && !java.util.Arrays.equals(params, decoderParams)) {
+                    log.info("h265 param sets changed ({} -> {} bytes), recreating decoder",
+                            decoderParams == null ? 0 : decoderParams.length, params.length);
                     DiagnosticRegistry.record(serial, Type.PARAM_SETS_CHANGED,
-                            "参数集变化（" + (decoderParams == null ? 0 : decoderParams.length)
-                                    + " -> " + chunk.length + " 字节），重建解码器");
+                            "H.265 参数集变化，重建解码器");
                     closeDecoder();
-                    createDecoder(chunk);
+                    createDecoderH265(params);
                 }
-                continue;
+                // 带内参数集剥除：extradata 已注入，再喂触发多线程传播竞态 → 花屏
+                byte[] vcl = H265Decoder.stripParams(chunk);
+                if (vcl == null) {
+                    return; // 纯参数集包，无需解码
+                }
+                VideoFrame f = tryDecodeH265(vcl);
+                if (f != null) {
+                    decodedCount.incrementAndGet();
+                    latest.set(new VideoFrame(f.width(), f.height(), f.pixels(), f.ptsMicros(),
+                            sequence.incrementAndGet()));
+                }
+            } else {
+                if (H264Decoder.isParameterSets(chunk)) {
+                    // 参数集变化（典型：旋转改分辨率）时旧参数解新帧会花屏——
+                    // 必须以新参数集重建解码器；相同则是重复包，直接跳过
+                    if (!java.util.Arrays.equals(chunk, decoderParams)) {
+                        log.info("param sets changed ({} -> {} bytes), recreating decoder",
+                                decoderParams == null ? 0 : decoderParams.length, chunk.length);
+                        DiagnosticRegistry.record(serial, Type.PARAM_SETS_CHANGED,
+                                "参数集变化（" + (decoderParams == null ? 0 : decoderParams.length)
+                                        + " -> " + chunk.length + " 字节），重建解码器");
+                        closeDecoder();
+                        createDecoder(chunk);
+                    }
+                    return;
+                }
+                VideoFrame f = tryDecode(chunk);
+                if (f != null) {
+                    decodedCount.incrementAndGet();
+                    latest.set(new VideoFrame(f.width(), f.height(), f.pixels(), f.ptsMicros(),
+                            sequence.incrementAndGet()));
+                }
             }
-            VideoFrame f = tryDecode(chunk);
-            if (f != null) {
-                decodedCount.incrementAndGet();
-                latest.set(new VideoFrame(f.width(), f.height(), f.pixels(), f.ptsMicros(),
-                        sequence.incrementAndGet()));
-            }
+    }
+
+    private void createDecoderH265(byte[] params) {
+        decoderH265 = new H265Decoder(params);
+        decoderParams = params;
+        log.info("h265 decoder created with param sets ({} bytes)", params.length);
+        DiagnosticRegistry.record(serial, Type.DECODER_CREATED,
+                "HEVC 解码器创建（参数集 " + params.length + " 字节）");
+    }
+
+    private VideoFrame tryDecodeH265(byte[] chunk) {
+        try {
+            int[] hint = outputSizeHint;
+            return hint != null && hint.length == 2 && hint[0] > 0 && hint[1] > 0
+                    ? decoderH265.decode(chunk, hint[0], hint[1])
+                    : decoderH265.decode(chunk);
+        } catch (RuntimeException e) {
+            decodeFailedCount.incrementAndGet();
+            log.warn("h265 decode failed: {}", e.toString());
+            DiagnosticRegistry.record(serial, Type.DECODE_FAILURE, e.toString());
+            return null;
         }
     }
 
@@ -302,6 +424,10 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
         if (decoder != null) {
             decoder.close();
             decoder = null;
+        }
+        if (decoderH265 != null) {
+            decoderH265.close();
+            decoderH265 = null;
         }
         decoderParams = null;
     }

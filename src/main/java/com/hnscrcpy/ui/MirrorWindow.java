@@ -147,6 +147,9 @@ public final class MirrorWindow {
         stage.setOnHidden(e -> closeSession());
         registerAccelerators(scene, toolbar);
         stage.show();
+        log.info("mirror window bounds: pos=({}, {}) size={}x{} (automation 定位用)",
+                Math.round(stage.getX()), Math.round(stage.getY()),
+                Math.round(stage.getWidth()), Math.round(stage.getHeight()));
         rotateAnchorW = stage.getWidth();
         rotateAnchorH = stage.getHeight();
         windowLandscape = false;

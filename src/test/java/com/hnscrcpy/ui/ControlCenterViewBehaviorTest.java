@@ -69,6 +69,7 @@ class ControlCenterViewBehaviorTest {
     private static ControlCenterView newView() {
         return new ControlCenterView(d -> { }, (addr, p) -> null, (sn, p) -> null,
                 sn -> { }, sn -> { }, d -> { }, d -> { },
+                () -> { }, d -> { },
                 new com.hnscrcpy.core.session.SessionManager(),
                 com.hnscrcpy.util.AppConfig.load(Path.of("/tmp/hnscrcpy-tests/config.properties")));
     }

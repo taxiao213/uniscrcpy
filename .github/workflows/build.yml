@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "26"
           cache: maven
       - run: mvn -B test
 
@@ -41,11 +41,66 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "26"
           cache: maven
       - name: Install deb packaging tools (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y fakeroot binutils
+      - name: Install go-ios binaries (macOS runner)
+        if: runner.os == 'macOS'
+        run: |
+          curl -sL "https://github.com/danielpaulus/go-ios/releases/download/v1.3.2/go-ios-mac.zip" -o /tmp/go-ios.zip
+          unzip -o /tmp/go-ios.zip -d src/main/resources/go-ios/mac > /dev/null
+          chmod +x src/main/resources/go-ios/mac/ios
+          rm /tmp/go-ios.zip
+      - name: Install go-ios binaries (Linux runner)
+        if: runner.os == 'Linux'
+        run: |
+          curl -sL "https://github.com/danielpaulus/go-ios/releases/download/v1.3.2/go-ios-linux.zip" -o /tmp/go-ios.zip
+          unzip -o /tmp/go-ios.zip -d src/main/resources/go-ios/linux-64 > /dev/null
+          chmod +x src/main/resources/go-ios/linux-64/ios
+          rm /tmp/go-ios.zip
+      - name: Install go-ios binaries (Windows runner)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/danielpaulus/go-ios/releases/download/v1.3.2/go-ios-win.zip" -OutFile /tmp/go-ios.zip
+          Expand-Archive -Path /tmp/go-ios.zip -DestinationPath src/main/resources/go-ios/windows-x64 -Force
+          Remove-Item /tmp/go-ios.zip
+      # iphone-control v0.3.3 — iOS 27+ 原生零签名远控（CoreDevice + HID 注入）
+      # macOS tar.gz 内含通用二进制，Linux/windows 各自 tar.gz
+      - name: Install iphone-control (macOS arm64)
+        if: runner.os == 'macOS' && matrix.label == 'macOS-arm64'
+        run: |
+          curl -sL "https://github.com/Derrors/iphone-control/releases/download/v0.3.3/iphone-control-v0.3.3-macos-arm64.tar.gz" -o /tmp/ipc.tar.gz
+          mkdir -p src/main/resources/iphone-control/mac
+          tar -xzf /tmp/ipc.tar.gz -C src/main/resources/iphone-control/mac
+          chmod +x src/main/resources/iphone-control/mac/iphone-control
+          rm /tmp/ipc.tar.gz
+      - name: Install iphone-control (macOS x86_64)
+        if: runner.os == 'macOS' && matrix.label == 'macOS-x86_64'
+        run: |
+          curl -sL "https://github.com/Derrors/iphone-control/releases/download/v0.3.3/iphone-control-v0.3.3-macos-x86_64.tar.gz" -o /tmp/ipc.tar.gz
+          mkdir -p src/main/resources/iphone-control/mac
+          tar -xzf /tmp/ipc.tar.gz -C src/main/resources/iphone-control/mac
+          chmod +x src/main/resources/iphone-control/mac/iphone-control
+          rm /tmp/ipc.tar.gz
+      - name: Install iphone-control (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -sL "https://github.com/Derrors/iphone-control/releases/download/v0.3.3/iphone-control-v0.3.3-linux-x86_64.tar.gz" -o /tmp/ipc.tar.gz
+          mkdir -p src/main/resources/iphone-control/linux-64
+          tar -xzf /tmp/ipc.tar.gz -C src/main/resources/iphone-control/linux-64
+          chmod +x src/main/resources/iphone-control/linux-64/iphone-control
+          rm /tmp/ipc.tar.gz
+      - name: Install iphone-control (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/Derrors/iphone-control/releases/download/v0.3.3/iphone-control-v0.3.3-windows-x86_64.tar.gz" -OutFile /tmp/ipc.tar.gz
+          New-Item -ItemType Directory -Force src/main/resources/iphone-control/windows-x64 | Out-Null
+          tar -xzf /tmp/ipc.tar.gz -C src/main/resources/iphone-control/windows-x64
+          Remove-Item /tmp/ipc.tar.gz
       - name: Package (macOS/Linux)
         if: runner.os != 'Windows'
         run: ./scripts/build-package.sh

@@ -30,7 +30,8 @@
     </developers>
 
     <properties>
-        <maven.compiler.release>17</maven.compiler.release>
+        <maven.compiler.release>26</maven.compiler.release>
+        <!-- JDK 路径由 CI runner / 本地环境决定，不硬编码。run.sh 里 resolve_java26() 做本地开发兜底。 -->
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <javafx.version>21.0.4</javafx.version>
         <ffmpeg.version>7.1-1.5.11</ffmpeg.version>
@@ -38,7 +39,7 @@
         <logback.version>1.5.6</logback.version>
         <junit.version>5.10.2</junit.version>
         <assertj.version>3.25.3</assertj.version>
-        <!-- 平台分类器，由 profile 覆盖；默认本地开发值 -->
+        <!-- 平台分类器，由 profile 自动激活覆盖；默认本地开发值（mac arm64） -->
         <javafx.platform>mac-aarch64</javafx.platform>
         <javacpp.platform>macosx-arm64</javacpp.platform>
     </properties>
@@ -51,15 +52,64 @@
                 <javafx.platform>mac-aarch64</javafx.platform>
                 <javacpp.platform>macosx-arm64</javacpp.platform>
             </properties>
+            <build>
+                <resources>
+                    <resource>
+                        <directory>src/main/resources</directory>
+                        <filtering>false</filtering>
+                        <excludes>
+                            <exclude>app.properties</exclude>
+                            <exclude>adb/linux-64/**</exclude>
+                            <exclude>adb/windows-x64/**</exclude>
+                            <exclude>hdc/mac-x64/**</exclude>
+                            <exclude>hdc/linux-64/**</exclude>
+                            <exclude>hdc/windows-x64/**</exclude>
+                            <exclude>go-ios/linux-64/**</exclude>
+                            <exclude>go-ios/windows-x64/**</exclude>
+                            <exclude>iphone-control/linux-64/**</exclude>
+                            <exclude>iphone-control/windows-x64/**</exclude>
+                        </excludes>
+                    </resource>
+                    <resource>
+                        <directory>src/main/resources</directory>
+                        <filtering>true</filtering>
+                        <includes><include>app.properties</include></includes>
+                    </resource>
+                </resources>
+            </build>
         </profile>
         <profile>
             <id>mac-x86_64</id>
             <activation><os><family>mac</family><arch>x86_64</arch></os></activation>
             <properties>
-                <!-- JavaFX 官方 Intel Mac 分类器就是 "mac"（没有 mac-x86_64 这个构件） -->
                 <javafx.platform>mac</javafx.platform>
                 <javacpp.platform>macosx-x86_64</javacpp.platform>
             </properties>
+            <build>
+                <resources>
+                    <resource>
+                        <directory>src/main/resources</directory>
+                        <filtering>false</filtering>
+                        <excludes>
+                            <exclude>app.properties</exclude>
+                            <exclude>adb/linux-64/**</exclude>
+                            <exclude>adb/windows-x64/**</exclude>
+                            <exclude>hdc/mac-arm64/**</exclude>
+                            <exclude>hdc/linux-64/**</exclude>
+                            <exclude>hdc/windows-x64/**</exclude>
+                            <exclude>go-ios/linux-64/**</exclude>
+                            <exclude>go-ios/windows-x64/**</exclude>
+                            <exclude>iphone-control/linux-64/**</exclude>
+                            <exclude>iphone-control/windows-x64/**</exclude>
+                        </excludes>
+                    </resource>
+                    <resource>
+                        <directory>src/main/resources</directory>
+                        <filtering>true</filtering>
+                        <includes><include>app.properties</include></includes>
+                    </resource>
+                </resources>
+            </build>
         </profile>
         <profile>
             <id>windows-x64</id>
@@ -68,6 +118,31 @@
                 <javafx.platform>win</javafx.platform>
                 <javacpp.platform>windows-x86_64</javacpp.platform>
             </properties>
+            <build>
+                <resources>
+                    <resource>
+                        <directory>src/main/resources</directory>
+                        <filtering>false</filtering>
+                        <excludes>
+                            <exclude>app.properties</exclude>
+                            <exclude>adb/mac/**</exclude>
+                            <exclude>adb/linux-64/**</exclude>
+                            <exclude>hdc/mac-arm64/**</exclude>
+                            <exclude>hdc/mac-x64/**</exclude>
+                            <exclude>hdc/linux-64/**</exclude>
+                            <exclude>go-ios/mac/**</exclude>
+                            <exclude>go-ios/linux-64/**</exclude>
+                            <exclude>iphone-control/mac/**</exclude>
+                            <exclude>iphone-control/linux-64/**</exclude>
+                        </excludes>
+                    </resource>
+                    <resource>
+                        <directory>src/main/resources</directory>
+                        <filtering>true</filtering>
+                        <includes><include>app.properties</include></includes>
+                    </resource>
+                </resources>
+            </build>
         </profile>
         <profile>
             <id>linux-x64</id>
@@ -76,6 +151,31 @@
                 <javafx.platform>linux</javafx.platform>
                 <javacpp.platform>linux-x86_64</javacpp.platform>
             </properties>
+            <build>
+                <resources>
+                    <resource>
+                        <directory>src/main/resources</directory>
+                        <filtering>false</filtering>
+                        <excludes>
+                            <exclude>app.properties</exclude>
+                            <exclude>adb/mac/**</exclude>
+                            <exclude>adb/windows-x64/**</exclude>
+                            <exclude>hdc/mac-arm64/**</exclude>
+                            <exclude>hdc/mac-x64/**</exclude>
+                            <exclude>hdc/windows-x64/**</exclude>
+                            <exclude>go-ios/mac/**</exclude>
+                            <exclude>go-ios/windows-x64/**</exclude>
+                            <exclude>iphone-control/mac/**</exclude>
+                            <exclude>iphone-control/windows-x64/**</exclude>
+                        </excludes>
+                    </resource>
+                    <resource>
+                        <directory>src/main/resources</directory>
+                        <filtering>true</filtering>
+                        <includes><include>app.properties</include></includes>
+                    </resource>
+                </resources>
+            </build>
         </profile>
     </profiles>
 
@@ -124,13 +224,10 @@
     </dependencies>
 
     <build>
+        <!-- resources 下沉到各 profile，按 os/arch 过滤非本平台二进制
+             （adb/go-ios/iphone-control/hdc 四平台目录各自只留本平台一份，
+               过滤掉其余三份以减小安装包体积）。默认空 resources，由激活的 profile 补齐。 -->
         <resources>
-            <!-- 二进制资源（hdc 四平台 / hosScrcpy jar）绝不过滤，否则损坏 -->
-            <resource>
-                <directory>src/main/resources</directory>
-                <filtering>false</filtering>
-                <excludes><exclude>app.properties</exclude></excludes>
-            </resource>
             <!-- 仅 app.properties 过滤，注入 pom 版本号（App.VERSION 运行时读取） -->
             <resource>
                 <directory>src/main/resources</directory>
@@ -147,7 +244,7 @@
             <plugin>
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>
-                <version>0.8.12</version>
+                <version>0.8.16</version>
                 <configuration>
                     <excludes>
                         <!-- UI/会话装配层由真机冒烟与截图验证覆盖，不计入分母 -->

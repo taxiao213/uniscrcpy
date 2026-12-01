@@ -66,8 +66,12 @@ public final class MirrorSession implements AutoCloseable {
      * 降采样 hint 量化步长（px）。视图 layoutBounds 有亚像素抖动（±1-2px），
      * 直接 ceil(×2) 会在相邻值间高频翻转，导致 sws 缩放器与环形缓冲逐帧重建
      * （每次 ~18MB 分配）拖垮解码；量化 + 迟滞吸收抖动，尺寸真变了才重建。
+     *
+     * <p>实测教训（2026-12 iOS HEVC 抖动）：±2px 的 bounds 抖动 ×2 后恰跨一个
+     * 8px 量子，迟滞 {@code <} 比较在差值恰等于量子时放行 → 780↔776 每帧翻转
+     * （5 分钟 685 次 scaler 重建，画面持续抖动）。步长提到 32 且迟滞改 {@code <=}。</p>
      */
-    private static final int HINT_QUANTUM = 8;
+    private static final int HINT_QUANTUM = 32;
 
     public enum State { IDLE, STREAMING, ERROR, CLOSED }
 
@@ -188,6 +192,9 @@ public final class MirrorSession implements AutoCloseable {
         // 窗口较小时 YUV→ARGB+缩放合并在一次 sws 里，像素搬运量降一个数量级。
         // hint 量化到 HINT_QUANTUM 并带迟滞：亚像素抖动不触发缩放器重建
         renderer.getView().layoutBoundsProperty().addListener((obs, o, b) -> {
+            if (!connection.adaptiveHint()) {
+                return; // iOS 固定原生解码输出，禁自适应降采样（抖动根因见 HINT_QUANTUM 注释）
+            }
             int[] hint = renderer.desiredOutputSize();
             if (hint == null) {
                 return;
@@ -195,8 +202,8 @@ public final class MirrorSession implements AutoCloseable {
             int w = hint[0] / HINT_QUANTUM * HINT_QUANTUM;
             int h = hint[1] / HINT_QUANTUM * HINT_QUANTUM;
             int[] cur = currentHint;
-            if (cur != null && Math.abs(cur[0] - w) < HINT_QUANTUM
-                    && Math.abs(cur[1] - h) < HINT_QUANTUM) {
+            if (cur != null && Math.abs(cur[0] - w) <= HINT_QUANTUM
+                    && Math.abs(cur[1] - h) <= HINT_QUANTUM) {
                 return;
             }
             currentHint = new int[]{w, h};

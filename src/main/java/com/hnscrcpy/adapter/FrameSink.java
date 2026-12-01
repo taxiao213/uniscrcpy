@@ -17,6 +17,20 @@ public interface FrameSink {
     /** 一个 Annex B H.264 帧（含起始码；首条消息含 SPS/PPS）。 */
     void onH264Frame(byte[] data);
 
+    /**
+     * 一个完整 JPEG 帧（含 FFD8…FFD9）。
+     * 实时 MJPEG 流（如 go-ios Instruments screenshot）走这个通道。
+     * 默认空实现：DecoderPump 负责 H.264 → JPEG 两条路径。
+     */
+    default void onJpegFrame(byte[] data) {}
+
+    /**
+     * 一个 Annex B H.265/HEVC access unit（含起始码；首条消息含 VPS/SPS/PPS）。
+     * iphone-control daemon screen_stream 实时 HEVC 流走这个通道。
+     * 默认空实现：仅 DecoderPump 实现。
+     */
+    default void onH265Frame(byte[] data) {}
+
     void onStreamError(Throwable t);
 
     /** 流正常结束或被对端关闭。 */

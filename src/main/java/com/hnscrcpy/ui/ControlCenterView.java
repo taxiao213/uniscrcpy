@@ -100,6 +100,8 @@ public final class ControlCenterView {
     private final Consumer<String> onFocusSessions;
     private final Consumer<DeviceInfo> onPushFile;
     private final Consumer<DeviceInfo> onInstallApk;
+    private final Runnable onStopAllSessions;
+    private final Consumer<DeviceInfo> onUsbToWireless;
     private final SessionManager sessions;
     private final com.hnscrcpy.util.AppConfig config;
 
@@ -148,6 +150,8 @@ public final class ControlCenterView {
                              Consumer<String> onFocusSessions,
                              Consumer<DeviceInfo> onPushFile,
                              Consumer<DeviceInfo> onInstallApk,
+                             Runnable onStopAllSessions,
+                             Consumer<DeviceInfo> onUsbToWireless,
                              SessionManager sessions,
                              com.hnscrcpy.util.AppConfig config) {
         this.onDeviceSelected = onDeviceSelected;
@@ -157,6 +161,8 @@ public final class ControlCenterView {
         this.onFocusSessions = onFocusSessions;
         this.onPushFile = onPushFile;
         this.onInstallApk = onInstallApk;
+        this.onStopAllSessions = onStopAllSessions;
+        this.onUsbToWireless = onUsbToWireless;
         this.sessions = sessions;
         this.config = config;
 
@@ -368,7 +374,7 @@ public final class ControlCenterView {
                 "HarmonyOS NEXT");
         addGroup(Platform.ANDROID, byPlatform.getOrDefault(Platform.ANDROID, List.of()),
                 "Android");
-        addIosGroup();
+        addIosGroup(byPlatform.getOrDefault(Platform.IOS, List.of()));
 
         refreshBatchChips();
     }
@@ -457,19 +463,82 @@ public final class ControlCenterView {
         return head;
     }
 
-    private void addIosGroup() {
-        HBox head = groupHead(Platform.IOS, "iOS", 0, false);
-        HBox card = new HBox(10);
-        card.setPadding(new Insets(12, 13, 12, 13));
-        card.getStyleClass().addAll("card", "dashed");
-        Button wait = primaryBtn("等待适配", null);
-        wait.setDisable(true);
-        card.getChildren().addAll(Icons.icon("apple", 18, WEB_IOS),
-                new VBox(2, label("iOS 适配器 · 规划中", "dev-name"),
-                        label("USB 只读投屏（QuickTime over usbmuxd）· 远控无公开 API，届时按能力矩阵仅开放观看",
-                                "dev-sub")),
-                new VBox(wait));
-        groupsBox.getChildren().add(new VBox(6, head, new VBox(card)));
+    /**
+     * iOS 分组。设备发现两条路径：
+     *
+     * <ul>
+     *   <li><b>主通道（USB CoreDevice）</b>：插 USB + 开发者模式 + 信任 → hnscrcpy 自动探测
+     *       go-ios tunnel（投屏）+ iphone-control daemon（远控），零签名、全功能。</li>
+     *   <li><b>备用通道（WiFi AirPlay）</b>：iPhone 下拉控制中心 → 屏幕镜像 → 选 hnscrcpy 接收端
+     *       → mDNS 自动发现 → ViewOnly 只读投屏（无远控）。</li>
+     * </ul>
+     *
+     * 有设备时渲染正常卡片（同 Android/Harmony）；无设备时渲染引导卡。
+     */
+    private void addIosGroup(List<DeviceInfo> iosDevices) {
+        boolean foldedNow = Boolean.TRUE.equals(folded.get(Platform.IOS));
+        HBox head = groupHead(Platform.IOS, "iOS", iosDevices.size(), foldedNow);
+        VBox cardBox = new VBox();
+        VBox rowBox = new VBox(6);
+        rowBox.setVisible(false);
+        rowBox.setManaged(false);
+
+        if (!iosDevices.isEmpty()) {
+            FlowPane grid = new FlowPane(10, 10);
+            grid.getStyleClass().add("card-flow");
+            grid.setMaxWidth(Double.MAX_VALUE);
+            for (DeviceInfo d : iosDevices) {
+                grid.getChildren().add(deviceCard(d));
+                rowBox.getChildren().add(deviceRow(d));
+            }
+            cardBox.getChildren().add(grid);
+        } else {
+            HBox guide = new HBox(10);
+            guide.setPadding(new Insets(14, 16, 14, 16));
+            guide.getStyleClass().addAll("card", "dashed");
+
+            // 主通道（USB CoreDevice，推荐）
+            VBox main = new VBox(4,
+                    label("① 插 USB 线 → iPhone 点「信任这台电脑」", "dev-sub"),
+                    label("② iPhone 设置 → 隐私与安全性 → 开启开发者模式", "dev-sub"),
+                    label("③ hnscrcpy 自动投屏（go-ios CoreDevice）+ 远控（iphone-control 原生）", "dev-sub"),
+                    label("   ✅ iOS 27+ 零签名  🔒 全功能（触摸/按键/文本/录屏）", "dev-sub"));
+            guide.getChildren().addAll(
+                    Icons.icon("apple", 22, WEB_IOS),
+                    new VBox(4,
+                            label("iOS 适配器 · 已就绪", "dev-name"),
+                            new VBox(label("推荐：USB CoreDevice 通道", "dev-sub"), main),
+                            label("— 或 —", "dev-sub"),
+                            label("备用：WiFi AirPlay 屏幕镜像（只读投屏，无远控）", "dev-sub")));
+            cardBox.getChildren().add(guide);
+        }
+
+        VBox group = new VBox(6, head, cardBox, rowBox);
+        group.setPadding(new Insets(0, 0, 12, 0));
+        head.setOnMouseClicked(e -> {
+            boolean show = !cardBox.isVisible();
+            cardBox.setVisible(show);
+            cardBox.setManaged(show);
+            rowBox.setVisible(show && listMode);
+            rowBox.setManaged(rowBox.isVisible());
+            folded.put(Platform.IOS, !show);
+            Node chev = chevPanes.get(Platform.IOS).getChildren().isEmpty()
+                    ? null : chevPanes.get(Platform.IOS).getChildren().get(0);
+            if (chev != null) chev.setRotate(show ? 0 : -90);
+        });
+
+        boolean showCards = !foldedNow && !listMode;
+        boolean showRows = !foldedNow && listMode;
+        cardBox.setVisible(showCards);
+        cardBox.setManaged(showCards);
+        rowBox.setVisible(showRows);
+        rowBox.setManaged(showRows);
+        if (foldedNow) {
+            Node chev = chevPanes.get(Platform.IOS).getChildren().isEmpty()
+                    ? null : chevPanes.get(Platform.IOS).getChildren().get(0);
+            if (chev != null) chev.setRotate(-90);
+        }
+        groupsBox.getChildren().add(group);
     }
 
     // ---- 卡片 ----
@@ -612,6 +681,11 @@ public final class ControlCenterView {
             MenuItem apk = menuItem("install", "安装 APK…");
             apk.setOnAction(e -> onInstallApk.accept(d));
             menu.getItems().addAll(push, apk);
+        }
+        if (d.platform() == Platform.ANDROID && !d.unauthorized() && !wireless) {
+            MenuItem usbWifi = menuItem("wifi", "USB 转无线（取 IP + tcpip 5555）");
+            usbWifi.setOnAction(e -> onUsbToWireless.accept(d));
+            menu.getItems().add(usbWifi);
         }
         if (wireless) {
             MenuItem disc = menuItem("wifi", "断开无线连接");
@@ -896,7 +970,7 @@ public final class ControlCenterView {
             ToggleButton b = segToggle(null, plats[i][1], platGroup, i == 0);
             if ("IOS".equals(plats[i][0])) {
                 b.setDisable(true);
-                b.setTooltip(new Tooltip("预留：iOS 适配器尚未接入"));
+                b.setTooltip(new Tooltip("iOS 无需手动输入 IP：插 USB + 开发者模式后自动走 CoreDevice（go-ios 投屏 + iphone-control 原生远控）；备用 WiFi AirPlay 屏幕镜像只读投屏"));
             }
             platButtons.put(Platform.valueOf(plats[i][0]), b);
             platSeg.getChildren().add(b);
@@ -1053,7 +1127,10 @@ public final class ControlCenterView {
             refreshDevices();
             refreshBatchChips();
         });
-        headOps.getChildren().addAll(all, clear);
+        Button stopAll = ghostBtn("全部断开", "x", "");
+        stopAll.setOnAction(e -> onStopAllSessions.run());
+        stopAll.setTooltip(new Tooltip("停止所有活跃投屏会话"));
+        headOps.getChildren().addAll(all, clear, stopAll);
         p.getChildren().add(headOps);
         p.getChildren().add(batchChips);
         // 3 列 × 2 行网格：按钮与投屏参数控件区等宽，不再单行挤压
@@ -1065,7 +1142,8 @@ public final class ControlCenterView {
             batch.getColumnConstraints().add(cc);
         }
         String[][] batchBtns = {{"camera", "截图"}, {"back", "返回"}, {"home", "主页"},
-                {"recents", "任务"}, {"volup", "音量+"}, {"voldown", "音量-"}};
+                {"recents", "任务"}, {"volup", "音量+"}, {"voldown", "音量-"},
+                {"screenoff", "熄屏"}, {"rotate-h", "横屏"}, {"rotate-v", "竖屏"}};
         for (int i = 0; i < batchBtns.length; i++) {
             final String[] def = batchBtns[i];
             Button b = ghostBtn(def[1], def[0], "");
@@ -1121,10 +1199,11 @@ public final class ControlCenterView {
         if (targets.isEmpty()) {
             return false;
         }
-        BatchDirectOps.Action a = directAction(actionKey);
+        boolean rotate = actionKey.startsWith("rotate-");
+        BatchDirectOps.Action a = rotate ? null : directAction(actionKey);
         for (DeviceInfo d : targets) {
             if (sessions.get(d.platform(), d.serial()) != null
-                    || BatchDirectOps.supportsIdle(d.platform(), a)) {
+                    || (a != null && BatchDirectOps.supportsIdle(d.platform(), a))) {
                 return true;
             }
         }
@@ -1132,6 +1211,9 @@ public final class ControlCenterView {
     }
 
     private String actionTooltip(String actionKey, List<DeviceInfo> targets, boolean capable) {
+        if (!capable && (actionKey.equals("rotate-h") || actionKey.equals("rotate-v"))) {
+            return "旋转需投屏会话（未投屏设备无旋转注入通道）";
+        }
         if (!capable) {
             boolean hasIdleHarmony = targets.stream().anyMatch(d ->
                     sessions.get(d.platform(), d.serial()) == null && d.platform() == Platform.HARMONY);
@@ -1176,6 +1258,8 @@ public final class ControlCenterView {
                         UiLog.warn("批量" + action + "[" + d.serial() + "] 失败: " + e.getMessage());
                     }
                 });
+            } else if (action.startsWith("rotate-")) {
+                UiLog.warn("批量" + action + "[" + d.serial() + "]: 未投屏设备无旋转通道，投屏后可用");
             } else {
                 BatchDirectOps.executeAsync(d.platform(), d.serial(), directAction(action),
                         (ok, msg) -> {
@@ -1199,6 +1283,7 @@ public final class ControlCenterView {
             case "recents" -> BatchDirectOps.Action.RECENTS;
             case "volup" -> BatchDirectOps.Action.VOLUME_UP;
             case "voldown" -> BatchDirectOps.Action.VOLUME_DOWN;
+            case "screenoff" -> BatchDirectOps.Action.SCREEN_OFF;
             default -> throw new IllegalArgumentException("unknown action: " + action);
         };
     }

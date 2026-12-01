@@ -11,6 +11,9 @@ import com.hnscrcpy.adapter.android.AdbLocator;
 import com.hnscrcpy.adapter.android.ScrcpyServerLocator;
 import com.hnscrcpy.adapter.harmony.DeviceMonitor;
 import com.hnscrcpy.adapter.harmony.HarmonyDeviceAdapter;
+import com.hnscrcpy.adapter.ios.IosAirPlayManager;
+import com.hnscrcpy.adapter.ios.IosDeviceEnumerator;
+import com.hnscrcpy.adapter.ios.IosDeviceAdapter;
 import com.hnscrcpy.adapter.harmony.HdcLocator;
 import com.hnscrcpy.cli.CliOptions;
 import com.hnscrcpy.core.session.SessionManager;
@@ -72,6 +75,8 @@ public class App extends Application {
 
     private DeviceEnumerator harmonyMonitor;
     private DeviceEnumerator androidMonitor;
+    private DeviceEnumerator iosMonitor;
+    private IosAirPlayManager iosAirPlay;
     private ControlCenterView controlCenter;
     private AppConfig config;
     private com.hnscrcpy.adapter.harmony.HdcClient hdc;
@@ -96,14 +101,18 @@ public class App extends Application {
         applyCliToConfig();
 
         hdc = new com.hnscrcpy.adapter.harmony.HdcClient();
+        iosAirPlay = new IosAirPlayManager(IosAirPlayManager.DEFAULT_PORT,
+                "hnscrcpy 接收端", com.hnscrcpy.adapter.ios.crypto.IosKeys.loadDefault());
         registry = new AdapterRegistry()
                 .register(new HarmonyDeviceAdapter())
-                .register(new AndroidDeviceAdapter());
+                .register(new AndroidDeviceAdapter())
+                .register(new IosDeviceAdapter(iosAirPlay));
 
         controlCenter = new ControlCenterView(this::onDeviceSelected,
                 this::connectWireless, this::disconnectWireless,
                 this::closeSessionsOf, this::focusSessionsOf,
                 this::pushFileToDevice, this::installApkOnDevice,
+                this::stopAllSessions, this::usbToWireless,
                 sessions, config);
         controlCenter.applyConfig(config.maxResolution(), config.bitRateMbps(), config.fps());
         controlCenter.setWirelessAddr(config.lastWirelessAddr());
@@ -126,6 +135,16 @@ public class App extends Application {
             androidMonitor.start();
         } catch (IllegalStateException e) {
             UiLog.warn("Android 平台不可用（未找到 adb）：" + e.getMessage());
+        }
+
+        // iOS（Route B：AirPlay 只读接收端）——常驻监听，iPhone 控制中心发起连接
+        try {
+            iosMonitor = new IosDeviceEnumerator(iosAirPlay,
+                    list -> onPlatformDevices(Platform.IOS, list));
+            iosMonitor.start();
+            UiLog.info("iOS AirPlay 接收端已启动（端口 " + IosAirPlayManager.DEFAULT_PORT + "，等待 iPhone 屏幕镜像连接）");
+        } catch (Exception e) {
+            UiLog.warn("iOS AirPlay 接收端启动失败：" + e.getMessage());
         }
 
         Scene scene = new Scene(controlCenter.getRoot(), 1180, 780);
@@ -220,6 +239,9 @@ public class App extends Application {
     }
 
     private void stopMonitors() {
+        if (iosMonitor != null) {
+            iosMonitor.stop();
+        }
         if (harmonyMonitor != null) {
             harmonyMonitor.stop();
         }
@@ -340,6 +362,41 @@ public class App extends Application {
     }
 
     /** 结束该设备的全部投屏会话（关闭对应窗口 → 触发会话清理）。 */
+    /** 全部断开（批量面板）：停止所有活跃投屏会话（含同设备多开槽位）。 */
+    private void stopAllSessions() {
+        List<String> serials = sessions.active().stream()
+                .map(s -> s.serial() != null ? s.serial() : "")
+                .distinct()
+                .toList();
+        serials.forEach(this::closeSessionsOf);
+        UiLog.info("全部断开：已请求停止 " + serials.size() + " 台设备的投屏会话");
+    }
+
+    /** USB 转无线引导（卡片 ⋯ 菜单）：取 Wi-Fi IP → tcpip 5555 → adb connect。 */
+    private void usbToWireless(DeviceInfo d) {
+        if (androidAdb == null) {
+            UiLog.warn("USB 转无线[" + d.serial() + "]: adb 未就绪");
+            return;
+        }
+        String ip = androidAdb.wifiIp(d.serial());
+        if (ip == null) {
+            UiLog.warn("USB 转无线[" + d.serial() + "]: 未取到 Wi-Fi IP（ip route 无 wlan0 src）");
+            return;
+        }
+        var tcpip = androidAdb.tcpip(d.serial());
+        if (!tcpip.ok()) {
+            UiLog.warn("USB 转无线[" + d.serial() + "]: tcpip 5555 失败：" + tcpip.message());
+            return;
+        }
+        String msg = androidMonitor != null
+                ? androidMonitor.connectWireless(ip + ":5555") : "adb 监视器未就绪";
+        if (msg == null) {
+            UiLog.info("USB 转无线[" + d.serial() + "]: 已无线连接 " + ip + ":5555（可拔线）");
+        } else {
+            UiLog.warn("USB 转无线[" + d.serial() + "]: connect " + ip + ":5555 失败：" + msg);
+        }
+    }
+
     private void closeSessionsOf(String serial) {
         for (Map.Entry<String, MirrorWindow> e : new ArrayList<>(mirrorWindows.entrySet())) {
             String key = e.getKey();

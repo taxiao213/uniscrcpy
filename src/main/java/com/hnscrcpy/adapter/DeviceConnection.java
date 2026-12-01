@@ -61,6 +61,15 @@ public interface DeviceConnection extends AutoCloseable {
     }
 
     /**
+     * 是否启用自适应降采样（解码输出尺寸跟随视图）。
+     * iOS HEVC 流原生 832x1808 软解毫无压力，且 hint 微抖曾导致 sws 逐帧重建
+     * （画面抖动，2026-12 修复）——iOS 固定原生输出，返回 false。
+     */
+    default boolean adaptiveHint() {
+        return true;
+    }
+
+    /**
      * 设备 → 宿主剪贴板推送回调（用户在手机上复制文本时触发）。
      * sink 在实现方的后台线程调用，消费方自行切线程；置 null 停止推送。
      */
