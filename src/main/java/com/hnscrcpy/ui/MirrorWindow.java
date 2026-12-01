@@ -114,6 +114,18 @@ public final class MirrorWindow {
                 .subtract(picPad.getLeft() + picPad.getRight()));
         view.fitHeightProperty().bind(screenHolder.heightProperty()
                 .subtract(picPad.getTop() + picPad.getBottom()));
+        // 一次性诊断（画面显示审计 2026-12-01）：首帧后打印 fit 盒与实际显示尺寸，
+        // 判定 preserveRatio contain 是否生效（显示宽应=min(fitW, fitH×帧比)）
+        view.boundsInParentProperty().addListener((obs, o, b) -> {
+            if (b.getWidth() > 10 && !windowClosed) {
+                String img = view.getImage() == null ? "none"
+                        : view.getImage().getWidth() + "x" + view.getImage().getHeight();
+                log.info("picture audit: fitBox={}x{} bounds={}x{} image={} preserveRatio={}",
+                        Math.round(view.getFitWidth()), Math.round(view.getFitHeight()),
+                        Math.round(b.getWidth()), Math.round(b.getHeight()),
+                        img, view.isPreserveRatio());
+            }
+        });
 
         // 工具条按设备能力矩阵裁剪（会话异步建立前就要定 UI：不可用的功能不出现）
         this.toolbar = new SideToolbar(buildActions(), capsFor(device));
