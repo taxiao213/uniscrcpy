@@ -102,7 +102,10 @@ public final class MirrorWindow {
         view.setClip(clip);
 
         // 设备机身：与窗口底色同色融合（letterbox 黑边不可见），仅保留内屏圆角。
+        // maxSize 拉满：StackPane（screenHolder）对子节点默认居中按 pref 布局不拉伸——
+        // 不拉满则窗口缩放时 bezel 保持原尺寸，画面不跟随（2026-12-01 用户报「以前支持缩放」）
         StackPane bezel = new StackPane(view);
+        bezel.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         bezel.setBackground(new Background(new BackgroundFill(BEZEL_BG,
                 new CornerRadii(BEZEL_RADIUS), Insets.EMPTY)));
         bezel.setPadding(new Insets(BEZEL_PAD));
