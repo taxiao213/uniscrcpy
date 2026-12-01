@@ -11,7 +11,6 @@ import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Label;
-import javafx.scene.effect.DropShadow;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.Background;
 import javafx.scene.layout.BackgroundFill;
@@ -42,10 +41,11 @@ public final class MirrorWindow {
     private static final Logger log = LoggerFactory.getLogger(MirrorWindow.class);
 
     private static final Color BG = Color.web("#1b1b1f");
-    private static final Color STATUS_BG = Color.web("#121215");
-    private static final Color STATUS_FG = Color.web("#9a9aa2");
-    /** 设备机身外框：深色圆角薄边包住画面（深底上同色系微分层 + 投影悬浮）。 */
-    private static final Color BEZEL_BG = Color.web("#1D1D1F");
+    /** 状态栏文字：纯白（用户定稿 2026-12-01）。 */
+    private static final Color STATUS_FG = Color.web("#FFFFFF");
+    /** 机身外框与窗口底色同色融合（用户定稿：去掉画面底部黑色圆角带——
+     *  letterbox 黑边透出同色即不可见；深底上外框本就几乎不可见）。 */
+    private static final Color BEZEL_BG = Color.web("#1b1b1f");
     private static final double BEZEL_RADIUS = 30;
     private static final double BEZEL_PAD = 10;
     /** 内屏圆角 = 机身圆角 - 边厚（保持同心）。 */
@@ -100,17 +100,11 @@ public final class MirrorWindow {
                 .map(b -> b.getHeight()));
         view.setClip(clip);
 
-        // 设备机身：深色圆角薄边包住画面 + 投影（深底上同色系微分层，拟物悬浮）。
-        // 画面 letterbox 的透明边条由机身色透出——黑边与机身融为一体。
+        // 设备机身：与窗口底色同色融合（letterbox 黑边不可见），仅保留内屏圆角。
         StackPane bezel = new StackPane(view);
         bezel.setBackground(new Background(new BackgroundFill(BEZEL_BG,
                 new CornerRadii(BEZEL_RADIUS), Insets.EMPTY)));
         bezel.setPadding(new Insets(BEZEL_PAD));
-        DropShadow shadow = new DropShadow();
-        shadow.setRadius(18);
-        shadow.setOffsetY(6);
-        shadow.setColor(Color.rgb(0, 0, 0, 0.55));
-        bezel.setEffect(shadow);
 
         StackPane screenHolder = new StackPane(bezel);
         screenHolder.setPadding(new Insets(18, 10, 14, 18));
@@ -141,7 +135,10 @@ public final class MirrorWindow {
         BorderPane root = new BorderPane();
         root.setCenter(content);
         root.setBottom(statusBar);
-        statusBar.setBackground(new Background(new BackgroundFill(STATUS_BG, CornerRadii.EMPTY, Insets.EMPTY)));
+        // BorderPane 的 bottom 不拉伸宽度——statusBar 只覆盖文字区，右侧会露出
+        // Scene 默认白底（实测像素取证 f4f4f4）；root 整体铺底色兜底
+        root.setBackground(new Background(new BackgroundFill(BG, CornerRadii.EMPTY, Insets.EMPTY)));
+        statusBar.setBackground(new Background(new BackgroundFill(BG, CornerRadii.EMPTY, Insets.EMPTY)));
 
         Scene scene = new Scene(root, 520, 920);
         scene.getStylesheets().add(getClass().getResource("/css/unified-theme.css").toExternalForm());
