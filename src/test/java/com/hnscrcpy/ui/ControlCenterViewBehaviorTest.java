@@ -177,12 +177,12 @@ class ControlCenterViewBehaviorTest {
                         .anyMatch(l -> "清除勾选恢复全部".contains("")
                                 || l.getText().contains("作用于勾选的"))).isTrue());
 
-        // 触发「清除」chip（handler 不读事件参数，传 null 安全）
+        // 触发「清除」按钮（整改 #6：全选/清除从 Label 伪装 chip 改为与全部断开同款按钮）
         syncFx(() -> {
-            javafx.scene.control.Label clear =
-                    findNodes(view.getRoot(), javafx.scene.control.Label.class).stream()
-                            .filter(l -> "清除".equals(l.getText())).findFirst().orElseThrow();
-            clear.getOnMouseClicked().handle(null);
+            javafx.scene.control.Button clear =
+                    findNodes(view.getRoot(), javafx.scene.control.Button.class).stream()
+                            .filter(b -> "清除".equals(b.getText())).findFirst().orElseThrow();
+            clear.fire();
         });
         assertThat(selected).isEmpty();
 

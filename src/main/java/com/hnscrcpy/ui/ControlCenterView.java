@@ -1050,6 +1050,9 @@ public final class ControlCenterView {
         resolutionBox.getItems().addAll("480p", "720p", "1080p", "原始");
         resolutionBox.getSelectionModel().select(2); // 默认 1080p
         resolutionBox.getStyleClass().add("combo");
+        // 固定三件套宽（用户整改 #8：展开/选中时宽度会变长）
+        resolutionBox.setPrefWidth(130);
+        resolutionBox.setMinWidth(130);
         resolutionBox.setMaxWidth(130);
         p.getChildren().add(paramRow("分辨率上限", resolutionBox));
         bitRateSlider.setMaxWidth(130);
@@ -1060,6 +1063,8 @@ public final class ControlCenterView {
         fpsBox.getItems().addAll("30", "60", "120");
         fpsBox.getSelectionModel().select(1);
         fpsBox.getStyleClass().add("combo");
+        fpsBox.setPrefWidth(120);
+        fpsBox.setMinWidth(120);
         fpsBox.setMaxWidth(120);
         p.getChildren().add(paramRow("帧率上限", fpsBox));
         p.getChildren().add(paramRow("解码器", segOf("自动")));
@@ -1113,16 +1118,19 @@ public final class ControlCenterView {
     private VBox batchPanel() {
         VBox p = panel("layers", "批量控制", null);
         HBox headOps = new HBox(8);
-        Label all = label("全选", "addr-chip");
-        all.setOnMouseClicked(e -> {
+        // 全选/清除与「全部断开」同款按钮（形状高度一致，用户整改 #6；此前是 Label 伪装 chip）
+        Button all = ghostBtn("全选", null, "");
+        all.setTooltip(new Tooltip("勾选全部在线设备"));
+        all.setOnAction(e -> {
             for (DeviceInfo d : devices) {
                 selectedSerials.add(d.serial());
             }
             refreshDevices();
             refreshBatchChips();
         });
-        Label clear = label("清除", "addr-chip");
-        clear.setOnMouseClicked(e -> {
+        Button clear = ghostBtn("清除", null, "");
+        clear.setTooltip(new Tooltip("清空勾选集"));
+        clear.setOnAction(e -> {
             selectedSerials.clear();
             refreshDevices();
             refreshBatchChips();
@@ -1158,6 +1166,8 @@ public final class ControlCenterView {
             batchButtons.add((Button) n);
         }
         batchHint.getStyleClass().add("panel-hint");
+        batchHint.setWrapText(true);
+        batchHint.setMaxWidth(Double.MAX_VALUE);
         p.getChildren().add(batchHint);
         refreshBatchChips();
         return p;

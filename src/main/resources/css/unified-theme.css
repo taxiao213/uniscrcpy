@@ -78,17 +78,19 @@
 .iconbtn:hover { -fx-background-color: rgba(0, 0, 0, 0.05); }
 .iconbtn.on { -fx-background-color: -accent-bg; -fx-background-radius: 8; -fx-border-radius: 8; }
 
-/* ---------- chips（平台筛选）与 segmented ---------- */
+/* ---------- chips（平台筛选）与 segmented ----------
+   圆角体系统一为矩形圆角（用户定稿 2026-12-01：8px 控件 / 6px 徽标，弃胶囊 999）；
+   选中态一律 = 主按钮同款 accent 实底 + 白字（与设备卡「投屏」按钮一致） */
 .chip, .seg .toggle-button {
     -fx-background-color: transparent; -fx-text-fill: -txt2;
-    -fx-border-color: -line; -fx-border-radius: 999; -fx-background-radius: 999;
+    -fx-border-color: -line; -fx-border-radius: 8; -fx-background-radius: 8;
     -fx-border-width: 1; -fx-padding: 4 12 4 12; -fx-font-size: 12px;
     -fx-font-weight: bold; -fx-cursor: hand;
 }
 .chip:hover, .seg .toggle-button:hover { -fx-text-fill: -txt; }
-.chip:selected { -fx-background-color: -accent-bg; -fx-text-fill: -accent;
-                 -fx-border-color: rgba(10, 132, 255, 0.45); }
-/* 分段控件：macOS 风格——灰色轨道 + 选中段白色浮起（对齐 iphone-control 参考的「元素」Tab） */
+.chip:selected { -fx-background-color: -accent; -fx-text-fill: #ffffff;
+                 -fx-border-color: -accent; }
+/* 分段控件：灰色轨道容器内嵌段落，选中段 accent 实底白字（与主按钮一致） */
 .seg { -fx-background-color: rgba(0, 0, 0, 0.05); -fx-background-radius: 8;
        -fx-border-color: transparent; -fx-border-radius: 8; -fx-border-width: 0;
        -fx-padding: 2; }
@@ -96,13 +98,13 @@
                       -fx-border-width: 0; -fx-padding: 3 10 3 10; -fx-font-size: 11px;
                       -fx-text-fill: -txt2; }
 
-/* ---------- 搜索框 / 输入框 ---------- */
+/* ---------- 搜索框 / 输入框（矩形圆角统一） ---------- */
 .search-field {
-    -fx-background-color: -panel2; -fx-background-radius: 999;
-    -fx-border-color: -line; -fx-border-radius: 999; -fx-border-width: 1;
+    -fx-background-color: -panel2; -fx-background-radius: 8;
+    -fx-border-color: -line; -fx-border-radius: 8; -fx-border-width: 1;
     -fx-padding: 5 14 5 14; -fx-text-fill: -txt; -fx-prompt-text-fill: -txt3;
 }
-.search-field:focused { -fx-border-color: -accent-bd; }
+.search-field:focused { -fx-border-color: -accent; }
 .ip-field {
     -fx-background-color: -field; -fx-background-radius: 8;
     -fx-border-color: -line; -fx-border-radius: 8; -fx-border-width: 1;
@@ -135,12 +137,12 @@
 .drow:hover { -fx-border-color: -line2; }
 .drow.live  { -fx-border-color: rgba(36, 138, 61, 0.40); }
 .dev-name { -fx-font-size: 13px; -fx-font-weight: bold; -fx-text-fill: -txt; }
-.dev-sub  { -fx-text-fill: -txt3; -fx-font-size: 11px; }
-.addr     { -fx-font-family: "Menlo", "Monospace"; -fx-font-size: 10.5px; -fx-text-fill: -txt3; }
+.dev-sub  { -fx-text-fill: -txt2; -fx-font-size: 11px; }
+.addr     { -fx-font-family: "Menlo", "Monospace"; -fx-font-size: 10.5px; -fx-text-fill: -txt2; }
 
-/* ---------- 徽标 / 标签 ---------- */
-.badge { -fx-background-radius: 999; -fx-border-radius: 999;
-         -fx-padding: 2 9 2 9; -fx-font-size: 10.5px; -fx-font-weight: bold; }
+/* ---------- 徽标 / 标签（统一形状高度：同 padding/字号/6px 矩形圆角，卡片与列表行同源） ---------- */
+.badge { -fx-background-radius: 6; -fx-border-radius: 6;
+         -fx-padding: 6 10 6 10; -fx-font-size: 11px; -fx-font-weight: bold; }
 .badge-live  { -fx-background-color: rgba(36, 138, 61, 0.10);
                -fx-border-color: rgba(36, 138, 61, 0.40); -fx-border-width: 1;
                -fx-text-fill: -ok; }
@@ -148,15 +150,15 @@
                -fx-border-color: -line2; -fx-border-width: 1; -fx-text-fill: -txt2; }
 .badge-off   { -fx-background-color: rgba(0, 0, 0, 0.03);
                -fx-border-color: -line2; -fx-border-width: 1; -fx-text-fill: -txt3; }
-.tag { -fx-text-fill: -txt3; -fx-font-size: 10px;
+.tag { -fx-text-fill: -txt2; -fx-font-size: 11px;
        -fx-border-color: -line; -fx-border-radius: 6; -fx-border-width: 1;
-       -fx-padding: 1 6 1 6; -fx-background-radius: 6; }
+       -fx-padding: 6 10 6 10; -fx-background-radius: 6; }
 .tag-warn { -fx-text-fill: -warn; -fx-border-color: rgba(178, 80, 0, 0.45); }
 .badge-warn { -fx-background-color: rgba(255, 159, 10, 0.15);
               -fx-border-color: rgba(178, 80, 0, 0.40); -fx-border-width: 1;
               -fx-text-fill: -warn; }
-.pbadge { -fx-background-radius: 999; -fx-border-radius: 999; -fx-padding: 2 8 2 8;
-          -fx-font-size: 10.5px; -fx-font-weight: bold; -fx-border-width: 1; }
+.pbadge { -fx-background-radius: 6; -fx-border-radius: 6; -fx-padding: 6 10 6 10;
+          -fx-font-size: 11px; -fx-font-weight: bold; -fx-border-width: 1; }
 .p-android { -fx-text-fill: -android; -fx-background-color: rgba(52, 199, 89, 0.12);
              -fx-border-color: rgba(36, 138, 61, 0.40); }
 .p-harmony { -fx-text-fill: -harmony; -fx-background-color: rgba(14, 125, 184, 0.10);
@@ -164,20 +166,20 @@
 .p-ios     { -fx-text-fill: -ios; -fx-background-color: rgba(142, 142, 147, 0.12);
              -fx-border-color: rgba(142, 142, 147, 0.40); }
 .addr-chip { -fx-background-color: -field; -fx-text-fill: -txt2;
-             -fx-border-color: -line; -fx-border-radius: 999; -fx-background-radius: 999;
-             -fx-border-width: 1; -fx-padding: 3 9 3 9; -fx-font-size: 10.5px; -fx-cursor: hand; }
+             -fx-border-color: -line; -fx-border-radius: 6; -fx-background-radius: 6;
+             -fx-border-width: 1; -fx-padding: 4 10 4 10; -fx-font-size: 11px; -fx-cursor: hand; }
 .addr-chip:hover { -fx-text-fill: -txt; -fx-border-color: -line2; }
 .sel-chip { -fx-background-color: -accent-bg; -fx-text-fill: -accent;
-            -fx-border-color: rgba(10, 132, 255, 0.40); -fx-border-radius: 999;
-            -fx-background-radius: 999; -fx-border-width: 1; -fx-padding: 3 9 3 9;
+            -fx-border-color: rgba(10, 132, 255, 0.40); -fx-border-radius: 6;
+            -fx-background-radius: 6; -fx-border-width: 1; -fx-padding: 4 10 4 10;
             -fx-font-size: 11px; }
 
 /* ---------- 主工具栏 ---------- */
 .main-toolbar { -fx-padding: 10 16 10 16;
                 -fx-border-color: transparent transparent -line transparent;
                 -fx-border-width: 0 0 1 0; }
-.search-pill { -fx-background-color: -panel2; -fx-background-radius: 999;
-               -fx-border-color: -line; -fx-border-radius: 999; -fx-border-width: 1;
+.search-pill { -fx-background-color: -panel2; -fx-background-radius: 8;
+               -fx-border-color: -line; -fx-border-radius: 8; -fx-border-width: 1;
                -fx-padding: 4 12 4 12; -fx-alignment: center-left; }
 .search-pill > .text-field { -fx-background-color: transparent; -fx-background-radius: 0;
                              -fx-border-width: 0; -fx-padding: 0 0 0 0;
@@ -250,21 +252,19 @@
 .btn-ghost.accent:armed { -fx-background-color: rgba(10, 132, 255, 0.15); }
 .btn-ghost:focused { -fx-border-color: -line2; -fx-background-radius: 8; -fx-border-radius: 8; }
 .iconbtn:armed     { -fx-background-color: rgba(0, 0, 0, 0.10); -fx-background-radius: 8; }
-.chip:armed        { -fx-background-radius: 999; -fx-border-radius: 999;
+.chip:armed        { -fx-background-radius: 8; -fx-border-radius: 8;
                      -fx-background-color: rgba(0, 0, 0, 0.05);
                      -fx-border-color: -line2; }
-.chip:focused      { -fx-background-radius: 999; -fx-border-radius: 999; }
-.chip:selected:armed { -fx-background-color: rgba(10, 132, 255, 0.20);
-                       -fx-border-color: rgba(10, 132, 255, 0.45); }
-/* 按压/焦点态：:armed 才给按压反馈色；:focused 只保圆角不改配色 */
+.chip:focused      { -fx-background-radius: 8; -fx-border-radius: 8; }
+.chip:selected:armed { -fx-background-color: -accent-d; -fx-border-color: -accent-d; }
+/* 按压/焦点态：:armed 才给按压反馈色；:focused 只保圆角不改配色。
+   选中段 = 主按钮同款 accent 实底白字（与设备卡「投屏」一致，用户定稿 2026-12-01） */
 .seg .toggle-button:armed { -fx-background-color: rgba(0, 0, 0, 0.06); }
 .seg .toggle-button:selected,
 .seg .toggle-button:selected:focused {
-    -fx-background-color: #FFFFFF; -fx-text-fill: -txt;
-    -fx-background-radius: 6; -fx-border-radius: 6;
-    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.12), 4, 0.1, 0, 1); }
+    -fx-background-color: -accent; -fx-text-fill: white;
+    -fx-background-radius: 6; -fx-border-radius: 6; }
 .seg .toggle-button:selected:armed {
-    -fx-background-color: #F0F0F2;
-    -fx-background-radius: 6; -fx-border-radius: 6;
-    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.12), 4, 0.1, 0, 1); }
+    -fx-background-color: derive(-accent, -12%);
+    -fx-background-radius: 6; -fx-border-radius: 6; }
 .addr-chip:pressed { -fx-background-color: rgba(0, 0, 0, 0.06); }
