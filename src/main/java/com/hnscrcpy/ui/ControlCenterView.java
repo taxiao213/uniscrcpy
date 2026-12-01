@@ -650,17 +650,8 @@ public final class ControlCenterView {
         if (selectedSerials.contains(d.serial())) {
             card.getStyleClass().add("selected");
         }
-        card.setOnMouseClicked(e -> {
-            // 鸿蒙 NEXT 真机投屏连接异常（用户反馈 2026-12-02）：禁用双击发起投屏，
-            // 避免反复失败体验；连接修复后移除此拦截
-            if (d.platform() == Platform.HARMONY && e.getClickCount() == 2) {
-                com.hnscrcpy.ui.UiLog.warn("[鸿蒙] 投屏连接暂时不可用，双击已禁用");
-                return;
-            }
-            if (e.getClickCount() == 2) {
-                onDeviceSelected.accept(d);
-            }
-        });
+        // 双击发起投屏已禁用（用户定稿 2026-12-02：三平台统一，只保留「投屏」按钮入口）
+        card.setOnMouseClicked(e -> { });
         return card;
     }
 
