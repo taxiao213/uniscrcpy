@@ -68,6 +68,9 @@ public final class ControlCenterView {
     private static final String WEB_ANDROID = "#34C759";
     private static final String WEB_HARMONY = "#0E7DB8";
     private static final String WEB_IOS = "#8E8E93";
+    /** 分组折叠箭头 path（feather chevron，互为 90° 旋转对称）；折叠态切 content 不旋转。 */
+    private static final String CHEV_DOWN = "M6 9l6 6 6-6";
+    private static final String CHEV_RIGHT = "M9 18l6-6-6-6";
     /** 设备卡片固定尺寸：容器内按 320px 流式排列，自动多列/换行多行。 */
     private static final double CARD_WIDTH = 320;
     private static final double CARD_HEIGHT = 152;
@@ -418,8 +421,8 @@ public final class ControlCenterView {
             folded.put(platform, !show);
             Node chev = chevPanes.get(platform).getChildren().isEmpty()
                     ? null : chevPanes.get(platform).getChildren().get(0);
-            if (chev != null) {
-                chev.setRotate(show ? 0 : -90);
+            if (chev instanceof javafx.scene.shape.SVGPath svg) {
+                svg.setContent(show ? CHEV_DOWN : CHEV_RIGHT);
             }
         });
 
@@ -434,8 +437,8 @@ public final class ControlCenterView {
         if (foldedNow) {
             Node chev = chevPanes.get(platform).getChildren().isEmpty()
                     ? null : chevPanes.get(platform).getChildren().get(0);
-            if (chev != null) {
-                chev.setRotate(-90);
+            if (chev instanceof javafx.scene.shape.SVGPath svg) {
+                svg.setContent(CHEV_RIGHT);
             }
         }
         groupsBox.getChildren().add(group);
@@ -447,10 +450,11 @@ public final class ControlCenterView {
         Pane chev = Icons.icon("chev", 13, WEB_TXT3);
         chevPanes.put(platform, chev);
         Node chevPath = chev.getChildren().isEmpty() ? null : chev.getChildren().get(0);
-        if (chevPath != null && foldedNow) {
-            chevPath.setRotate(-90);
+        if (chevPath instanceof javafx.scene.shape.SVGPath svg && foldedNow) {
+            svg.setContent(CHEV_RIGHT);
         }
-        // 固定格子容器：折叠旋转（-90°）后墨迹仍以格子为中心，与圆点/文字垂直对齐
+        // 固定格子容器：折叠态直接切右向箭头 path（与下向 90° 对称），工厂归一化
+        // 天然居中——不再用 setRotate（pivot 是原始几何中心≠视觉墨迹中心，会跑偏）
         StackPane chevCell = new StackPane(chev);
         chevCell.setMinSize(16, 16);
         chevCell.setPrefSize(16, 16);
@@ -524,7 +528,9 @@ public final class ControlCenterView {
             folded.put(Platform.IOS, !show);
             Node chev = chevPanes.get(Platform.IOS).getChildren().isEmpty()
                     ? null : chevPanes.get(Platform.IOS).getChildren().get(0);
-            if (chev != null) chev.setRotate(show ? 0 : -90);
+            if (chev instanceof javafx.scene.shape.SVGPath svg) {
+                svg.setContent(show ? CHEV_DOWN : CHEV_RIGHT);
+            }
         });
 
         boolean showCards = !foldedNow && !listMode;
@@ -536,7 +542,9 @@ public final class ControlCenterView {
         if (foldedNow) {
             Node chev = chevPanes.get(Platform.IOS).getChildren().isEmpty()
                     ? null : chevPanes.get(Platform.IOS).getChildren().get(0);
-            if (chev != null) chev.setRotate(-90);
+            if (chev instanceof javafx.scene.shape.SVGPath svg) {
+                svg.setContent(CHEV_RIGHT);
+            }
         }
         groupsBox.getChildren().add(group);
     }
