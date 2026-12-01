@@ -41,8 +41,9 @@ public final class MirrorWindow {
     private static final Logger log = LoggerFactory.getLogger(MirrorWindow.class);
 
     private static final Color BG = Color.web("#1b1b1f");
-    /** 状态栏文字：纯白（用户定稿 2026-12-01）。 */
-    private static final Color STATUS_FG = Color.web("#FFFFFF");
+    /** 状态栏：白底（用户定稿 2026-12-01）+ 深灰字保证白底可读。 */
+    private static final Color STATUS_BG = Color.web("#FFFFFF");
+    private static final Color STATUS_FG = Color.web("#515154");
     /** 机身外框与窗口底色同色融合（用户定稿：去掉画面底部黑色圆角带——
      *  letterbox 黑边透出同色即不可见；深底上外框本就几乎不可见）。 */
     private static final Color BEZEL_BG = Color.web("#1b1b1f");
@@ -136,9 +137,12 @@ public final class MirrorWindow {
         root.setCenter(content);
         root.setBottom(statusBar);
         // BorderPane 的 bottom 不拉伸宽度——statusBar 只覆盖文字区，右侧会露出
-        // Scene 默认白底（实测像素取证 f4f4f4）；root 整体铺底色兜底
+        // Scene 默认白底（实测像素取证 f4f4f4）；root 整体铺底色兜底。
+        // 状态栏白底（用户定稿）：Background 必须铺满整行——maxWidth 拉满 + 白底，
+        // 未覆盖区由 root 深色兜底，但白色状态栏条需自身铺满才成「白条」效果
         root.setBackground(new Background(new BackgroundFill(BG, CornerRadii.EMPTY, Insets.EMPTY)));
-        statusBar.setBackground(new Background(new BackgroundFill(BG, CornerRadii.EMPTY, Insets.EMPTY)));
+        statusBar.setMaxWidth(Double.MAX_VALUE);
+        statusBar.setBackground(new Background(new BackgroundFill(STATUS_BG, CornerRadii.EMPTY, Insets.EMPTY)));
 
         Scene scene = new Scene(root, 520, 920);
         scene.getStylesheets().add(getClass().getResource("/css/unified-theme.css").toExternalForm());
@@ -568,7 +572,7 @@ public final class MirrorWindow {
                 .menu-check { -fx-text-fill: #34d399; -fx-font-size: 13;
                              -fx-font-family: "PingFang SC Semibold"; -fx-font-weight: normal; }
                 .menu-sep { -fx-background-color: rgba(255, 255, 255, 0.10); }
-                .about-dialog { -fx-background-color: #161a22; }
+                .about-dialog { -fx-background-color: #FFFFFF; }
                 .about-dialog .button {
                     -fx-background-color: #5b8cff;
                     -fx-text-fill: #ffffff;
