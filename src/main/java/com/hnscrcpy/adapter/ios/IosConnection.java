@@ -265,6 +265,18 @@ final class IosConnection implements DeviceConnection {
         return screenSize;
     }
 
+    /** 真实显示区像素（logical ×2 @2x）：daemon screen_stream 编码 16 对齐帧
+     *  （实测 832x1808）大于显示区（828x1792），右/底对齐边需在渲染时裁掉。 */
+    @Override
+    public int[] displaySize() {
+        caps();
+        int[] sz = screenSize;
+        if (sz == null || sz[0] <= 0 || sz[1] <= 0) {
+            return null;
+        }
+        return new int[]{sz[0] * 2, sz[1] * 2};
+    }
+
     @Override
     public void close() {
         closed = true;

@@ -181,6 +181,18 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
     public int[] screenSize() { return new int[]{screenWidth, screenHeight}; }
 
     private int[] fetchScreenSize() {
+        // 优先 ctl.sock status（daemon 常驻而 viewer HTTP :8200 未启时 HTTP 拒连——
+        // 2026-12-01 真机实锤：拒连导致 screen={0,0}，displaySize 裁切链路断）
+        try {
+            String sockResp = ctlSockSend("{\"op\":\"status\"}\n");
+            int[] viaSock = parseWidthHeight(sockResp);
+            if (viaSock[0] > 0) {
+                log.debug("screen size via ctl.sock: {}x{}", viaSock[0], viaSock[1]);
+                return viaSock;
+            }
+        } catch (Exception e) {
+            log.debug("screenSize via sock failed: {}", e.toString());
+        }
         try {
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl + "/api/status"))
@@ -190,18 +202,28 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
             HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) return new int[]{0, 0};
             String body = resp.body();
-            int wIdx = body.indexOf("\"width\":");
-            int hIdx = body.indexOf("\"height\":");
-            if (wIdx < 0 || hIdx < 0) return new int[]{0, 0};
-            int wStart = wIdx + 8;
-            int wEnd = endOfNumber(body, wStart);
-            int hStart = hIdx + 9;
-            int hEnd = endOfNumber(body, hStart);
+            return parseWidthHeight(body);
+        } catch (Exception e) {
+            log.debug("fetchScreenSize failed: {}", e.toString());
+            return new int[]{0, 0};
+        }
+    }
+
+    /** 从 JSON 提取 "width"/"height"（status 与 /api/status 同结构；找不到返回 {0,0}）。 */
+    private static int[] parseWidthHeight(String body) {
+        if (body == null) return new int[]{0, 0};
+        int wIdx = body.indexOf("\"width\":");
+        int hIdx = body.indexOf("\"height\":");
+        if (wIdx < 0 || hIdx < 0) return new int[]{0, 0};
+        int wStart = wIdx + 8;
+        int wEnd = endOfNumber(body, wStart);
+        int hStart = hIdx + 9;
+        int hEnd = endOfNumber(body, hStart);
+        try {
             double w = Double.parseDouble(body.substring(wStart, wEnd));
             double h = Double.parseDouble(body.substring(hStart, hEnd));
             return new int[]{(int) w, (int) h};
-        } catch (Exception e) {
-            log.debug("fetchScreenSize failed: {}", e.toString());
+        } catch (NumberFormatException e) {
             return new int[]{0, 0};
         }
     }

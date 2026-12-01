@@ -55,6 +55,15 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
 
     private H264Decoder decoder;
     private H265Decoder decoderH265;
+    /** 真实显示区像素（iOS daemon 编码 16 对齐帧大于显示区：渲染时裁右/底对齐边）。 */
+    private volatile int displayW = -1;
+    private volatile int displayH = -1;
+
+    /** 设置真实显示区（H265 解码懒创建时传给解码器；须在首帧前调用）。 */
+    public void setDisplaySize(int w, int h) {
+        displayW = w;
+        displayH = h;
+    }
     /** 当前流编码：h264（默认）/ h265（daemon screen_stream HEVC）。由首帧通道决定。 */
     private volatile String codec = "h264";
     /** 当前解码器创建时使用的参数集（用于检测旋转/分辨率变化引起的参数集更新）。 */
@@ -299,8 +308,12 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
 
     private void createDecoderH265(byte[] params) {
         decoderH265 = new H265Decoder(params);
+        if (displayW > 0 && displayH > 0) {
+            decoderH265.setDisplaySize(displayW, displayH);
+        }
         decoderParams = params;
-        log.info("h265 decoder created with param sets ({} bytes)", params.length);
+        log.info("h265 decoder created with param sets ({} bytes) display={}x{}",
+                params.length, displayW, displayH);
         DiagnosticRegistry.record(serial, Type.DECODER_CREATED,
                 "HEVC 解码器创建（参数集 " + params.length + " 字节）");
     }

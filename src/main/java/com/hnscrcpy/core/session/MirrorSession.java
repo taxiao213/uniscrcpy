@@ -155,6 +155,11 @@ public final class MirrorSession implements AutoCloseable {
         });
         DiagnosticRegistry.record(serial, Type.SESSION_STARTED, null);
         this.pump = new DecoderPump(serial);
+        // 真实显示区（iOS daemon 编码 16 对齐帧大于屏幕：渲染裁右/底对齐边）
+        int[] ds = connection.displaySize();
+        if (ds != null) {
+            pump.setDisplaySize(ds[0], ds[1]);
+        }
         this.renderScheduler = new RenderScheduler(pump, renderer);
         this.reconnectScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "stream-reconnect");

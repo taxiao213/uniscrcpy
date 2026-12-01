@@ -60,6 +60,15 @@ public final class H265Decoder implements AutoCloseable {
     private BytePointer paramSetsRef;
 
     private SwsContext sws;
+    /** 真实显示区像素（daemon 编码 16 对齐帧大于显示区时，渲染裁右/底对齐边；-1=不裁）。 */
+    private volatile int displayW = -1;
+    private volatile int displayH = -1;
+
+    /** 设置真实显示区像素（如 iPhone 12 mini 828x1792；须在首帧解码前调用）。 */
+    public void setDisplaySize(int w, int h) {
+        displayW = w;
+        displayH = h;
+    }
     /** 零拷贝环形原生缓冲：解码直接写入，VideoFrame 持 IntBuffer 视图（同 H264Decoder 教训）。 */
     private static final int RING_SIZE = 4;
     private BytePointer[] rgbaRing;
@@ -314,6 +323,15 @@ public final class H265Decoder implements AutoCloseable {
     private VideoFrame convert(AVFrame f, int maxOutW, int maxOutH) {
         int w = f.width();
         int h = f.height();
+        // 真实显示区裁切（用户定稿 2026-12-01：daemon 流 832x1808 大于 iPhone 显示区
+        // 828x1792——右 4px/底 16px 为 16 对齐填充边，壁纸深色页可见灰色边条）。
+        // sws 源宽=裁后宽（每行只读前 w 像素，右侧对齐区不参与）、行数=裁后高。
+        if (displayW > 0 && displayW < w) {
+            w = displayW;
+        }
+        if (displayH > 0 && displayH < h) {
+            h = displayH;
+        }
         int[] out = H264Decoder.fitOut(w, h, maxOutW, maxOutH);
         ensureScaler(w, h, f.format(), out[0], out[1]);
         ringIdx = (ringIdx + 1) % RING_SIZE;

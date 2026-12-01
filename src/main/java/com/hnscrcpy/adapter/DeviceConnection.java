@@ -57,6 +57,11 @@ public interface DeviceConnection extends AutoCloseable {
      * 仅 Android（scrcpy server 的 PositionMapper 要求 screenSize == 当前 videoSize）
      * 需要；其他平台默认空实现。
      */
+    /** 真实显示区像素（宽、高）；null=未知。用于裁切 iOS daemon 编码帧的 16 对齐填充边。 */
+    default int[] displaySize() {
+        return null;
+    }
+
     default void updateVideoGeometry(boolean landscape, int videoWidth, int videoHeight) {
     }
 
