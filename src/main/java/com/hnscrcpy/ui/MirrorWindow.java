@@ -100,8 +100,8 @@ public final class MirrorWindow {
         view.setEffect(shadow);
 
         StackPane screenHolder = new StackPane(view);
-        // 画面与窗口边缘：底部加大间距（用户反馈 2026-12-01 画面贴底）
-        screenHolder.setPadding(new Insets(14, 10, 24, 10));
+        // 画面与窗口边缘：底部间距最大（用户反馈画面贴底），顶部次之、不可缩小
+        screenHolder.setPadding(new Insets(20, 12, 28, 12));
         // 关键：钉死 min/pref，切断「ImageView 当前大小 → 父级 pref → 更多空间分配」
         // 正反馈，否则窗口逐帧无限放大（实测每脉冲 +512px）
         screenHolder.setMinSize(0, 0);
@@ -114,7 +114,7 @@ public final class MirrorWindow {
         SideToolbar toolbar = this.toolbar;
         StackPane toolbarHolder = new StackPane(toolbar);
         toolbarHolder.setPadding(new Insets(2, 18, 2, 0));
-        toolbarHolder.setMinWidth(64);
+        toolbarHolder.setMinSize(0, 0);
         toolbarHolder.setMaxWidth(64);
 
         // 画面卡片与工具条卡片之间留出间隙：两个独立悬浮框的观感

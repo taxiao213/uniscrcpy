@@ -85,8 +85,12 @@ public final class SideToolbar extends VBox {
         if (caps.video()) {
             kids.add(shot);
         }
+        // 旋转独立裁剪（rotation 位）——⚠️ 不得与电源/音量同分支：iOS rotation=false
+        // 曾连带吞掉电源/音量（2026-12-01 spike 实锤回归）
         if (caps.keys() && caps.rotation()) {
             kids.add(rotate);
+        }
+        if (caps.keys()) {
             // 熄屏投屏：面板灭、镜像继续（scrcpy SET_DISPLAY_POWER 专有）；激活态高亮
             if (caps.displayPower()) {
                 Button screenOff = iconButton(ToolIcons.svg(ToolIcons.DARK_MODE, ICON), "熄屏投屏");
@@ -199,8 +203,9 @@ public final class SideToolbar extends VBox {
         menu.show(anchor.getScene().getWindow(), pos.getX(), pos.getY());
         // Popup 有自己的 Scene，不继承主场景样式表——必须显式拷贝，否则菜单完全无样式
         menu.getScene().getStylesheets().setAll(anchor.getScene().getStylesheets());
-        // Popup 场景默认白底：圆角面板四角外露出白色直角残边——透明化
+        // Popup 场景默认白底：圆角面板四角外露出白色直角残边——场景与根节点双双透明化
         menu.getScene().setFill(javafx.scene.paint.Color.TRANSPARENT);
+        menu.getScene().getRoot().setStyle("-fx-background-color: transparent;");
     }
 
     /** 菜单面板内容（分隔线只用于"关于"前的分组）；包可见便于离屏快照验证样式。 */
