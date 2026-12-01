@@ -18,6 +18,7 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -179,6 +180,38 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
 
     /** 返回 iOS 原生点坐标（pt）；UI 层 CoordinateMapper 会把窗口坐标换算到这里。 */
     public int[] screenSize() { return new int[]{screenWidth, screenHeight}; }
+
+    /** 设备原生截屏（daemon screenshot op）：JPEG 字节（原生分辨率）；失败返回 null。
+     *  响应格式：{"kind":"image","jpeg_base64":"..."}（实测 ~50K 字符）。 */
+    public byte[] screenshotJpeg() {
+        try {
+            return parseJpegBase64(ctlSockSend("{\"op\":\"screenshot\"}\n"));
+        } catch (Exception e) {
+            log.debug("screenshot failed: {}", e.toString());
+            return null;
+        }
+    }
+
+    /** 从 screenshot op 响应提取 jpeg_base64 并解码；格式不符返回 null。 */
+    static byte[] parseJpegBase64(String resp) {
+        if (resp == null) {
+            return null;
+        }
+        int i = resp.indexOf("\"jpeg_base64\":\"");
+        if (i < 0) {
+            return null;
+        }
+        int start = i + 15;
+        int end = resp.indexOf('"', start);
+        if (end < 0) {
+            return null;
+        }
+        try {
+            return Base64.getDecoder().decode(resp.substring(start, end));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
 
     private int[] fetchScreenSize() {
         // 优先 ctl.sock status（daemon 常驻而 viewer HTTP :8200 未启时 HTTP 拒连——

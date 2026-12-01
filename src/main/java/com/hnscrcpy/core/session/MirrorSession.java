@@ -245,10 +245,9 @@ public final class MirrorSession implements AutoCloseable {
     }
 
     /** 保存当前画面截图到 ~/Pictures/hnscrcpy/，返回文件路径。 */
-    public java.nio.file.Path saveScreenshot() throws java.io.IOException {        var f = pump.latestFrame();
-        if (f == null) {
-            throw new SessionException("尚无画面可截图");
-        }
+    /** 保存当前画面截图到 ~/Pictures/hnscrcpy/，返回文件路径。
+     *  优先设备原生截屏（iOS daemon screenshot op：原生分辨率）；回退解码管线当前帧。 */
+    public java.nio.file.Path saveScreenshot() throws java.io.IOException {
         java.nio.file.Path dir = java.nio.file.Path.of(
                 System.getProperty("user.home"), "Pictures", "hnscrcpy");
         java.nio.file.Files.createDirectories(dir);
@@ -256,6 +255,24 @@ public final class MirrorSession implements AutoCloseable {
         // 文件名带 serial：多设备同秒批量截图互不覆盖（实测：同秒两台后写覆盖先写，只留一个文件）
         String tag = serial.replaceAll("[^A-Za-z0-9._-]", "-");
         java.nio.file.Path out = dir.resolve("screenshot-" + tag + "-" + ts + ".png");
+        // 原生截屏优先（iOS daemon screenshot op——原生分辨率 JPEG）
+        try {
+            byte[] jpeg = connection.nativeScreenshotJpeg();
+            if (jpeg != null && jpeg.length > 0) {
+                var img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(jpeg));
+                if (img != null) {
+                    javax.imageio.ImageIO.write(img, "png", out.toFile());
+                    log.info("screenshot (native) saved: {}", out);
+                    return out;
+                }
+            }
+        } catch (Exception e) {
+            log.debug("native screenshot failed, fallback to decoded frame: {}", e.toString());
+        }
+        var f = pump.latestFrame();
+        if (f == null) {
+            throw new SessionException("尚无画面可截图");
+        }
         var img = new java.awt.image.BufferedImage(f.width(), f.height(),
                 java.awt.image.BufferedImage.TYPE_INT_ARGB);
         int[] px = new int[f.width() * f.height()];

@@ -277,6 +277,12 @@ final class IosConnection implements DeviceConnection {
         return new int[]{sz[0] * 2, sz[1] * 2};
     }
 
+    /** 设备原生截屏（daemon screenshot op，原生分辨率 JPEG）。 */
+    @Override
+    public byte[] nativeScreenshotJpeg() {
+        return control instanceof IpcHttpControl ipc ? ipc.screenshotJpeg() : null;
+    }
+
     @Override
     public void close() {
         closed = true;

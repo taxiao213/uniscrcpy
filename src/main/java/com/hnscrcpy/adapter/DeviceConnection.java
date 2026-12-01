@@ -62,6 +62,11 @@ public interface DeviceConnection extends AutoCloseable {
         return null;
     }
 
+    /** 设备原生截屏 JPEG 字节（iOS daemon screenshot op）；null=不支持，回退解码帧截屏。 */
+    default byte[] nativeScreenshotJpeg() {
+        return null;
+    }
+
     default void updateVideoGeometry(boolean landscape, int videoWidth, int videoHeight) {
     }
 
