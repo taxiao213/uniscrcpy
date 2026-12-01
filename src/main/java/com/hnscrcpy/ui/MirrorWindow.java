@@ -284,10 +284,10 @@ public final class MirrorWindow {
                 this::onScreenshot,
                 this::onRotate,
                 this::onToggleScreenOff,
-                () -> run(() -> session.controller().keyPower()),
+                this::onPower,
                 () -> run(() -> session.controller().keyVolumeUp()),
                 () -> run(() -> session.controller().keyVolumeDown()),
-                () -> run(() -> session.controller().keyBack()),
+                this::onBack,
                 () -> run(() -> session.controller().keyHome()),
                 () -> run(() -> session.controller().keyRecentTasks()),
                 this::onPaste,
@@ -296,6 +296,23 @@ public final class MirrorWindow {
                 this::onAbout,
                 this::isAlwaysOnTop,
                 () -> screenOff);
+    }
+
+    /** iOS：lock 键锁屏后 HID 无法再唤醒（平台限制），状态栏明示。 */
+    private void onPower() {
+        run(() -> session.controller().keyPower());
+        if (device.platform() == com.hnscrcpy.adapter.Platform.IOS) {
+            statusBar.setText("已发送锁屏；iOS 限制：锁屏后需在手机上点按唤醒，画面将随锁屏暂停");
+            com.hnscrcpy.ui.UiLog.info("[" + device.serial() + "] iOS 锁屏已发送（唤醒需手机端操作）");
+        }
+    }
+
+    /** iOS：左缘返回手势被 iOS 27 HID 系统过滤（实验定论），状态栏明示替代操作。 */
+    private void onBack() {
+        run(() -> session.controller().keyBack());
+        if (device.platform() == com.hnscrcpy.adapter.Platform.IOS) {
+            statusBar.setText("iOS 27 系统限制：边缘返回手势不可用，请点击页面内的返回按钮");
+        }
     }
 
     /** 熄屏投屏 toggle：面板灭、虚拟显示继续出帧，触摸/按键远控照常。 */
@@ -431,7 +448,8 @@ public final class MirrorWindow {
         statusBar.setText("已发送 " + text.length() + " 个字符到设备输入框（最后点击处）");
     }
 
-    /** 中文/长文本输入对话框：真实 TextArea 完整支持输入法与粘贴，回车整段注入。 */
+    /** 中文/长文本输入对话框：真实 TextArea 完整支持输入法与粘贴，回车整段注入。
+     *  样式与控制中心一致（黑字 + 蓝底圆角主按钮，用户定稿 2026-12-01）。 */
     private void onTextInput() {
         if (session == null) {
             return;
@@ -444,13 +462,23 @@ public final class MirrorWindow {
         area.setPromptText("输入文本（完整支持中文输入法 / ⌘V 粘贴）\n回车发送 · Shift+回车换行");
         area.setWrapText(true);
         area.setPrefRowCount(4);
+        area.setStyle("-fx-text-fill: #000000; -fx-font-size: 13px; -fx-font-family: \"PingFang SC\";");
 
         var hint = new Label("发送后文本将注入手机当前输入框（最后点击处）");
-        hint.setTextFill(STATUS_FG);
+        hint.setTextFill(Color.web("#515154"));
+        hint.setStyle("-fx-font-size: 11px;");
         hint.setPadding(new Insets(4, 0, 0, 0));
 
         var send = new javafx.scene.control.Button("发送到手机");
         send.setDefaultButton(true);
+        send.getStyleClass().addAll("btn", "btn-primary");
+        send.setStyle("-fx-background-color: #0A84FF; -fx-text-fill: #ffffff;"
+                + " -fx-background-radius: 8; -fx-padding: 7 26 7 26; -fx-font-size: 12px;"
+                + " -fx-font-family: \"PingFang SC Semibold\"; -fx-font-weight: normal; -fx-cursor: hand;");
+        send.setOnMouseEntered(e -> send.setStyle(send.getStyle()
+                + "-fx-background-color: #0071E3;"));
+        send.setOnMouseExited(e -> send.setStyle(send.getStyle()
+                .replace("-fx-background-color: #0071E3;", "-fx-background-color: #0A84FF;")));
         send.setOnAction(e -> {
             String text = area.getText();
             if (text.isEmpty()) {
@@ -471,7 +499,8 @@ public final class MirrorWindow {
 
         var root = new javafx.scene.layout.VBox(8, area, send, hint);
         root.setPadding(new Insets(12));
-        var scene = new javafx.scene.Scene(root, 420, 220);
+        root.setStyle("-fx-background-color: #FFFFFF;");
+        var scene = new javafx.scene.Scene(root, 420, 230);
         dialog.setScene(scene);
         dialog.show();
         area.requestFocus();

@@ -121,9 +121,12 @@ public final class SideToolbar extends VBox {
             Button home = iconButton(ToolIcons.navHome(ICON), "主页");
             home.setOnAction(e -> actions.onHome().run());
             kids.add(home);
-            Button recent = iconButton(ToolIcons.navRecent(ICON), "最近任务");
-            recent.setOnAction(e -> actions.onRecent().run());
-            kids.add(recent);
+            // 最近任务仅在有真实通道的平台渲染（iOS 27 HID 底缘手势区过滤——无通道不出现）
+            if (caps.recentTasks()) {
+                Button recent = iconButton(ToolIcons.navRecent(ICON), "最近任务");
+                recent.setOnAction(e -> actions.onRecent().run());
+                kids.add(recent);
+            }
         }
         getChildren().setAll(kids);
         refreshToggles();
@@ -156,8 +159,10 @@ public final class SideToolbar extends VBox {
                     sc(KeyCode.BACK_SPACE), null, actions.onBack(), false));
             entries.add(new MenuEntry("主页", ToolIcons.navHome(MENU_ICON),
                     sc(KeyCode.H, KeyCombination.SHIFT_DOWN), null, actions.onHome(), false));
-            entries.add(new MenuEntry("最近任务", ToolIcons.navRecent(MENU_ICON),
-                    sc(KeyCode.O, KeyCombination.SHIFT_DOWN), null, actions.onRecent(), false));
+            if (caps.recentTasks()) {
+                entries.add(new MenuEntry("最近任务", ToolIcons.navRecent(MENU_ICON),
+                        sc(KeyCode.O, KeyCombination.SHIFT_DOWN), null, actions.onRecent(), false));
+            }
             entries.add(new MenuEntry("电源", ToolIcons.svg(ToolIcons.POWER, MENU_ICON),
                     null, null, actions.onPower(), false));
         }

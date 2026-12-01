@@ -34,7 +34,7 @@ public record DeviceCaps(
         boolean text, TextLevel textLevel,
         boolean clipboardTo, boolean clipboardFrom,
         boolean record, boolean filePush, boolean installApp, boolean multiOpen, boolean displayPower,
-        boolean rotation
+        boolean rotation, boolean recentTasks
 ) {
 
     // ---- 枚举 ----
@@ -54,7 +54,8 @@ public record DeviceCaps(
                 true,  TextLevel.FULL,
                 true,  false,                    // clipboardFrom ✅，clipboardTo 未实现
                 false, false, false, false, false,
-                true                             // 旋转：hosScrcpy force-landscape/virtual 绑定投屏窗口
+                true,                            // 最近任务：KEY_2720 已实现
+true                             // 旋转：hosScrcpy force-landscape/virtual 绑定投屏窗口
         );
     }
 
@@ -70,7 +71,8 @@ public record DeviceCaps(
                 true,  TextLevel.FULL,
                 true,  true,
                 true,  true, true, true, true,
-                true                             // 旋转：scrcpy setRotation
+                true,                            // 最近任务：RECENT_TASKS 键
+true                             // 旋转：scrcpy setRotation
         );
     }
 
@@ -97,7 +99,8 @@ public record DeviceCaps(
                 true,  TextLevel.FULL,
                 false, false,
                 false, false, false, false, false,
-                false                            // 旋转：daemon 无 rotation op
+                false,                           // 最近任务：iOS 27 HID 底缘手势区过滤（实验定论无通道）
+false                            // 旋转：daemon 无 rotation op
         );
     }
 
@@ -121,7 +124,8 @@ public record DeviceCaps(
                 true,  TextLevel.MIXED,
                 false, false,
                 false, true, true, false, false,
-                false                            // 旋转：DeviceKit/WDA 无旋转通道
+                false,                           // 旋转：DeviceKit/WDA 无旋转通道
+                false                            // 最近任务：同左（静默不支持部分值）
         );
     }
 
@@ -137,7 +141,8 @@ public record DeviceCaps(
                 false, TextLevel.NONE,
                 false, false,
                 false, false, false, false, false,
-                false                            // 只读无任何注入
+                false,                           // 旋转：只读
+                false                            // 最近任务：只读
         );
     }
 }
