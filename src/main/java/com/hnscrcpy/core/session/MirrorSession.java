@@ -194,9 +194,6 @@ public final class MirrorSession implements AutoCloseable {
             var f = pump.latestFrame();
             if (f != null) {
                 boolean landscape = f.width() > f.height();
-                // mapper 的 display 基准=实际帧尺寸（编码输出≠逻辑 display 尺寸——
-                // 帧为唯一坐标真源，横竖屏映射统一正确）
-                mapper.setVideoSize(f.width(), f.height());
                 if (landscape != mapper.isHorizontal()) {
                     // 方向变化日志（旋转坐标错乱定位用：确认 mapper 与帧几何同步时机）
                     log.info("[{}] rotate geometry: video {}x{} -> {}", serial,

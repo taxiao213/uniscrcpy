@@ -614,6 +614,18 @@ public final class ScrcpyConnection implements DeviceConnection {
     }
 
     /**
+     * 关闭自适应降采样（与 iOS 一致）。**横屏/拉伸点击失效的根因修复**：
+     * 降采样使解码输出尺寸 ≠ 编码尺寸，而注入事件的 screenSize 必须 == server
+     * videoSize（编码尺寸），否则被 PositionMapper 丢弃。竖屏窗口够大时 fitOut
+     * 不降采样（输出==编码）故正常；横屏/缩小窗口触发降采样→尺寸不等→点击全失效。
+     * 关闭后输出恒==编码==server videoSize，横竖屏/任意拉伸坐标一致。
+     */
+    @Override
+    public boolean adaptiveHint() {
+        return false;
+    }
+
+    /**
      * 物理坐标 → 当前视频空间（纯函数，便于单测）：
      * 竖屏 x∈[0,pw] y∈[0,ph]；横屏（设备旋转 90°）物理坐标轴互换，
      * x∈[0,ph] y∈[0,pw] → 按当前视频宽高等比缩放。
@@ -691,10 +703,11 @@ public final class ScrcpyConnection implements DeviceConnection {
 
         private void tap(int action, int x, int y, int pressure, int buttons) {
             try {
-                // x,y 已是帧坐标系（CoordinateMapper 以帧尺寸为 display 基准），
-                // w/h=当前帧尺寸——server PositionMapper 直接按帧映射，无二次转换
+                // mapper 输出物理坐标 → toVideoCoords 转当前视频（编码）空间；
+                // w/h=videoW/H（编码尺寸，adaptiveHint=false 保证输出==编码==server videoSize）
+                int[] c = toVideoCoords(x, y);
                 writer().writeInjectTouch(action, AndroidKeycodes.POINTER_ID_GENERIC,
-                        x, y, videoW, videoH, pressure, AndroidKeycodes.BUTTON_PRIMARY, buttons);
+                        c[0], c[1], videoW, videoH, pressure, AndroidKeycodes.BUTTON_PRIMARY, buttons);
             } catch (IOException e) {
                 throw new RuntimeException("touch inject failed: " + e.getMessage(), e);
             }

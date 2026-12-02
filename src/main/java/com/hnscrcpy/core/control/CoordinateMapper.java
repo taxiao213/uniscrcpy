@@ -15,9 +15,6 @@ public final class CoordinateMapper {
     private final int deviceWidth;
     private final int deviceHeight;
     private volatile boolean horizontal;
-    /** 实际视频帧尺寸（帧=注入坐标系 source of truth）。未设置时回退物理互换。 */
-    private volatile int videoWidth;
-    private volatile int videoHeight;
 
     public CoordinateMapper(int deviceWidth, int deviceHeight) {
         this.deviceWidth = deviceWidth;
@@ -32,25 +29,12 @@ public final class CoordinateMapper {
         return horizontal;
     }
 
-    /**
-     * 设置实际视频帧尺寸（frameHook 每帧同步）。**必须使用帧实际尺寸**：
-     * 编码输出（如 1920x1080）≠ 逻辑 display 尺寸（2400x1080）——映射基准用
-     * 物理互换会导致横屏点击全错（用户实测 2026-12-02）。帧方向自描述，
-     * 同时更新 horizontal。
-     */
-    public void setVideoSize(int width, int height) {
-        this.videoWidth = width;
-        this.videoHeight = height;
-        this.horizontal = width > height;
-    }
-
     private int displayWidth() {
-        // 帧尺寸已知时 display=帧原样（帧自描述方向，无需横竖互换）
-        return videoWidth > 0 ? videoWidth : (horizontal ? deviceHeight : deviceWidth);
+        return horizontal ? deviceHeight : deviceWidth;
     }
 
     private int displayHeight() {
-        return videoHeight > 0 ? videoHeight : (horizontal ? deviceWidth : deviceHeight);
+        return horizontal ? deviceWidth : deviceHeight;
     }
 
     /** 视图内画面区域的缩放比与留边偏移。 */

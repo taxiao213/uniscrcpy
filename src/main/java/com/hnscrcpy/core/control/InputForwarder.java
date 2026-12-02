@@ -82,11 +82,11 @@ public final class InputForwarder {
     }
 
     private int[] map(MouseEvent e) {
-        // 帧几何自愈：最新帧尺寸与 mapper 不符时先校正（旋转后渲染停顿期 frameHook
-        // 不跑，mapper 停旧尺寸/方向——点击全错的根因）。帧=坐标唯一真源。
+        // 方向自愈：最新帧几何与 mapper 方向不符时先校正（旋转后渲染停顿期 frameHook
+        // 不跑，mapper 停旧方向——点击全错的根因）。帧方向=server 实际状态，可信。
         var g = geometrySupplier == null ? null : geometrySupplier.get();
-        if (g != null && g[0] > 0) {
-            mapper.setVideoSize(g[0], g[1]);
+        if (g != null && g[0] > 0 && (g[0] > g[1]) != mapper.isHorizontal()) {
+            mapper.setHorizontal(g[0] > g[1]);
         }
         return mapper.toDevice(e.getX(), e.getY(), viewWidth.getAsDouble(), viewHeight.getAsDouble());
     }
