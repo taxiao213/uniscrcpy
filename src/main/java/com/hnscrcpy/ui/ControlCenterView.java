@@ -1049,7 +1049,7 @@ public final class ControlCenterView {
     // ---- 投屏参数面板 ----
 
     private VBox paramsPanel() {
-        VBox p = panel("gear", "投屏参数", "新会话生效 · 双平台共用");
+        VBox p = panel("gear", "投屏参数", "新会话生效");
         p.getChildren().add(label("通用（Android / HarmonyOS）", "subhead"));
         resolutionBox.getItems().addAll("480p", "720p", "1080p", "原始");
         resolutionBox.getSelectionModel().select(2); // 默认 1080p
@@ -1075,10 +1075,21 @@ public final class ControlCenterView {
 
         p.getChildren().add(label("● Android 专属", "subhead"));
         p.getChildren().add(paramRow("连接通道", segOf("reverse")));
-        // 同设备多开从「Android 专属」移出到通用区（实际 Android+iOS 均支持多开；
-        // 鸿蒙为单实例——见下方通用区说明）
-        p.getChildren().add(label("● 通用（多平台）", "subhead"));
-        p.getChildren().add(paramRow("同设备多开", segOf("允许")));
+
+        p.getChildren().add(label("通用（Android / HarmonyOS / iOS）", "subhead"));
+        // 同设备多开：交互开关，读写 AppConfig，三平台统一生效
+        javafx.scene.control.ToggleButton multiOpenToggle = new javafx.scene.control.ToggleButton();
+        multiOpenToggle.getStyleClass().add("chip");
+        multiOpenToggle.setSelected(config.multiOpen());
+        multiOpenToggle.setText(multiOpenToggle.isSelected() ? "允许" : "禁止");
+        multiOpenToggle.setOnAction(e -> {
+            boolean on = multiOpenToggle.isSelected();
+            config.setMultiOpen(on);
+            multiOpenToggle.setText(on ? "允许" : "禁止");
+            config.save();
+            UiLog.info("同设备多开：" + (on ? "允许（点击已投屏设备开新窗口）" : "禁止（点击已投屏设备仅聚焦现有窗口）"));
+        });
+        p.getChildren().add(paramRow("同设备多开", multiOpenToggle));
 
         HBox saveRow = new HBox(8);
         Button save = ghostBtn("保存为默认配置", null, "");

@@ -311,15 +311,14 @@ public class App extends Application {
         String serial = device.serial();
         DeviceAdapter adapter = registry.adapterFor(platform);
 
-        // 鸿蒙设备侧 scrcpy 单例：已有窗口只聚焦，不开新会话
-        if (platform == Platform.HARMONY) {
+        // 同设备多开（三平台统一由用户开关决定）：关闭时已有窗口只聚焦，开启时分配新槽位
+        if (!config.multiOpen()) {
             MirrorWindow existing = findWindow(serial);
             if (existing != null) {
                 existing.requestFocus();
                 return;
             }
         }
-        // Android 多开：已有窗口时分配下一个槽位（#2/#3…）
         String slot = nextSlot(serial, platform);
         String windowKey = serial + slot;
 
@@ -334,10 +333,8 @@ public class App extends Application {
                 + (slot.isEmpty() ? "" : "（槽位 " + slot + "）"));
     }
 
+    /** 同设备多开槽位（三平台统一；multiOpen=false 时上层已聚焦返回，不会到这里开第二槽）。 */
     private String nextSlot(String serial, Platform platform) {
-        if (platform == Platform.HARMONY) {
-            return ""; // 鸿蒙单实例
-        }
         int n = 1;
         while (mirrorWindows.containsKey(serial + (n == 1 ? "" : "#" + n))) {
             n++;

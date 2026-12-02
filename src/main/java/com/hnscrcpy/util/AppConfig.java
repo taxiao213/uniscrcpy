@@ -31,6 +31,8 @@ public final class AppConfig {
     private int bitRateMbps = 30;
     private int fps = 60;
     private boolean noControl;
+    /** 同设备多开会话（三平台通用），默认开启。 */
+    private boolean multiOpen = true;
 
     private AppConfig(Path file) {
         this.file = file;
@@ -55,6 +57,7 @@ public final class AppConfig {
             cfg.bitRateMbps = parseInt(p.getProperty("bitRateMbps"), 30);
             cfg.fps = parseInt(p.getProperty("fps"), 60);
             cfg.noControl = Boolean.parseBoolean(p.getProperty("noControl", "false"));
+            cfg.multiOpen = Boolean.parseBoolean(p.getProperty("multiOpen", "true"));
         } catch (IOException e) {
             log.warn("load config failed, using defaults: {}", e.toString());
         }
@@ -77,6 +80,7 @@ public final class AppConfig {
         p.setProperty("bitRateMbps", String.valueOf(bitRateMbps));
         p.setProperty("fps", String.valueOf(fps));
         p.setProperty("noControl", String.valueOf(noControl));
+        p.setProperty("multiOpen", String.valueOf(multiOpen));
         try {
             Files.createDirectories(file.getParent());
             try (OutputStream out = Files.newOutputStream(file)) {
@@ -133,5 +137,13 @@ public final class AppConfig {
 
     public void setNoControl(boolean v) {
         this.noControl = v;
+    }
+
+    public boolean multiOpen() {
+        return multiOpen;
+    }
+
+    public void setMultiOpen(boolean v) {
+        this.multiOpen = v;
     }
 }
