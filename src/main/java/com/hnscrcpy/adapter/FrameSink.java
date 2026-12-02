@@ -31,6 +31,12 @@ public interface FrameSink {
      */
     default void onH265Frame(byte[] data) {}
 
+    /**
+     * 设备旋转角度（0/90/180/270，顺时针）。iOS daemon screen_stream 始终发竖屏帧，
+     * 设备方向由 rotation 元数据表达——实现方据此旋转解码帧到有效方向。默认空实现。
+     */
+    default void onRotation(int degrees) {}
+
     void onStreamError(Throwable t);
 
     /** 流正常结束或被对端关闭。 */

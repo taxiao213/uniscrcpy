@@ -68,6 +68,8 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
     private volatile String codec = "h264";
     /** 当前解码器创建时使用的参数集（用于检测旋转/分辨率变化引起的参数集更新）。 */
     private byte[] decoderParams;
+    /** 设备旋转角度（iOS daemon rotation 元数据；0/90/180/270 顺时针）。 */
+    private volatile int rotation;
     private Thread pumpThread;
     private volatile boolean running;
     private volatile Consumer<Throwable> errorHandler = t -> { };
@@ -151,6 +153,54 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
         markSerial();
         codec = "h265";
         enqueue(data);
+    }
+
+    @Override
+    public void onRotation(int degrees) {
+        int d = ((degrees % 360) + 360) % 360;
+        if (d != rotation) {
+            log.info("[{}] device rotation {} -> {} (帧将旋转到有效方向)", serial, rotation, d);
+        }
+        rotation = d;
+    }
+
+    /**
+     * 按设备旋转角度旋转帧像素到有效方向（iOS daemon 始终发竖屏帧，方向由 rotation
+     * 元数据表达）。90/270 转置宽高，180 中心翻转。旋转后帧尺寸=有效方向，下游
+     * frameHook/窗口跟随/mapper/坐标全部复用横屏机制。
+     */
+    private VideoFrame rotateFrame(VideoFrame f, int deg) {
+        if (deg == 0 || f == null) {
+            return f;
+        }
+        int w = f.width(), h = f.height();
+        int[] src = new int[w * h];
+        f.pixels().get(src);
+        int[] dst = new int[w * h];
+        int nw, nh;
+        if (deg == 180) {
+            nw = w; nh = h;
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    dst[(h - 1 - y) * w + (w - 1 - x)] = src[y * w + x];
+                }
+            }
+        } else if (deg == 90) {
+            nw = h; nh = w;
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    dst[x * h + (h - 1 - y)] = src[y * w + x];
+                }
+            }
+        } else { // 270
+            nw = h; nh = w;
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    dst[(w - 1 - x) * h + y] = src[y * w + x];
+                }
+            }
+        }
+        return new VideoFrame(nw, nh, java.nio.IntBuffer.wrap(dst), f.ptsMicros(), f.sequence());
     }
 
     /** 入队（有界丢最旧），H.264/H.265 共用。 */
@@ -279,8 +329,9 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
                 VideoFrame f = tryDecodeH265(vcl);
                 if (f != null) {
                     decodedCount.incrementAndGet();
-                    latest.set(new VideoFrame(f.width(), f.height(), f.pixels(), f.ptsMicros(),
-                            sequence.incrementAndGet()));
+                    VideoFrame oriented = rotateFrame(f, rotation);
+                    latest.set(new VideoFrame(oriented.width(), oriented.height(), oriented.pixels(),
+                            oriented.ptsMicros(), sequence.incrementAndGet()));
                 }
             } else {
                 if (H264Decoder.isParameterSets(chunk)) {

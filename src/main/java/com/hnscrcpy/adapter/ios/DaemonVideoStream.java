@@ -131,7 +131,16 @@ public final class DaemonVideoStream implements StreamProvider {
                     // type=1 关键帧（VPS/SPS/PPS+IDR），type=2 P 帧——都是 HEVC Annex-B
                     case 1, 2 -> sink.onH265Frame(data);
                     case 0 -> log.debug("codec meta: {}", new String(data, StandardCharsets.UTF_8).trim());
-                    case 3 -> log.debug("rotation meta: {}", new String(data, StandardCharsets.UTF_8).trim());
+                    case 3 -> {
+                        String meta = new String(data, StandardCharsets.UTF_8).trim();
+                        log.debug("rotation meta: {}", meta);
+                        try {
+                            int deg = Integer.parseInt(meta.replaceAll("[^0-9]", ""));
+                            sink.onRotation(deg);
+                        } catch (NumberFormatException ignored) {
+                            // 非数字 rotation 忽略
+                        }
+                    }
                     default -> log.debug("frame type={} len={} (ignored)", type, len);
                 }
             }

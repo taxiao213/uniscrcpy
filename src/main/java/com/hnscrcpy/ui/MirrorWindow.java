@@ -498,20 +498,37 @@ public final class MirrorWindow {
         double availH = screen.getHeight() - 60;
         double chromeW = stage.getWidth() - content.getWidth();
         double chromeH = stage.getHeight() - content.getHeight();
-        double w = Math.min(stage.getWidth(), availW);
-        double maxWByH = (availH - chromeH) * r + chromeW;
-        w = Math.min(w, maxWByH);
+        boolean land = r > 1;
+        // 方向感知最小尺寸：横屏允许矮宽窗口（此前固定 minHeight=560 把横屏钳成竖屏形）
+        stage.setMinWidth(land ? 480 : 360);
+        stage.setMinHeight(land ? 300 : 560);
+        // 长边取当前窗口较大维（旋转时体量守恒），按方向铺到长边
+        double longSide = Math.max(stage.getWidth(), stage.getHeight());
+        double w, h;
+        if (land) {
+            w = Math.min(Math.max(longSide, 720), availW);
+            h = (w - chromeW) / r + chromeH;
+            if (h > availH) {
+                h = availH;
+                w = (h - chromeH) * r + chromeW;
+            }
+        } else {
+            h = Math.min(Math.max(longSide, 760), availH);
+            w = (h - chromeH) * r + chromeW;
+            if (w > availW) {
+                w = availW;
+                h = (w - chromeW) / r + chromeH;
+            }
+        }
         w = Math.max(w, stage.getMinWidth());
-        double h = (w - chromeW) / r + chromeH;
-        h = Math.min(h, availH);
         h = Math.max(h, stage.getMinHeight());
         stage.setWidth(w);
         stage.setHeight(h);
         // 旋转锚点同步为「比例匹配」尺寸
         rotateAnchorW = w;
         rotateAnchorH = h;
-        log.info("window fit to video ratio {}: {}x{}",
-                String.format("%.3f", r), Math.round(w), Math.round(h));
+        log.info("window fit to video ratio {}: {}x{} ({})",
+                String.format("%.3f", r), Math.round(w), Math.round(h), land ? "landscape" : "portrait");
     }
 
     /** 设备剪贴板推送 → 置宿主系统剪贴板（可直接 ⌘V 粘贴）。实现方线程调用，切 FX。 */
