@@ -674,8 +674,19 @@ public final class ScrcpyConnection implements DeviceConnection {
          * （官方 PositionMapper.map 实锤——此前发送物理尺寸导致旋转后所有触摸失效）。
          */
         private int[] toVideoCoords(int x, int y) {
+            // 旋转用系统级 settings 旋转（见 setRotationHorizontal）——注入与 display
+            // 旋转天然一致，无虚拟旋转的注入丢弃问题
             return ScrcpyConnection.toVideoCoords(x, y, videoLandscape,
                     videoW, videoH, physicalW, physicalH);
+        }
+
+        /** adb shell 执行（旋转 settings 写入等；失败仅日志——旋转失败不影响流）。 */
+        private void adbShell(String cmd) {
+            try {
+                adb.shell(serial, cmd, 10);
+            } catch (Exception e) {
+                log.warn("adb shell [{}] failed: {}", cmd, e.toString());
+            }
         }
 
         private void tap(int action, int x, int y, int pressure, int buttons) {
@@ -855,16 +866,17 @@ public final class ScrcpyConnection implements DeviceConnection {
 
         @Override
         public void setRotationHorizontal() {
-            try {
-                writer().writeEmpty(ScrcpyProtocol.TYPE_ROTATE_DEVICE);
-            } catch (IOException e) {
-                throw new RuntimeException("rotate failed: " + e.getMessage(), e);
-            }
+            // 系统级旋转（settings user_rotation）——**不采用 scrcpy TYPE_ROTATE_DEVICE
+            // 虚拟旋转**：探针实锤（RotateTouchProbe 差分）虚拟旋转状态下触摸注入被
+            // 系统/server 丢弃（NO_DIFF），且方向锁定也拦不住系统级旋转。
+            adbShell("settings put system accelerometer_rotation 0");
+            adbShell("settings put system user_rotation 1");
         }
 
         @Override
         public void setRotationVertical() {
-            setRotationHorizontal(); // ROTATE_DEVICE 为旋转 90° 翻转，语义一致
+            adbShell("settings put system accelerometer_rotation 0");
+            adbShell("settings put system user_rotation 0");
         }
 
         @Override
