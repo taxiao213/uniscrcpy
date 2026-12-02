@@ -224,6 +224,7 @@ final class IosDaemonSock {
      * TCP 顺序保证 daemon 按发送序执行，响应错位读取无害（仅用于防缓冲膨胀）。
      */
     private void readLoop() {
+        ByteBuffer buf = ByteBuffer.allocate(8192);   // 复用，免每轮分配致 GC
         while (running) {
             SocketChannel ch = channel;
             if (ch == null || !ch.isOpen()) {
@@ -238,7 +239,7 @@ final class IosDaemonSock {
                 // 阻塞模式读（响应由本线程独占消费）；此前每次循环切非阻塞模式会与
                 // 写线程的 blocking write 竞争（写退化忙等、延迟抖动）
                 ch.configureBlocking(true);
-                ByteBuffer buf = ByteBuffer.allocate(4096);
+                buf.clear();
                 int n = ch.read(buf);       // 阻塞等 daemon 响应
                 if (n < 0) {
                     disconnectQuietly();    // daemon 关连接 → 写线程下次重连

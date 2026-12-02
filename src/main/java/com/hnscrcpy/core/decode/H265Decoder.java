@@ -97,7 +97,9 @@ public final class H265Decoder implements AutoCloseable {
             throw new IllegalStateException("ffmpeg 中未找到 H.265/HEVC 解码器");
         }
         ctx = avcodec_alloc_context3(codec);
-        ctx.thread_count(4);
+        // thread_count=1：帧级多线程会缓冲 3-4 帧才吐首帧（首帧延迟/静止画面卡顿根因）。
+        // 投屏要低延迟，单线程解码首帧即出（iOS HEVC 软解压力小，用户实测 2026-12-02）。
+        ctx.thread_count(1);
         if (annexBParams != null && annexBParams.length > 0) {
             // FFmpeg 要求 extradata 尾部带 AV_INPUT_BUFFER_PADDING_SIZE(64) 个零字节；
             // 必须用 av_mallocz 分配（avcodec_free_context 会对 extradata 调 av_free）
