@@ -169,25 +169,14 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
      * 元数据表达）。90/270 转置宽高，180 中心翻转。旋转后帧尺寸=有效方向，下游
      * frameHook/窗口跟随/mapper/坐标全部复用横屏机制。
      */
-    /** 旋转输出环形缓冲（复用，避免每帧分配 w*h int[]——横屏每帧 ~12MB 致 GC 卡顿）。 */
-    private static final int ROT_RING = 4;
-    private int[][] rotRing;
-    private int rotRingIdx;
-    private int rotRingSize;
-
     private VideoFrame rotateFrame(VideoFrame f, int deg) {
         if (deg == 0 || f == null) {
             return f;
         }
         int w = f.width(), h = f.height();
-        int n = w * h;
-        if (rotRing == null || rotRingSize != n) {
-            rotRing = new int[ROT_RING][n];
-            rotRingSize = n;
-            rotRingIdx = 0;
-        }
-        int[] dst = rotRing[rotRingIdx];
-        rotRingIdx = (rotRingIdx + 1) % ROT_RING;
+        // 每帧新分配 dst（不可环形复用：FrameRenderer 在 FX 线程异步拷贝 frame.pixels()，
+        // 复用缓冲会在拷贝未完成时被泵线程覆盖→花屏，用户实测 2026-12-02）。
+        int[] dst = new int[w * h];
         java.nio.IntBuffer src = f.pixels();   // 直读索引，免 src[] 拷贝
         int nw, nh;
         if (deg == 180) {

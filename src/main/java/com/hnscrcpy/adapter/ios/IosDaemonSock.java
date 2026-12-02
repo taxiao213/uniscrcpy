@@ -236,67 +236,56 @@ final class IosDaemonSock {
                 continue;
             }
             try {
-                // 阻塞模式读（响应由本线程独占消费）；此前每次循环切非阻塞模式会与
-                // 写线程的 blocking write 竞争（写退化忙等、延迟抖动）
-                ch.configureBlocking(true);
+                // 非阻塞读（channel 恒非阻塞，与 fire-and-forget 写一致）；无数据短睡避免忙等
                 buf.clear();
-                int n = ch.read(buf);       // 阻塞等 daemon 响应
+                int n = ch.read(buf);
                 if (n < 0) {
                     disconnectQuietly();    // daemon 关连接 → 写线程下次重连
+                } else if (n == 0) {
+                    Thread.sleep(5);
                 }
                 // 读到即丢弃（响应内容只防缓冲膨胀，不参与控制逻辑）
             } catch (Exception e) {
-                disconnectQuietly();        // close 会使阻塞 read 抛异常 → 退出/重连
+                disconnectQuietly();        // close 会使 read 抛异常 → 退出/重连
             }
         }
     }
 
     /** 只写不读（响应由 readLoop 消费）；writeLock 与直发互斥防 JSON 行交错。 */
     private void dispatch(String op) {
-        synchronized (writeLock) {
-            for (int attempt = 0; attempt < 2; attempt++) {
-                try {
-                    ensureConnected();
-                    ByteBuffer buf = StandardCharsets.UTF_8.encode(op + "\n");
-                    while (buf.hasRemaining()) {
-                        if (channel.write(buf) < 0) {
-                            throw new IOException("write EOF");
-                        }
-                    }
-                    return;
-                } catch (Exception e) {
-                    disconnectQuietly();
-                    if (attempt == 1) {
-                        log.debug("ctl.sock dispatch failed, dropped: {} ({})", op, e.toString());
-                    }
-                }
-            }
-        }
+        writeFireAndForget(op);
     }
 
     /**
-     * 控制类单发 op 直写（绕过队列——用户定稿 2026-12-01：后退/音量等立即执行，
-     * 不排队）。调用线程同步写（μs 级，不等 daemon 处理）；与队列写 writeLock 互斥。
-     * 触摸手势序列仍走 enqueue（合并+时序必要，直发会阻塞拖拽线程）。
+     * 控制类单发 op 直写（后退/音量等立即执行）。与触摸共用非阻塞 fire-and-forget 写。
      */
     void sendDirect(String opLine) {
+        writeFireAndForget(opLine);
+    }
+
+    /**
+     * 非阻塞 fire-and-forget 写：缓冲满（write 返回 0）立即丢弃该 op，绝不阻塞发送线程。
+     * 用户定稿 2026-12-02：控制只管发、不排队等待。daemon 忙于视频致 socket 缓冲满时，
+     * 丢弃过载 op（触摸 move 可丢；按钮 op 极小通常一次写完）而非卡死数秒。
+     */
+    private void writeFireAndForget(String op) {
         synchronized (writeLock) {
-            for (int attempt = 0; attempt < 2; attempt++) {
-                try {
-                    ensureConnected();
-                    ByteBuffer buf = StandardCharsets.UTF_8.encode(opLine + "\n");
-                    while (buf.hasRemaining()) {
-                        if (channel.write(buf) < 0) {
-                            throw new IOException("write EOF");
-                        }
+            try {
+                ensureConnected();
+                ByteBuffer buf = StandardCharsets.UTF_8.encode(op + "\n");
+                while (buf.hasRemaining()) {
+                    int n = channel.write(buf);
+                    if (n < 0) {
+                        throw new IOException("write EOF");
                     }
-                    return;
-                } catch (Exception e) {
-                    disconnectQuietly();
-                    if (attempt == 1) {
-                        log.debug("sendDirect failed, dropped: {} ({})", opLine, e.toString());
+                    if (n == 0) {
+                        log.debug("ctl.sock 缓冲满，丢弃 op: {}", op);
+                        return;   // fire-and-forget：不阻塞等待
                     }
                 }
+            } catch (Exception e) {
+                disconnectQuietly();
+                log.debug("ctl.sock write failed, dropped: {} ({})", op, e.toString());
             }
         }
     }
@@ -307,43 +296,9 @@ final class IosDaemonSock {
         }
         channel = SocketChannel.open(StandardProtocolFamily.UNIX);
         channel.connect(UnixDomainSocketAddress.of(Path.of(sockPath)));
-    }
-
-    /** 读一行（'\n' 结束）；超时返回空串（响应丢失不影响下一条）。 */
-    private String readLine(long timeoutMs) throws IOException {
-        ByteBuffer one = ByteBuffer.allocate(1);
-        StringBuilder sb = new StringBuilder(96);
-        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        // 非阻塞：写缓冲满时立即返回 0（fire-and-forget 丢弃），绝不阻塞发送线程数秒
+        // （此前阻塞 write 在 daemon 忙于视频、socket 缓冲满时卡死控制——用户实测延迟数秒）
         channel.configureBlocking(false);
-        try {
-            while (System.nanoTime() < deadline) {
-                one.clear().limit(1);
-                int n = channel.read(one);
-                if (n < 0) {
-                    throw new IOException("read EOF");
-                }
-                if (n == 0) {
-                    if (sb.length() > 0) {
-                        break; // 已有部分数据且暂无新数据 → 视为一行
-                    }
-                    try {
-                        Thread.sleep(5);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                    continue;
-                }
-                byte b = one.get(0);
-                if (b == '\n') {
-                    break;
-                }
-                sb.append((char) (b & 0xFF));
-            }
-        } finally {
-            channel.configureBlocking(true);
-        }
-        return sb.toString();
     }
 
     private void disconnectQuietly() {
