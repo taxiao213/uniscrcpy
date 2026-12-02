@@ -136,7 +136,7 @@ public final class MirrorWindow {
         toolbarHolder.setMaxWidth(64);
 
         // 画面卡片与工具条卡片之间留出间隙：两个独立悬浮框的观感
-        HBox content = new HBox(screenHolder, toolbarHolder);
+        HBox content = this.content = new HBox(screenHolder, toolbarHolder);
         content.setAlignment(Pos.CENTER);
         content.setSpacing(18);
         HBox.setHgrow(screenHolder, Priority.ALWAYS);
@@ -215,6 +215,22 @@ public final class MirrorWindow {
             Runnable r = videoOkSink;
             if (r != null) {
                 javafx.application.Platform.runLater(r);
+            }
+        });
+        // 几何驱动（帧比例变化去重回调）：videoRatio 更新 + 首次窗口贴合 + 旋转/转向
+        // 时窗口跟随（几何方向与窗口方向不一致才交换——设备方向锁定未转时几何不变，
+        // 窗口/映射都不动，点击不受影响）
+        s.onVideoGeometry(g -> {
+            videoRatio = (double) g[0] / g[1];
+            if (windowClosed) {
+                return;
+            }
+            boolean frameLandscape = g[0] > g[1];
+            boolean needFit = !windowFitApplied || frameLandscape != windowLandscape;
+            if (needFit) {
+                windowLandscape = frameLandscape;
+                windowFitApplied = true;
+                javafx.application.Platform.runLater(this::fitWindowToRatio);
             }
         });
         try {
@@ -389,6 +405,17 @@ public final class MirrorWindow {
         }
     }
 
+    /** 旋转请求时间戳：用于检测「设备方向锁定，旋转未生效」（3s 内几何无变化则提示）。 */
+    private volatile long rotateRequestAt;
+    /** 旋转期望方向（请求后等待帧几何确认；确认前窗口/映射都不动）。 */
+    private volatile boolean rotateExpectLandscape;
+    /** 画面宽高比（w/h，帧几何驱动）：窗口贴合与旋转跟随用。 */
+    private volatile double videoRatio = -1;
+    /** 首帧后窗口贴合画面比例只做一次（用户自由拖拽不被抢窗口）。 */
+    private volatile boolean windowFitApplied;
+    /** 中央内容区（画面+工具条），窗口贴合的 chrome 换算基准。 */
+    private HBox content;
+
     private void onRotate() {
         MirrorSession s = session;
         if (s == null) {
@@ -396,25 +423,41 @@ public final class MirrorWindow {
             return;
         }
         MirrorSession sessionRef = s;
+        // 只发旋转请求——**不乐观切换 mapper、不立即交换窗口**（用户实测 2026-12-02：
+        // 设备方向锁定时实际未旋转，乐观切换导致点击全错）。
+        // mapper 方向由帧驱动（frameHook+点击自愈）；窗口跟随由 onVideoGeometry
+        // （帧几何与窗口方向不一致时才交换——设备真转了窗口才跟随）。
+        boolean expect = !windowLandscape;
+        rotateExpectLandscape = expect;
+        rotateRequestAt = System.currentTimeMillis();
+        boolean target = sessionRef.mapper().isHorizontal();
         run(() -> {
-            if (sessionRef.mapper().isHorizontal()) {
+            if (target) {
                 sessionRef.controller().setRotationVertical();
-                sessionRef.mapper().setHorizontal(false);
             } else {
                 sessionRef.controller().setRotationHorizontal();
-                sessionRef.mapper().setHorizontal(true);
             }
         });
-        // 窗口跟随旋转：以锚点尺寸做绝对交换（短边受 stage 最小尺寸与屏幕可视区钳制），
-        // 画面由 ImageView letterbox 适配，窗口形状永不回写锚点 → 无累积漂移。
-        javafx.application.Platform.runLater(() -> {
-            windowLandscape = !windowLandscape;
-            var screen = javafx.stage.Screen.getPrimary().getVisualBounds();
-            double[] t = targetSize(windowLandscape, rotateAnchorW, rotateAnchorH,
-                    stage.getMinWidth(), stage.getMinHeight(),
-                    screen.getWidth(), screen.getHeight());
-            stage.setWidth(t[0]);
-            stage.setHeight(t[1]);
+        statusBar.setText("旋转请求已发送…");
+        // 3s 后检查帧几何是否跟随：未跟随 = 设备方向锁定（旋转未生效，画面与点击均不受影响）
+        run(() -> {
+            try {
+                Thread.sleep(3000);
+            } catch (InterruptedException e) {
+                return;
+            }
+            javafx.application.Platform.runLater(() -> {
+                if (windowClosed || videoRatio <= 0) {
+                    return;
+                }
+                boolean nowLandscape = videoRatio > 1;
+                if (rotateExpectLandscape != nowLandscape) {
+                    statusBar.setText("设备方向锁定中，旋转未生效（画面保持原方向）");
+                    com.hnscrcpy.ui.UiLog.info("[" + device.serial() + "] 旋转未生效（设备方向锁定）");
+                } else {
+                    statusBar.setText("已旋转");
+                }
+            });
         });
     }
 
@@ -439,6 +482,33 @@ public final class MirrorWindow {
             h = Math.min(h, maxH);
         }
         return new double[]{w, h};
+    }
+
+    /** 窗口贴合画面比例（几何驱动调用：首次/旋转跟随）：宽取当前与屏幕/比例上限的较小者。 */
+    private void fitWindowToRatio() {
+        double r = videoRatio;
+        if (r <= 0 || windowClosed || content == null) {
+            return;
+        }
+        var screen = javafx.stage.Screen.getPrimary().getVisualBounds();
+        double availW = screen.getWidth() - 60;
+        double availH = screen.getHeight() - 60;
+        double chromeW = stage.getWidth() - content.getWidth();
+        double chromeH = stage.getHeight() - content.getHeight();
+        double w = Math.min(stage.getWidth(), availW);
+        double maxWByH = (availH - chromeH) * r + chromeW;
+        w = Math.min(w, maxWByH);
+        w = Math.max(w, stage.getMinWidth());
+        double h = (w - chromeW) / r + chromeH;
+        h = Math.min(h, availH);
+        h = Math.max(h, stage.getMinHeight());
+        stage.setWidth(w);
+        stage.setHeight(h);
+        // 旋转锚点同步为「比例匹配」尺寸
+        rotateAnchorW = w;
+        rotateAnchorH = h;
+        log.info("window fit to video ratio {}: {}x{}",
+                String.format("%.3f", r), Math.round(w), Math.round(h));
     }
 
     /** 设备剪贴板推送 → 置宿主系统剪贴板（可直接 ⌘V 粘贴）。实现方线程调用，切 FX。 */
