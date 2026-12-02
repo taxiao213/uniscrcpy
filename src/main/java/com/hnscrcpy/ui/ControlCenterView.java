@@ -1032,12 +1032,11 @@ public final class ControlCenterView {
             t.start();
         });
 
-        p.getChildren().add(new TextFlow(
-                text("按所选平台连接：Android 走 ", "panel-hint-t"),
-                text("adb connect", "panel-hint-b"),
-                text("，鸿蒙走 ", "panel-hint-t"),
-                text("hdc tconn", "panel-hint-b"),
-                text("（不自动猜测）。连接成功即出现在对应分组；不再使用时在设备卡片上点「断开」，地址自动记忆。", "panel-hint-t")));
+        Label wirelessNote = new Label("按所选平台连接：连接成功即出现在对应分组；不再使用时在设备卡片上点「断开」，地址自动记忆。");
+        wirelessNote.setWrapText(true);
+        wirelessNote.getStyleClass().add("panel-hint");
+        wirelessNote.setMaxWidth(Double.MAX_VALUE);
+        p.getChildren().add(wirelessNote);
         return p;
     }
 
@@ -1072,15 +1071,14 @@ public final class ControlCenterView {
         fpsBox.setMinWidth(120);
         fpsBox.setMaxWidth(120);
         p.getChildren().add(paramRow("帧率上限", fpsBox));
-        p.getChildren().add(paramRow("解码器", segOf("自动")));
+        // 解码器行删除：软/硬解切换未实现（占位），不误导用户
 
         p.getChildren().add(label("● Android 专属", "subhead"));
         p.getChildren().add(paramRow("连接通道", segOf("reverse")));
+        // 同设备多开从「Android 专属」移出到通用区（实际 Android+iOS 均支持多开；
+        // 鸿蒙为单实例——见下方通用区说明）
+        p.getChildren().add(label("● 通用（多平台）", "subhead"));
         p.getChildren().add(paramRow("同设备多开", segOf("允许")));
-
-        p.getChildren().add(label("● HarmonyOS 专属", "subhead"));
-        p.getChildren().add(paramRow("ASCII 打字快通道", segOf("开")));
-        p.getChildren().add(paramRow("键码表", label("内置 · 真机标定", "tag")));
 
         HBox saveRow = new HBox(8);
         Button save = ghostBtn("保存为默认配置", null, "");
@@ -1195,7 +1193,7 @@ public final class ControlCenterView {
             }
         }
         batchHint.setText(targets.isEmpty()
-                ? "勾选设备后批量下发。未投屏设备全功能支持（鸿蒙按键经 OHOS uinput 键码直连）。"
+                ? "勾选设备后批量下发。未投屏设备全功能支持。"
                 : "作用于勾选的 " + targets.size() + " 台设备（投屏会话 " + sessionsInTargets
                         + " · 直连 " + (targets.size() - sessionsInTargets) + "）。");
         // 每个按钮按目标能力独立置灰/备注：未投屏鸿蒙仅支持 返回/主页/截图
