@@ -439,8 +439,9 @@ public final class MirrorWindow {
             }
         });
         statusBar.setText("旋转请求已发送…");
-        // 3s 后检查帧几何是否跟随：未跟随 = 设备方向锁定（旋转未生效，画面与点击均不受影响）
-        run(() -> {
+        // 3s 后检查帧几何是否跟随：未跟随 = 设备方向锁定（旋转未生效，画面与点击均不受影响）。
+        // 独立线程检查——不占 controlExecutor（单线程池，sleep 会阻塞后续所有控制 op）
+        Thread checker = new Thread(() -> {
             try {
                 Thread.sleep(3000);
             } catch (InterruptedException e) {
@@ -458,7 +459,9 @@ public final class MirrorWindow {
                     statusBar.setText("已旋转");
                 }
             });
-        });
+        }, "rotate-check");
+        checker.setDaemon(true);
+        checker.start();
     }
 
     /**
