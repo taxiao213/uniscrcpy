@@ -262,7 +262,15 @@ final class IosConnection implements DeviceConnection {
     @Override
     public int[] screenSize() {
         caps();
-        return screenSize;
+        // 归一化为竖屏基准 {短边, 长边}：CoordinateMapper 的 setHorizontal 互换假设
+        // 「竖屏基准」。daemon status 返回的是当前方向（横屏 896x414），若直接用作
+        // mapper 基准，横屏探测时 setHorizontal(true) 会二次互换→坐标错乱。归一化后
+        // 横竖屏均由 frameHook 的 horizontal 驱动互换，坐标一致（用户实测 2026-12-02）。
+        if (screenSize == null || screenSize[0] <= 0 || screenSize[1] <= 0) {
+            return screenSize;
+        }
+        return new int[]{Math.min(screenSize[0], screenSize[1]),
+                Math.max(screenSize[0], screenSize[1])};
     }
 
     /** 真实显示区像素（logical ×2 @2x）：daemon screen_stream 编码 16 对齐帧

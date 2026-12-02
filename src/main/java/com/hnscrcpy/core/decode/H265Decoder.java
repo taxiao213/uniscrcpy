@@ -323,14 +323,19 @@ public final class H265Decoder implements AutoCloseable {
     private VideoFrame convert(AVFrame f, int maxOutW, int maxOutH) {
         int w = f.width();
         int h = f.height();
-        // 真实显示区裁切（用户定稿 2026-12-01：daemon 流 832x1808 大于 iPhone 显示区
-        // 828x1792——右 4px/底 16px 为 16 对齐填充边，壁纸深色页可见灰色边条）。
-        // sws 源宽=裁后宽（每行只读前 w 像素，右侧对齐区不参与）、行数=裁后高。
-        if (displayW > 0 && displayW < w) {
-            w = displayW;
+        // 真实显示区裁切：去掉 16 对齐填充灰边（竖屏 raw 832x1808 → 内容 828x1792）。
+        // **裁切目标须随帧方向自适应**：displayW/H 以竖屏内容传入（828x1792），横屏帧
+        // （raw 1792x832）须交换为 1792x828 再裁——否则硬编码竖屏裁切把横屏宽帧 chop
+        // 成方形（832x828），投屏不跟随旋转（用户实测 2026-12-02 iOS 横屏错乱根因）。
+        int dw = displayW, dh = displayH;
+        if (dw > 0 && dh > 0 && (w > h) != (dw > dh)) {
+            int t = dw; dw = dh; dh = t;
         }
-        if (displayH > 0 && displayH < h) {
-            h = displayH;
+        if (dw > 0 && dw < w) {
+            w = dw;
+        }
+        if (dh > 0 && dh < h) {
+            h = dh;
         }
         int[] out = H264Decoder.fitOut(w, h, maxOutW, maxOutH);
         ensureScaler(w, h, f.format(), out[0], out[1]);

@@ -425,8 +425,8 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
                     break;
                 }
                 sb.append((char) (b & 0xFF));
-                if (sb.length() > 65536) {
-                    break; // 防御：异常响应保护
+                if (sb.length() > 4_000_000) {
+                    break; // 防御上限：须容纳 screenshot 的大 base64（65536 会截断致解析失败）
                 }
             }
             return sb.toString();
