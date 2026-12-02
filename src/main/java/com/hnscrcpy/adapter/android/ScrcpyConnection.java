@@ -691,9 +691,10 @@ public final class ScrcpyConnection implements DeviceConnection {
 
         private void tap(int action, int x, int y, int pressure, int buttons) {
             try {
-                int[] c = toVideoCoords(x, y);
+                // x,y 已是帧坐标系（CoordinateMapper 以帧尺寸为 display 基准），
+                // w/h=当前帧尺寸——server PositionMapper 直接按帧映射，无二次转换
                 writer().writeInjectTouch(action, AndroidKeycodes.POINTER_ID_GENERIC,
-                        c[0], c[1], videoW, videoH, pressure, AndroidKeycodes.BUTTON_PRIMARY, buttons);
+                        x, y, videoW, videoH, pressure, AndroidKeycodes.BUTTON_PRIMARY, buttons);
             } catch (IOException e) {
                 throw new RuntimeException("touch inject failed: " + e.getMessage(), e);
             }
