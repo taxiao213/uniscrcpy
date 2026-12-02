@@ -782,7 +782,9 @@ public final class ControlCenterView {
     private DeviceCaps capsFor(DeviceInfo d) {
         return switch (d.platform()) {
             case ANDROID -> DeviceCaps.android(d.sdkInt());
-            case IOS -> DeviceCaps.iosViewOnly();
+            // iOS 卡片能力：用 iosNativeControl（multiOpen=true）→ 去掉「同设备单会话」标签、
+            // live 时与 Android 一样出现「再开一窗」；实际多开会话数受 AppConfig.multiOpen 开关约束
+            case IOS -> DeviceCaps.iosNativeControl();
             default -> DeviceCaps.harmony();
         };
     }
