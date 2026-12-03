@@ -118,7 +118,12 @@ public final class IosDeviceEnumerator implements DeviceEnumerator {
 
     private void pollSafely() {
         try {
-            List<DeviceInfo> usbDevices = ipcBin != null ? pollUsb() : List.of();
+            // USB 发现主通道：daemon IPC（list_devices+status，UDS/TCP 同协议，跨平台）；
+            // daemon 不可用时降级回 CLI status（旧路径，仅 mac/Linux 有二进制时）
+            List<DeviceInfo> usbDevices = pollUsbViaDaemon();
+            if (usbDevices == null) {
+                usbDevices = ipcBin != null ? pollUsb() : List.of();
+            }
             List<DeviceInfo> airPlayDevices = manager.connectedSenders().stream()
                     .map(remote -> new DeviceInfo(remote, "iPhone (AirPlay)", "",
                             Platform.IOS, "device", 0))
@@ -145,7 +150,100 @@ public final class IosDeviceEnumerator implements DeviceEnumerator {
         }
     }
 
-    /** 跑 iphone-control status 解析 USB CoreDevice 设备列表。 */
+    /**
+     * 主通道：直连 daemon IPC（{@code {"op":"list_devices"}} 拿设备行，
+     * {@code {"op":"status"}} 拿控制方式）。传输经 IpcHttpControl.ctlSockSend
+     * （macOS/Linux=ctl.sock，Windows=回环 TCP，协议一致）。
+     *
+     * @return 设备列表（可为空=daemon 在线但没设备）；{@code null}=daemon 不可达，调用方降级 CLI
+     */
+    private List<DeviceInfo> pollUsbViaDaemon() {
+        try {
+            String listResp = IpcHttpControl.ctlSockSend("{\"op\":\"list_devices\"}");
+            String listText = extractJsonText(listResp);
+            if (listText == null) {
+                return null; // 非法/错误响应：daemon 未起或 op 失败
+            }
+            String statusText = "";
+            try {
+                String s = extractJsonText(IpcHttpControl.ctlSockSend("{\"op\":\"status\"}"));
+                if (s != null) {
+                    statusText = s;
+                }
+            } catch (Exception ignored) {
+                // status 拿不到只影响 route 判定，设备列表照常
+            }
+            List<DeviceInfo> devices = new ArrayList<>();
+            for (String line : listText.split("\\R")) {
+                Matcher um = UDID_PATTERN.matcher(line);
+                if (!um.find()) {
+                    continue;
+                }
+                String udid = um.group();
+                String model = "iPhone";
+                String version = "";
+                Matcher mm = MODEL_PATTERN.matcher(line);
+                if (mm.find()) {
+                    model = mm.group(1);
+                    version = mm.group(2);
+                }
+                devices.add(new DeviceInfo(udid, model + " (USB)", version,
+                        Platform.IOS, detectRoute(statusText, udid), 0));
+            }
+            return devices;
+        } catch (Exception e) {
+            log.debug("daemon IPC 发现不可用，降级 CLI: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 从 daemon 行 JSON 响应里提取 {@code "text"} 字段（处理换行、引号、unicode 等转义；
+     * 顶层 kind 非 text 或无该字段返回 null）。项目无 JSON 库，逐字符扫描。
+     */
+    static String extractJsonText(String json) {
+        if (json == null) {
+            return null;
+        }
+        int i = json.indexOf("\"text\":\"");
+        if (i < 0) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int p = i + 8; p < json.length(); p++) {
+            char c = json.charAt(p);
+            if (c == '"') {
+                break;
+            }
+            if (c == '\\' && p + 1 < json.length()) {
+                char n = json.charAt(++p);
+                switch (n) {
+                    case 'n' -> sb.append('\n');
+                    case 'r' -> sb.append('\r');
+                    case 't' -> sb.append('\t');
+                    case '"' -> sb.append('"');
+                    case '\\' -> sb.append('\\');
+                    case '/' -> sb.append('/');
+                    case 'u' -> {
+                        if (p + 4 < json.length()) {
+                            try {
+                                sb.append((char) Integer.parseInt(json.substring(p + 1, p + 5), 16));
+                                p += 4;
+                            } catch (NumberFormatException ignored) {
+                                // 坏转义：跳过
+                            }
+                        }
+                    }
+                    default -> sb.append(n);
+                }
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 跑 iphone-control status 解析 USB CoreDevice 设备列表（CLI 降级通道）。 */
     private List<DeviceInfo> pollUsb() {
         ProcessRunner.Result r = ProcessRunner.run(
                 java.util.List.of(ipcBin, "status"), 4, TimeUnit.SECONDS);
