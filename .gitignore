@@ -27,6 +27,9 @@ QtScrcpy-4.2.1/
 QtScrcpy-4.2.1.zip
 iphone-control-0.3.4/
 iphone-control-0.3.4.zip
+# GPL-3 参考源码（仅阅读/探针，严禁入库）
+pymobiledevice3-*/
+pymobiledevice3-*.zip
 /功能需求.txt
 /pairing.c
 
