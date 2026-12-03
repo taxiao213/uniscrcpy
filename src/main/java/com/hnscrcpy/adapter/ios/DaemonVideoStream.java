@@ -6,8 +6,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.net.StandardProtocolFamily;
-import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
@@ -41,27 +39,24 @@ public final class DaemonVideoStream implements StreamProvider {
 
     private static final Logger log = LoggerFactory.getLogger(DaemonVideoStream.class);
 
-    /** daemon ctl.sock 默认路径（与 IpcHttpControl.SOCK_PATH 一致）。 */
-    static final String DEFAULT_SOCK =
-            System.getenv("XDG_RUNTIME_DIR") != null
-                    ? System.getenv("XDG_RUNTIME_DIR") + "/iphone-control/ctl.sock"
-                    : System.getProperty("user.home") + "/.local/share/iphone-control/ctl.sock";
+    /** daemon 控制接口默认端点（mac/Linux ctl.sock，Windows 回环 TCP，见 IpcEndpoint）。 */
+    static final String DEFAULT_ENDPOINT = IpcEndpoint.resolve();
 
     /** 设备序列号（日志 MDC 用）。 */
     private final String serial;
-    private final String sockPath;
+    private final String endpoint;
 
     private SocketChannel channel;
     private Thread readerThread;
     private volatile boolean running;
 
     public DaemonVideoStream(String serial) {
-        this(serial, DEFAULT_SOCK);
+        this(serial, DEFAULT_ENDPOINT);
     }
 
-    public DaemonVideoStream(String serial, String sockPath) {
+    public DaemonVideoStream(String serial, String endpoint) {
         this.serial = serial;
-        this.sockPath = sockPath;
+        this.endpoint = endpoint;
     }
 
     @Override
@@ -70,8 +65,7 @@ public final class DaemonVideoStream implements StreamProvider {
             return;
         }
         try {
-            channel = SocketChannel.open(StandardProtocolFamily.UNIX);
-            channel.connect(UnixDomainSocketAddress.of(Path.of(sockPath)));
+            channel = IpcEndpoint.open(endpoint);
             channel.write(StandardCharsets.UTF_8.encode("{\"op\":\"screen_stream\"}\n"));
         } catch (IOException e) {
             closeQuietly();

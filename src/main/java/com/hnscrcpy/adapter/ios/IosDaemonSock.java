@@ -4,12 +4,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.net.StandardProtocolFamily;
-import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.util.ArrayDeque;
 
 /**
@@ -46,7 +43,7 @@ final class IosDaemonSock {
     /** 写互斥：直发（控制单发 op）与 worker 队列写共用 channel，防 JSON 行交错。 */
     private final Object writeLock = new Object();
 
-    private final String sockPath;
+    private final String endpoint;
     private final Object lock = new Object();
     /** 队列元素：String=op JSON 行；Long=停顿毫秒（App Switcher 手势的"滑到中部停住"语义）。 */
     private final ArrayDeque<Object> queue = new ArrayDeque<>();
@@ -58,8 +55,8 @@ final class IosDaemonSock {
     /** 诊断计数：队列满时被丢弃的事件数。 */
     private long droppedOverflow;
 
-    IosDaemonSock(String sockPath) {
-        this.sockPath = sockPath;
+    IosDaemonSock(String endpoint) {
+        this.endpoint = endpoint;
     }
 
     /** 相邻 move 采样合并的距离阈值（pt）：小于此距离视为过密冗余。 */
@@ -294,8 +291,7 @@ final class IosDaemonSock {
         if (channel != null && channel.isOpen()) {
             return;
         }
-        channel = SocketChannel.open(StandardProtocolFamily.UNIX);
-        channel.connect(UnixDomainSocketAddress.of(Path.of(sockPath)));
+        channel = IpcEndpoint.open(endpoint);
         // 非阻塞：写缓冲满时立即返回 0（fire-and-forget 丢弃），绝不阻塞发送线程数秒
         // （此前阻塞 write 在 daemon 忙于视频、socket 缓冲满时卡死控制——用户实测延迟数秒）
         channel.configureBlocking(false);

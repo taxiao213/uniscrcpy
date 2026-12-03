@@ -7,16 +7,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.net.StandardProtocolFamily;
 import java.net.URI;
-import java.net.UnixDomainSocketAddress;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.concurrent.TimeUnit;
@@ -69,11 +66,8 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
     /** 触摸是否按下（touchMove 在未按下时到达则忽略）。 */
     private volatile boolean touching;
 
-    /** daemon ctl.sock 默认路径（XDG_RUNTIME_DIR/iphone-control/ctl.sock）。 */
-    private static final String SOCK_PATH =
-            System.getenv("XDG_RUNTIME_DIR") != null
-                    ? System.getenv("XDG_RUNTIME_DIR") + "/iphone-control/ctl.sock"
-                    : System.getProperty("user.home") + "/.local/share/iphone-control/ctl.sock";
+    /** daemon 控制接口端点（mac/Linux ctl.sock；Windows 回环 TCP——解析见 IpcEndpoint）。 */
+    private static final String ENDPOINT = IpcEndpoint.resolve();
 
     // ---- 构造 ----
 
@@ -84,8 +78,8 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
         this.token = token;
         this.viewerReady = (token != null) && probeReady(token);
         viewerInstanceReady = this.viewerReady;
-        // ctl.sock 探测：文件存在 + 试连一次
-        this.sockReady = new java.io.File(SOCK_PATH).canWrite() && testSock();
+        // 端点探测：UDS 查文件 / TCP 直接试连一次（IpcEndpoint.exists 对 TCP 恒真）
+        this.sockReady = IpcEndpoint.exists(ENDPOINT) && testSock();
         this.http = HttpClient.newBuilder()
                 .connectTimeout(REQ_TIMEOUT)
                 .build();
@@ -283,7 +277,7 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
      * @param action viewer 风格 action：tap / swipe / long_press / button / type
      */
     /** 持久 ctl.sock 控制连接（对齐 Android 直写模式：入队快返回，内部串行发送 + move 合并）。 */
-    private final IosDaemonSock daemonSock = new IosDaemonSock(SOCK_PATH);
+    private final IosDaemonSock daemonSock = new IosDaemonSock(ENDPOINT);
 
     /** 队列诊断快照（自测/日志观测积压用）。 */
     String stats() {
@@ -398,17 +392,16 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
 
     /** ctl.sock 是否可连（video() 路由用：sock 可用 → DaemonVideoStream 优先）。 */
     public static boolean sockAvailable() {
-        return java.nio.file.Files.exists(Path.of(SOCK_PATH)) && testSock();
+        return IpcEndpoint.exists(ENDPOINT) && testSock();
     }
 
     /**
      * daemon ctl.sock Unix socket 客户端（Java 原生 NIO，无进程开销）。
-     * JDK 16+ 支持 SocketChannel + StandardProtocolFamily.UNIX。
+     * 传输经 IpcEndpoint：mac/Linux 走 UDS，Windows 走回环 TCP（协议逐字节一致）。
      * 协议：每行一个 JSON 请求，daemon 回一行 JSON。
      */
     static String ctlSockSend(String jsonLine) throws Exception {
-        try (SocketChannel ch = SocketChannel.open(StandardProtocolFamily.UNIX)) {
-            ch.connect(UnixDomainSocketAddress.of(Path.of(SOCK_PATH)));
+        try (SocketChannel ch = IpcEndpoint.open(ENDPOINT)) {
             ch.write(StandardCharsets.UTF_8.encode(jsonLine.endsWith("\n") ? jsonLine : jsonLine + "\n"));
             // 读到行尾（daemon 每请求回一行 JSON）
             ByteBuffer one = ByteBuffer.allocate(1);
