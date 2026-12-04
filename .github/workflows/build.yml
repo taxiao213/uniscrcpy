@@ -46,61 +46,17 @@ jobs:
       - name: Install deb packaging tools (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y fakeroot binutils
-      - name: Install go-ios binaries (macOS runner)
-        if: runner.os == 'macOS'
+      # 构建资源（go-ios / iphone-control 各平台二进制）随仓库分发，CI 不再联网拉取
+      # （2026-12-05 定稿；来源/版本/哈希见 src/main/resources/iphone-control/PROVENANCE.md）
+      - name: Verify bundled binaries present
+        shell: bash
         run: |
-          curl -sL "https://github.com/danielpaulus/go-ios/releases/download/v1.3.2/go-ios-mac.zip" -o /tmp/go-ios.zip
-          unzip -o /tmp/go-ios.zip -d src/main/resources/go-ios/mac > /dev/null
-          chmod +x src/main/resources/go-ios/mac/ios
-          rm /tmp/go-ios.zip
-      - name: Install go-ios binaries (Linux runner)
-        if: runner.os == 'Linux'
-        run: |
-          curl -sL "https://github.com/danielpaulus/go-ios/releases/download/v1.3.2/go-ios-linux.zip" -o /tmp/go-ios.zip
-          unzip -o /tmp/go-ios.zip -d src/main/resources/go-ios/linux-64 > /dev/null
-          chmod +x src/main/resources/go-ios/linux-64/ios
-          rm /tmp/go-ios.zip
-      - name: Install go-ios binaries (Windows runner)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Invoke-WebRequest "https://github.com/danielpaulus/go-ios/releases/download/v1.3.2/go-ios-win.zip" -OutFile /tmp/go-ios.zip
-          Expand-Archive -Path /tmp/go-ios.zip -DestinationPath src/main/resources/go-ios/windows-x64 -Force
-          Remove-Item /tmp/go-ios.zip
-      # iphone-control v0.3.3 — iOS 27+ 原生零签名远控（CoreDevice + HID 注入）
-      # macOS tar.gz 内含通用二进制，Linux/windows 各自 tar.gz
-      - name: Install iphone-control (macOS arm64)
-        if: runner.os == 'macOS' && matrix.label == 'macOS-arm64'
-        run: |
-          curl -sL "https://github.com/Derrors/iphone-control/releases/download/v0.3.3/iphone-control-v0.3.3-macos-arm64.tar.gz" -o /tmp/ipc.tar.gz
-          mkdir -p src/main/resources/iphone-control/mac
-          tar -xzf /tmp/ipc.tar.gz -C src/main/resources/iphone-control/mac
-          chmod +x src/main/resources/iphone-control/mac/iphone-control
-          rm /tmp/ipc.tar.gz
-      - name: Install iphone-control (macOS x86_64)
-        if: runner.os == 'macOS' && matrix.label == 'macOS-x86_64'
-        run: |
-          curl -sL "https://github.com/Derrors/iphone-control/releases/download/v0.3.3/iphone-control-v0.3.3-macos-x86_64.tar.gz" -o /tmp/ipc.tar.gz
-          mkdir -p src/main/resources/iphone-control/mac
-          tar -xzf /tmp/ipc.tar.gz -C src/main/resources/iphone-control/mac
-          chmod +x src/main/resources/iphone-control/mac/iphone-control
-          rm /tmp/ipc.tar.gz
-      - name: Install iphone-control (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          curl -sL "https://github.com/Derrors/iphone-control/releases/download/v0.3.3/iphone-control-v0.3.3-linux-x86_64.tar.gz" -o /tmp/ipc.tar.gz
-          mkdir -p src/main/resources/iphone-control/linux-64
-          tar -xzf /tmp/ipc.tar.gz -C src/main/resources/iphone-control/linux-64
-          chmod +x src/main/resources/iphone-control/linux-64/iphone-control
-          rm /tmp/ipc.tar.gz
-      - name: Install iphone-control (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Invoke-WebRequest "https://github.com/Derrors/iphone-control/releases/download/v0.3.3/iphone-control-v0.3.3-windows-x86_64.tar.gz" -OutFile /tmp/ipc.tar.gz
-          New-Item -ItemType Directory -Force src/main/resources/iphone-control/windows-x64 | Out-Null
-          tar -xzf /tmp/ipc.tar.gz -C src/main/resources/iphone-control/windows-x64
-          Remove-Item /tmp/ipc.tar.gz
+          test -f src/main/resources/iphone-control/mac-arm64/iphone-control || { echo "missing ipc mac-arm64"; exit 1; }
+          test -f src/main/resources/iphone-control/mac-x64/iphone-control || { echo "missing ipc mac-x64"; exit 1; }
+          test -f src/main/resources/iphone-control/linux-64/iphone-control || { echo "missing ipc linux"; exit 1; }
+          test -f src/main/resources/iphone-control/windows-x64/iphone-control-wind.exe || { echo "missing wind"; exit 1; }
+          test -f src/main/resources/go-ios/mac/ios || { echo "missing go-ios mac"; exit 1; }
+          echo "ALL BUNDLED BINARIES PRESENT"
       - name: Package (macOS/Linux)
         if: runner.os != 'Windows'
         run: ./scripts/build-package.sh
@@ -142,14 +98,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # 发布说明惯例（2.0 起）：正文=annotated tag message。
-      # 本地保持 docs/RELEASE_NOTES_<tag>.md 为底稿（docs/ 不进仓库），
-      # 打 tag 时：git tag -a vX.Y.Z -F docs/RELEASE_NOTES_vX.Y.Z.md
-      - name: Resolve release notes (annotated tag message)
+      # 发布说明惯例：Release 正文优先取仓库内 docs/RELEASE_NOTES_<tag>.md
+      # （命名规则固定，白名单入库；出新版先写此文件再打 tag），文件缺失时
+      # 回退 annotated tag message
+      - name: Resolve release notes (docs/RELEASE_NOTES_<tag>.md → tag message fallback)
         run: |
-          TAG_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.sha')
-          gh api "repos/${GITHUB_REPOSITORY}/git/tags/${TAG_SHA}" --jq '.message' > notes.md \
-            || echo "Release ${GITHUB_REF_NAME}" > notes.md
+          NOTES="docs/RELEASE_NOTES_${GITHUB_REF_NAME}.md"
+          if [ -f "$NOTES" ]; then
+            cp "$NOTES" notes.md
+            echo "release notes from $NOTES"
+          else
+            TAG_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.sha')
+            gh api "repos/${GITHUB_REPOSITORY}/git/tags/${TAG_SHA}" --jq '.message' > notes.md \
+              || echo "Release ${GITHUB_REF_NAME}" > notes.md
+            echo "release notes from tag message (file missing)"
+          fi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/download-artifact@v4

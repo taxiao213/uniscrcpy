@@ -81,14 +81,10 @@ public final class IpcLocator {
                 3) 将 iphone-control 放置到 ~/.uniscrcpy/tools/iphone-control/<平台>/""");
     }
 
-    /** 资源目录（与 adb/go-ios 风格一致）：mac=universal，linux-64，windows-x64。 */
+    /** 资源目录：与 hdc/adb 完全对齐的架构目录约定（mac-arm64 / mac-x64 / linux-64 / windows-x64）。
+     *  2026-12-05 改版：此前 mac 单目录 + universal 二进制——现按架构分发 fork Release 对应资产。 */
     static String resourceDir() {
-        return switch (Platform.os()) {
-            case WINDOWS -> "windows-x64";
-            case MACOS   -> "mac";
-            case LINUX   -> "linux-64";
-            default -> throw new IllegalStateException("unsupported OS: " + System.getProperty("os.name"));
-        };
+        return Platform.platformDir();
     }
 
     static String binaryName() {

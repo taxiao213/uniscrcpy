@@ -6,7 +6,7 @@
 
     <groupId>com.uniscrcpy</groupId>
     <artifactId>uniscrcpy</artifactId>
-    <version>2.0.0</version>
+    <version>1.0.0</version>
     <packaging>jar</packaging>
 
     <name>uniscrcpy</name>
@@ -68,6 +68,7 @@
                             <exclude>go-ios/windows-x64/**</exclude>
                             <exclude>iphone-control/linux-64/**</exclude>
                             <exclude>iphone-control/windows-x64/**</exclude>
+                            <exclude>iphone-control/mac-x64/**</exclude>
                         </excludes>
                     </resource>
                     <resource>
@@ -101,6 +102,7 @@
                             <exclude>go-ios/windows-x64/**</exclude>
                             <exclude>iphone-control/linux-64/**</exclude>
                             <exclude>iphone-control/windows-x64/**</exclude>
+                            <exclude>iphone-control/mac-arm64/**</exclude>
                         </excludes>
                     </resource>
                     <resource>
@@ -132,7 +134,8 @@
                             <exclude>hdc/linux-64/**</exclude>
                             <exclude>go-ios/mac/**</exclude>
                             <exclude>go-ios/linux-64/**</exclude>
-                            <exclude>iphone-control/mac/**</exclude>
+                            <exclude>iphone-control/mac-arm64/**</exclude>
+                            <exclude>iphone-control/mac-x64/**</exclude>
                             <exclude>iphone-control/linux-64/**</exclude>
                         </excludes>
                     </resource>
@@ -165,7 +168,8 @@
                             <exclude>hdc/windows-x64/**</exclude>
                             <exclude>go-ios/mac/**</exclude>
                             <exclude>go-ios/windows-x64/**</exclude>
-                            <exclude>iphone-control/mac/**</exclude>
+                            <exclude>iphone-control/mac-arm64/**</exclude>
+                            <exclude>iphone-control/mac-x64/**</exclude>
                             <exclude>iphone-control/windows-x64/**</exclude>
                         </excludes>
                     </resource>

@@ -1,11 +1,11 @@
 # Changelog
 
-## v2.0.0（2026-12-05）
+## v1.0.0（2026-12-05）—— uniscrcpy 首发
 
 ### 变更
-- **项目更名 hnscrcpy → uniscrcpy**：统一支持 安卓 · iOS · 鸿蒙 NEXT 三端投屏远控
+- **项目名称 hnscrcpy → uniscrcpy**（新项目首发 v1.0.0）：统一支持 安卓 · iOS · 鸿蒙 NEXT 三端投屏远控
 - 全量改名：Java 包 `com.uniscrcpy`、配置目录 `~/.uniscrcpy`、系统属性 `-Duniscrcpy.*`、
-  产物名 `uniscrcpy-<版本>-<平台>`（与 1.x 不兼容不迁移，全新开始）
+  产物名 `uniscrcpy-<版本>-<平台>`（沿用 hnscrcpy 1.x 技术线，数据目录全新开始不迁移）
 - 发布说明改为随 annotated tag message 发布（docs 不再入库）
 
 ### 新增（自 1.0.3 起）
