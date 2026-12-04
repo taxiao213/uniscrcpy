@@ -1,14 +1,37 @@
-# uniscrcpy
+  <p align="center">
+    把 <strong>安卓 · iOS · 鸿蒙 NEXT</strong> 三端手机的实时画面投到桌面并用键鼠反向控制——
+    打开即用：JRE 与全部设备侧工具链内置在安装包中，<strong>零环境配置</strong>，
+    一台电脑同时驱动多台设备。
+  </p>
 
-[中文](README.md) · [English](README.en.md)
+  <p align="center">
+    <a href="https://github.com/taxiao213/uniscrcpy/releases/latest"><img src="https://img.shields.io/github/v/release/taxiao213/uniscrcpy?style=flat" alt="Release"></a>
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0E7490" alt="Platform">
+    <a href="#-android-%E8%B7%AF-%E7%9C%9F%E6%9C%BA%E9%80%82%E9%85%8D"><img src="https://img.shields.io/badge/Android-5.0%2B-34A853?style=flat&logo=android&logoColor=white" alt="Android"></a>
+    <a href="#-windows-%E5%89%8D%E7%BD%AE%E7%8E%AF%E5%A2%83windows-%E6%8E%A7%E5%88%B6-iphone-%E5%BF%85%E8%AF%BB"><img src="https://img.shields.io/badge/iOS-17%2B%20%C2%B7%2027%2B%20%E9%9B%B6%E7%AD%BE%E5%90%8D%20%E6%8E%A8%E8%8D%90-black?style=flat&logo=apple" alt="iOS"></a>
+    <a href="#%E5%8A%9F%E8%83%BD"><img src="https://img.shields.io/badge/HarmonyOS%20NEXT-5.x-D6001C?style=flat" alt="HarmonyOS NEXT"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/taxiao213/uniscrcpy?style=flat" alt="License"></a>
+    <a href="https://github.com/taxiao213/uniscrcpy/actions/workflows/build.yml"><img src="https://github.com/taxiao213/uniscrcpy/actions/workflows/build.yml/badge.svg" alt="CI"></a>
+  </p>
 
-**安卓 · iOS · 鸿蒙 NEXT 三端统一投屏远控桌面工具**——类似 scrcpy 的体验：打开即用，
-无需安装 Java / adb / hdc / 任何环境，即可将手机屏幕实时镜像到
-Windows / macOS / Linux 桌面，并用键鼠远程操作。
+  <p align="center">
+    <a href="#-快%E8%BF%9F%E5%BC%80%E5%A7%8B"><strong>🚀 快速开始</strong></a>
+    &nbsp;·&nbsp;
+    <a href="#-windows-前置环境windows-控制-iphone-必读"><strong>🪟 Windows 前置</strong></a>
+    &nbsp;·&nbsp;
+    <a href="#-技术实现方案"><strong>🛠 技术方案</strong></a>
+    &nbsp;·&nbsp;
+    <a href="#%E7%94%A8%E6%88%B7%E4%BA%A4%E6%B5%81%E7%BE%A4%E4%B8%8E%E6%94%AF%E6%8C%81"><strong>💬 交流与支持</strong></a>
+    &nbsp;·&nbsp;
+    <a href="README.en.md">🌐 English</a>
+  </p>
 
-> 曾用名 hnscrcpy（鸿蒙单端起家）。uniscrcpy v1.0.0 全新出发，三端统一。
+  <p align="center">
+    <sub>曾用名 <a href="https://github.com/taxiao213/hnscrcpy">hnscrcpy</a>（鸿蒙单端起家，v1.0.x）——v1.0.0 更名 <strong>uniscrcpy</strong>，收编自研 <a href="https://github.com/taxiao213/iphone-control">iphone-control</a>（MIT fork，含 Windows 移植）为 iOS 通道，三端统一。</sub>
+  </p>
 
-## ✨ 特性一览
+
+## ✨ 三端能力矩阵
 
 | 能力 | 🤖 Android | 🍎 iOS | 📱 鸿蒙 NEXT |
 |------|:---:|:---:|:---:|
@@ -23,152 +46,113 @@ Windows / macOS / Linux 桌面，并用键鼠远程操作。
 | 同设备多窗口 | ✅ | ❌ 设备独占 | ❌ 设备独占 |
 | 音频转发 | 🎞️ | ❌ | ❌ |
 
-- 三端设备自动发现（USB / 无线），双击即投
-- 断流自动重连（指数退避 + 看门狗探活）
-- 批量控制：勾选多台设备统一下发截图/按键/熄屏
-- **零外部依赖**：JRE、adb、hdc、hosScrcpy、scrcpy-server 全部内置在应用包中
-
 ## 📸 软件截图
 
-| 控制中心主界面：三端设备自动发现 | iOS 投屏（iphone-control 原生通道） |
+| iOS 投屏（iphone-control 原生通道） | 横屏投屏：窗口自动跟随旋转 |
 |:---:|:---:|
-| <img src="assets/images/uniscrcpy.png" width="380"> | <img src="assets/images/uniscrcpy_ios.png" width="380"> |
+| <img src="assets/images/uniscrcpy_ios.png" width="300"> | <img src="assets/images/uniscrcpy_horizontal.png" width="460"> |
 
 | Android 投屏（scrcpy 协议） | 鸿蒙 NEXT 投屏（hosScrcpy） |
 |:---:|:---:|
-| <img src="assets/images/uniscrcpy_android.png" width="380"> | <img src="assets/images/uniscrcpy_hn.png" width="380"> |
+| <img src="assets/images/uniscrcpy_android.png" width="300"> | <img src="assets/images/uniscrcpy_hn.png" width="300"> |
 
-| 横屏投屏：窗口自动跟随旋转 | 控制中心 · 卡片视图 |
+| 控制中心 · 卡片视图 | 控制中心 · 列表视图 |
 |:---:|:---:|
-| <img src="assets/images/uniscrcpy_horizontal.png" width="380"> | <img src="assets/images/main.png" width="380"> |
+| <img src="assets/images/main.png" width="420"> | <img src="assets/images/uniscrcpy.png" width="420"> |
 
-## 🚀 快速开始（三步）
+## 🚀 快速开始
 
-1. **下载**：到 [Releases](https://github.com/taxiao213/uniscrcpy/releases) 取对应平台安装包（macOS dmg / Windows exe / Linux deb），或免安装包解压即用
-2. **插手机**：数据线直插电脑（勿经 USB hub）
-   - Android：开启 USB 调试
-   - 鸿蒙 NEXT：开启 USB 调试
-   - iPhone：点「信任此电脑」+ 开启[开发者模式](#-ios-手机侧准备)（Windows 主机先看[前置安装](#-windows-前置环境windows-控制-iphone-必读)）
-3. **双击投屏**：控制中心设备列表出现手机后，双击卡片（或选中按「投屏」）
+1. **下载**：[Releases](https://github.com/taxiao213/uniscrcpy/releases/latest) 取对应平台安装包
 
-## 💻 系统要求
+   | 平台 | 产物（免安装，附校验） |
+   |------|------|
+   | macOS Apple Silicon | `uniscrcpy-v<版本>-macOS-arm64.tar.gz` + `.sha256` |
+   | macOS Intel | `uniscrcpy-v<版本>-macOS-x86_64.tar.gz` + `.sha256` |
+   | Windows x64 | `uniscrcpy-v<版本>-windows-x64.zip` + `.sha256` |
+   | Linux x86_64 | `uniscrcpy-v<版本>-linux-x64.tar.gz` + `.sha256` |
 
-**电脑（主机）**：
+   > 解压即用，包内含 `uniscrcpy(.app)` 与 README/LICENSE 等文档；完整性校验 `shasum -a 256 -c uniscrcpy-*.sha256`。
+   > macOS 首次打开提示"未受信任"：右键 → 打开；Windows SmartScreen：更多信息 → 仍要运行。
 
-| 平台 | 要求 |
-|------|------|
-| macOS | 12+（Apple Silicon / Intel） |
-| Windows | 10 / 11 x64（iPhone 控制需[前置组件](#-windows-前置环境windows-控制-iphone-必读)，本仓库已内置安装包） |
-| Linux | x86_64 发行版（Ubuntu 22.04+ 实测） |
+2. **插手机**：数据线直插电脑 USB 口（勿经 hub）
 
-**手机（被控端）**：
+   | 手机 | 准备 |
+   |------|------|
+   | Android | 开发者选项 → USB 调试 |
+   | 鸿蒙 NEXT | 开发者选项 → USB 调试 |
+   | iPhone | 点「信任此电脑」+ 开启[开发者模式](#-iphone-手机侧准备)（Windows 主机先装[前置组件](#-windows-前置环境windows-控制-iphone-必读)） |
 
-| 平台 | 要求 |
-|------|------|
-| Android | 5.0+（API 21+），开启 USB 调试或无线调试 |
-| 鸿蒙 NEXT | HarmonyOS NEXT（5.x），开发者选项开启 USB 调试 |
-| iOS | iOS 17+ 建议 iOS 27（投屏 + HID 控制免签零配置）；iOS 16 及以下暂不支持 |
+3. **双击投屏**：设备列表出现手机后双击即投，键鼠直接操作
 
 ## 🔌 连接设备
 
 ### Android
 
 - **USB**：开启 USB 调试 → 插线 → 手机允许调试授权 → 列表自动出现
-- **无线调试**：手机开发者选项 → 无线调试 → 配对后列表自动出现
+- **无线调试**：开发者选项开启后，设备自动出现
 
 ### 鸿蒙 NEXT
 
 - **USB**：设置 → 开发者选项 → USB 调试 → 插线即现
-- **无线调试**：主界面「无线连接」输入框填手机显示的 `IP:端口` 直连；或
+- **无线**：主界面「无线连接」输入框填手机 `IP:端口` 直连；或
   `~/.uniscrcpy/tools/<平台>/hdc tconn 192.168.x.x:port`
 
-> 无线模式带宽受 WLAN 限制，高帧率场景建议优先 USB。
+> 无线带宽受 WLAN 限制，高帧率场景优先 USB。
 
 ### 🍎 iPhone 手机侧准备
 
 1. 数据线直插电脑，弹窗「信任此电脑」→ **信任**
 2. **设置 → 隐私与安全性 → 开发者模式** → 开启并按提示重启（投屏/控制必需）
-3. 投屏用的开发者镜像（DDI）**无需手工挂载**：daemon 自动处理，且 DDI 记录在
-   手机上——换电脑不需要重新挂载
+3. 开发者镜像（DDI）**无需手工挂载**：daemon 自动处理，且 DDI 记录在手机上——换电脑免重挂
 
-在 **macOS / Linux** 主机：装好即用，iPhone 插上线即出现在设备列表。
-
-在 **Windows** 主机：需一次性安装两个苹果组件（见下节，本仓库已内置安装包）。
+macOS / Linux 主机：装好即用。Windows 主机：需一次性前置安装（下节）。
 
 ## 🪟 Windows 前置环境（Windows 控制 iPhone 必读）
 
-Windows 上控制 iPhone 需要两个系统组件，**仅需安装一次**：
+两个系统组件，**仅装一次**，本仓库 [`installer/windows/`](installer/windows/) 已内置官方原始安装包（SHA256 见 `SHA256SUMS.txt`）：
 
 | 组件 | 作用 |
 |------|------|
 | **Apple Mobile Device Support**（AMDS x64） | iPhone USB 识别 + `Apple Mobile Device Service` 服务 |
-| **VC++ 2015-2022 x64 运行库** | iPhone daemon 依赖的 MSVC 运行时（新装系统常缺失） |
+| **VC++ 2015-2022 x64 运行库** | iPhone daemon 依赖的 MSVC 运行时 |
 
-本仓库 [`installer/windows/`](installer/windows/) 已内置两者官方原始安装包：
-`AppleMobileDeviceSupport64.msi` · `vc_redist.x64.exe`（SHA256 见 `SHA256SUMS.txt`）。
-
-### 方式一：一键脚本（推荐）
-
-以**管理员身份**打开 PowerShell，进入解压目录的 `installer\windows`，执行：
+**方式一（推荐）**：管理员 PowerShell 进入 `installer\windows`：
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-.\install-prereq.ps1
+.\install-prereq.ps1    # 哈希校验 → 静默安装 → 服务检查
 ```
 
-脚本会校验安装包哈希 → 静默安装 AMDS 与 VC++ 运行库 → 检查服务状态，
-结束后打印手机端后续步骤。
+**方式二**：手动依次双击 `AppleMobileDeviceSupport64.msi`、`vc_redist.x64.exe`。
 
-### 方式二：手动安装
+**方式三**：官方源自取——[AMDS](https://support.apple.com/zh-cn/ht204081) · [VC++](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
 
-依次双击运行（均选默认选项）：
+**验证**：`Get-Service "Apple Mobile Device Service"` 应为 Running；装好后**拔插一次数据线**触发识别。
 
-1. `AppleMobileDeviceSupport64.msi`
-2. `vc_redist.x64.exe`
-
-### 方式三：官方源自行下载
-
-- AMDS x64：Apple 官方 [Mobile Device Support 下载页](https://support.apple.com/zh-cn/ht204081)，或 `winget install Apple.AppleMobileDeviceSupport`
-- VC++ x64：<https://aka.ms/vs/17/release/vc_redist.x64.exe>
-
-### 验证是否就绪
-
-```powershell
-Get-Service "Apple Mobile Device Service"   # 应为 Running
-```
-
-> ⚠️ **不要**安装微软商店版 Apple Devices/iTunes 后混用——商店版会覆盖经典 AMDS 的
-> 服务目录导致识别异常（上游已知问题），三选一即可。
-
-> ℹ️ Windows 控制 iPhone 还需 iphone-control daemon（wind）运行——将由后续版本
-> 整合进安装包自动拉起；当前可从 [iphone-control Releases](https://github.com/taxiao213/iphone-control/releases)
-> 取 `iphone-control-wind-*-windows-x64.zip` 解压运行。
+> ⚠️ 勿混装微软商店版 Apple Devices/iTunes（会覆盖经典 AMDS 目录，上游已知问题）。
+> ℹ️ iPhone 控制还需 iphone-control daemon（wind）运行：当前从
+> [iphone-control Releases](https://github.com/taxiao213/iphone-control/releases) 取
+> `iphone-control-wind-*-windows-x64.zip` 解压后保持窗口运行；后续版本将随安装包分发并自动拉起（见[路线](#-路线)）。
 
 ## 🖱️ 操作说明
 
-**主界面**：顶部搜索/平台过滤 · 设备卡片（双击投屏）· 右侧「连接设备 / 投屏参数 / 批量控制 / 运行日志」面板。
+**投屏窗**：左键=触摸（跟手）· 右键=返回 · 中键=主页 · 滚轮=滚动 · 右侧悬浮工具条（截图/旋转/电源/音量/粘贴/导航键）。
 
-**投屏窗口**：
-- 左键 = 触摸（点按/长按/拖动跟手）；右键 = 返回；中键 = 主页
-- 右侧悬浮工具条：截图 / 旋转 / 电源 / 音量± / 粘贴 / 返回·主页·最近任务
-- 滚轮 = 滚动；快捷键（macOS ⌘ / Win·Linux Ctrl）：
+**快捷键**（macOS ⌘ / Win·Linux Ctrl）：
 
-| 快捷键 | 功能 | 快捷键 | 功能 |
-|--------|------|--------|------|
-| `⌘T` | 窗口置顶 | `⇧⌘S` | 截图（存 `~/Pictures/uniscrcpy/`） |
+| 键 | 功能 | 键 | 功能 |
+|----|------|----|------|
+| `⌘T` | 窗口置顶 | `⇧⌘S` | 截图（`~/Pictures/uniscrcpy/`） |
 | `⌘R` | 旋转 | `⌘I` | 输入文本（中文/多行） |
 | `⌘V` | 粘贴到手机 | `⌘⌫` | 返回 |
 | `⇧⌘H` | 主页 | `⇧⌘O` | 最近任务 |
-| `⇧⌘=` / `⌘-` | 音量+ / 音量− | | |
+| `⇧⌘=` / `⌘-` | 音量± | | |
 
-**投屏参数**：分辨率上限 / 码率 / 帧率，保存为默认，**新会话生效**（参数为设备侧
-编码启动参数，投屏中修改需断开重连；iOS 除外——iOS 流参数由设备决定）。
+**投屏参数**：分辨率/码率/帧率**新会话生效**（设备侧编码启动参数，改后需断开重连；iOS 流参数由设备决定）。
 
-**批量控制**：勾选多台设备（可不投屏）统一下发截图 / 返回 / 主页 / 任务 / 音量 / 熄屏；
-Android 全量可用，iOS 走本机 daemon 直连（熄屏=锁屏），iPhone 无系统返回/最近任务键。
+**批量控制**：勾选多台（可不投屏）统一下发 截图/返回/主页/任务/音量/熄屏；Android 全量，iOS 走 daemon 直连（熄屏=锁屏，无系统返回/任务键故置灰）。
 
-**CLI**：`uniscrcpy --serial <串号> --bit-rate 30 --fps 60`，`--no-control` 只看不控，
-`--help` 查看全部。
+**CLI**：`uniscrcpy --serial <串号> --bit-rate 30 --fps 60` · `--no-control` 只看不控 · `--help` 全部。
 
 ## 🛠 技术实现方案
 
@@ -176,106 +160,77 @@ Android 全量可用，iOS 走本机 daemon 直连（熄屏=锁屏），iPhone �
 ┌───────────────────────── uniscrcpy（Java + JavaFX）─────────────────────────┐
 │  设备发现 → 平台适配器（三通道） → 统一解码管线(FFmpeg/avcodec) → 渲染/远控  │
 └──────────────────────────────────────────────────────────────────────────────┘
-   🤖 scrcpy-server.jar（adb push，H.264 + 控制协议）
+   🤖 scrcpy-server.jar（adb push，H.264 + scrcpy 控制协议）
    📱 hosScrcpy jar（gRPC over hdc forward，H.264 + uitest/uinput 控制）
    🍎 iphone-control daemon（CoreDevice/RemotePairing 用户态隧道，免签：
-        HEVC 投屏 + HID 触摸注入；IPC 在 mac/Linux=Unix socket、
+        HEVC 投屏 + HID 触摸注入；IPC mac/Linux=Unix socket、
         Windows=回环 TCP，Java 侧 IpcEndpoint 统一抽象）
 ```
 
-- **统一平台 SPI**：Android / iOS / 鸿蒙三套适配器实现同一组接口（视频流、控制通道、
-  文本、剪贴板、能力描述），设备列表与投屏窗口零平台分支
-- **解码管线**：裸流直解 avcodec 多线程 + 参数集变化自动重建 + 参考链断裂 resync
-  门闩（防花屏）+ 丢帧即催关键帧
-- **iOS 免签通道**：不依赖开发者签名/WDA——RemotePairing 用户态隧道 + 系统 HID 注入，
-  iOS 27+ 实测；Windows 主机由 Rust 编写的 wind daemon 承担设备侧全部能力
-- **投屏参数模型**：Android/鸿蒙传编码参数（max_size/码率/帧率），鸿蒙按整数分比
-  scale 映射；iOS 为设备原生流（参数由手机决定，客户端仅可请求关键帧）
-- **打包**：jpackage 免安装 app-image + 各平台安装包；GitHub Actions 四平台 CI，
-  tag 触发自动 Release
-- 技术栈：Java + JavaFX 21 + JavaCPP(FFmpeg) · 内置 adb/hdc/hosScrcpy/scrcpy-server
-
-## ⬇️ 下载
-
-GitHub [Releases](https://github.com/taxiao213/uniscrcpy/releases) 提供四平台产物（打 `v*` tag 由 CI 自动构建发布）：
-
-| 平台 | 产物 |
-|------|------|
-| macOS Apple Silicon | `uniscrcpy-v<版本>-macOS-arm64.dmg` |
-| macOS Intel | `uniscrcpy-v<版本>-macOS-x86_64.dmg` |
-| Windows x64 | `uniscrcpy-v<版本>-windows-x64-setup.exe` |
-| Linux x86_64 | `uniscrcpy-v<版本>-linux-x64.deb` / `.tar.gz` 免安装包 |
-
-> macOS 首次打开如提示「未受信任的开发者」：右键应用 → 打开。
-> Windows 首次运行如弹 SmartScreen：更多信息 → 仍要运行。
-
-## 🔨 从源码构建
-
-```bash
-mvn javafx:run                 # 开发模式
-mvn test                       # 单元测试（含 golden 样本解码）
-./scripts/build-package.sh     # macOS/Linux 出包（target/dist/）
-scripts\build-package.ps1      # Windows 出包
-```
-
-本地构建默认产出免安装 app-image；`INSTALLER=1` 额外生成安装包（dmg/exe/deb）。
-构建需要 JDK 21+（应用包自带运行时，用户无需安装）。
+- **统一平台 SPI**：三套适配器实现同一组接口（视频/控制/文本/剪贴板/能力），UI 与会话层零平台分支
+- **解码管线**：裸流 avcodec 多线程直解 · 参数集变化重建 · 参考链断裂 resync 门闩（防花屏）· 丢帧即催关键帧
+- **iOS 免签通道**：RemotePairing 用户态隧道 + 系统 HID 注入（iOS 27+ 实测零配置）；Windows 主机由 Rust wind daemon 承担设备侧全部能力
+- **参数模型**：Android/鸿蒙传编码参数（max_size/码率/帧率，鸿蒙整数分比映射）；iOS 为设备原生流（客户端仅可请求关键帧）
+- **零依赖分发**：JRE/adb/hdc/go-ios/iphone-control/hosScrcpy/scrcpy-server 全部按目标平台过滤打进各安装包（构建资源随仓库走，来源哈希见 `src/main/resources/iphone-control/PROVENANCE.md`）
+- **CI/CD**：GitHub Actions 四平台矩阵，tag 触发自动 Release，正文=`docs/RELEASE_NOTES_v<版本>.md`（命名规则固定）
+- 技术栈：Java + JavaFX 21 + JavaCPP(FFmpeg)
 
 ## ❓ 常见问题
 
 | 现象 | 处理 |
 |------|------|
-| 插上 iPhone 列表没反应（Windows） | 确认 AMDS 已装且服务 Running；**拔插一次数据线**触发识别；iPhone 已点「信任」 |
-| iPhone 显示「开发者模式已关闭」 | 设置 → 隐私与安全性 → 开发者模式 开启并重启 |
-| 鸿蒙/安卓设备不出现 | 开发者选项 → USB 调试；手机弹出的「允许调试」要勾选 |
-| 投屏黑屏（锁屏后） | 锁屏是系统安全窗口，任何投屏 API 均拿不到像素——先在手机解锁，投屏自动恢复；固定工位可用「智能解锁」 |
-| 画面卡顿/延迟高 | 优先 USB；降低码率档位；无线模式下确认手机与电脑同 WLAN 且信号良好 |
-| macOS 提示无法验证开发者 | 右键 → 打开（未做付费签名） |
+| iPhone 没出现（Windows） | AMDS 服务 Running？→ **拔插一次线** → 手机已「信任」？ |
+| iPhone 提示开发者模式关闭 | 设置 → 隐私与安全性 → 开发者模式，开启并重启 |
+| 安卓/鸿蒙没出现 | USB 调试开了？手机上「允许调试」授权弹框点了吗 |
+| 投屏黑屏 | 多为手机**锁屏**（系统安全机制）——解锁即恢复 |
+| 卡顿 | 优先 USB；调低码率；无线需同 WLAN |
+| macOS 打不开 | 右键 → 打开（未做付费公证） |
 
 ## 🔒 隐私与安全
 
-- 全部投屏数据仅在**本机 USB/局域网**内传输，不经过任何服务器，无遥测无上报
-- iPhone 控制使用本机 daemon 的用户态隧道，配对密钥保存在本机（`~/.uniscrcpy/`）
-- 截图/录屏文件仅保存在本机 `~/Pictures/uniscrcpy/`
+- 投屏数据仅走**本机 USB / 局域网**：无服务器中转、无遥测、无上报
+- 配对密钥仅存本机 `~/.uniscrcpy/`；截图/录屏仅存本机 `~/Pictures/uniscrcpy/`
 
-## 📄 版本与更新
+## 🧭 路线
 
-- 当前版本 **v1.0.0**（三端统一首发），完整变更历史见 [CHANGELOG.md](CHANGELOG.md)
-- 更新通知：关注公众号「他晓」或加交流群（见文末）
+- [ ] 设备农场（多机分组管理、批量装机、批量截图）
+- [ ] 投屏内嵌 AI Agent（自然语言驱动手机）
+- [ ] Windows 全功能：iphone-control daemon 随包分发、自动拉起、开机自启与设备事件感知，开箱即用
+- [ ] 三端能力对齐：iOS 文件传输、三端音频转发、剪贴板双向、远程镜像与镜像流分发
 
 ## ⚠️ 已知限制
 
-- iOS 不支持音频转发（设备侧无采集通道）；鸿蒙不支持音频
-- Android 音频默认关闭（`--audio` 参数实验性）
-- iOS 设备控制为**单会话独占**（系统 HID 通道互斥），同设备多开仅 Android 支持
-- iOS 投屏参数由设备决定（不可调分辨率/码率）；鸿蒙分辨率按整数分比档位近似
-- 不支持 iOS 16 及以下；不支持鸿蒙模拟器
-- Windows 主机 32 位系统不支持
+- iOS/iPad 不支持音频转发；鸿蒙不支持音频（Android 音频为实验性默认关）
+- iOS 投屏参数由设备决定（分辨率/码率/帧率不可调）
+- iOS/鸿蒙设备控制单会话独占，同设备多窗口仅 Android
+- 鸿蒙分辨率按整数分比档位近似（非精确封顶）
+- 不支持 iOS 16 及以下、鸿蒙模拟器、32 位 Windows
+
+## 📄 版本与更新
+
+当前版本 **v1.0.0**（三端统一首发），完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+从 hnscrcpy 迁移：独立程序不共存——卸载旧版，数据目录全新（`~/.uniscrcpy`，不迁移旧配置）。
 
 ## 📜 开源许可
 
 uniscrcpy 自有代码以 **[Apache License 2.0](LICENSE)** 授权，`Copyright 2026 taxiao (https://github.com/taxiao213)`。
 
-**使用与分发的几点要求**：
+- **保留署名**：再分发/衍生品须保留 `LICENSE` 与 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 原文及署名；不得以「uniscrcpy 官方」名义背书
+- **免责**：按「现状」提供；投屏与远控的一切后果使用者自担
+- **内置华为组件**：`hosScrcpy` jar 与 `hdc` 版权归华为，不在 Apache-2.0 范围内，未获再分发授权；本项目仅供个人学习研究，**禁止商用**。如权利人认为不当，联系作者立即移除
+- **内置 Apple 安装包**：`installer/windows/` 中 AMDS 为 Apple 官方原始包搬运，版权 Apple——建议优先官方渠道
 
-- **保留署名**：再分发或制作衍生品时，必须保留 `LICENSE` 与 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 的原文及作者署名；不得以「uniscrcpy 作者/官方」名义为衍生品背书（Apache-2.0 不授予商标使用权）
-- **免责**：本软件按「现状」提供，不承诺可用性或不间断运行；使用投屏与远控功能产生的一切后果由使用者自行承担
-- **内置华为组件（重要）**：本工具内置的 `hosScrcpy` jar 与 `hdc` 二进制版权归 **华为** 所有，**不在本项目 Apache-2.0 授权范围内**，未获华为再分发授权。本项目仅供**个人学习与研究**，**禁止商用**；如需商业用途，请自行向华为获取授权。如权利人认为分发方式不当，请联系作者，将立即移除
-- **内置苹果组件说明**：`installer/windows/` 内 AMDS 安装包为 Apple 官方原始包的**搬运备份**，版权归 Apple 所有，仅供用户从本仓库便捷获取；建议优先使用 Apple 官方渠道
+第三方依赖（FFmpeg/JavaFX/iphone-control/go-ios 等）见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
-第三方依赖（FFmpeg、JavaFX 等）的许可信息详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+## 👤 作者
 
-## 👤 作者与联系
+taxiao · 微信公众号 **他晓** · GitHub <https://github.com/taxiao213> · 邮箱 yin13753884368@163.com
 
-| 渠道 | 信息 |
-|------|------|
-| **作者** | taxiao |
-| **微信公众号** | 他晓 |
-| **GitHub** | <https://github.com/taxiao213> |
-| **邮箱** | yin13753884368@163.com |
+## 用户交流群与支持
 
-> 💬 **客户交流群**：扫码直接进群，问题反馈 / 使用交流 / 更新通知；如二维码已过期，可添加个人微信回复「**他晓**」拉你进群。
+- **微信群**：关注公众号后回复「**他晓**」获取入群方式
 
-| 微信公众号「他晓」 | 客户交流群（扫码进群） | 个人微信 | 请作者喝咖啡 |
-|:---:|:---:|:---:|:---:|
-| <img src="assets/images/qrcode_gzh.jpg" width="200"> | <img src="assets/images/qrcode_group.jpg" width="200"> | <img src="assets/images/qrcode_wechat.png" width="200"> | <img src="assets/images/qrcode_ds.jpg" width="200"> |
+| <img src="assets/images/qrcode_gzh.jpg" width="170"><br>**公众号「他晓」** | <img src="assets/images/qrcode_group.jpg" width="170"><br>**用户群** | <img src="assets/images/qrcode_wechat.png" width="170"><br>**作者微信** | <img src="assets/images/qrcode_ds.jpg" width="170"><br>**赞助支持** |
+| :---: | :---: | :---: | :---: |
+
+> 公众号同步更新日志与使用技巧。项目采用 **Apache License 2.0** 开源，欢迎基于源码定制与二次开发（请保留署名，商用授权另议）。

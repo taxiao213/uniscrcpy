@@ -1,20 +1,44 @@
-# uniscrcpy
 
-[中文](README.md) · [English](README.en.md)
+  <p align="center">
+    Mirror and control <strong>Android · iOS · HarmonyOS NEXT</strong> phones from your desktop with
+    keyboard &amp; mouse — zero setup: the JRE and every device-side toolchain is bundled in the
+    installer, and one computer can drive multiple devices at once.
+  </p>
 
-**A unified screen-mirroring & remote-control desktop tool for Android · iOS · HarmonyOS NEXT** —
-scrcpy-style experience, zero setup: no Java, adb, hdc or any runtime required. Mirror any phone
-screen to a Windows / macOS / Linux window and control it with your keyboard and mouse.
+  <p align="center">
+    <a href="https://github.com/taxiao213/uniscrcpy/releases/latest"><img src="https://img.shields.io/github/v/release/taxiao213/uniscrcpy?style=flat" alt="Release"></a>
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0E7490" alt="Platform">
+    <a href="#-android-route-real-device"><img src="https://img.shields.io/badge/Android-5.0%2B-34A853?style=flat&logo=android&logoColor=white" alt="Android"></a>
+    <a href="#-windows-prerequisites-required-for-iphone-control-on-windows"><img src="https://img.shields.io/badge/iOS-17%2B%20%C2%B7%2027%2B%20signature--free-black?style=flat&logo=apple" alt="iOS"></a>
+    <a href="#features"><img src="https://img.shields.io/badge/HarmonyOS%20NEXT-5.x-D6001C?style=flat" alt="HarmonyOS NEXT"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/taxiao213/uniscrcpy?style=flat" alt="License"></a>
+    <a href="https://github.com/taxiao213/uniscrcpy/actions/workflows/build.yml"><img src="https://github.com/taxiao213/uniscrcpy/actions/workflows/build.yml/badge.svg" alt="CI"></a>
+  </p>
 
-> Formerly known as hnscrcpy (HarmonyOS-only origins). uniscrcpy v1.0.0 starts fresh with full
-> three-platform support.
+  <p align="center">
+    <a href="#-quick-start"><strong>🚀 Quick Start</strong></a>
+    &nbsp;·&nbsp;
+    <a href="#-windows-prerequisites-required-for-iphone-control-on-windows"><strong>🪟 Windows Setup</strong></a>
+    &nbsp;·&nbsp;
+    <a href="#-architecture"><strong>🛠 Architecture</strong></a>
+    &nbsp;·&nbsp;
+    <a href="#-community--support"><strong>💬 Community</strong></a>
+    &nbsp;·&nbsp;
+    <a href="README.md">🌐 简体中文</a>
+  </p>
 
-## ✨ Highlights
+  <p align="center">
+    <sub>Formerly <a href="https://github.com/taxiao213/hnscrcpy">hnscrcpy</a> (HarmonyOS-only, v1.0.x). Renamed <strong>uniscrcpy</strong> at v1.0.0, integrating our own <a href="https://github.com/taxiao213/iphone-control">iphone-control</a> fork (MIT, with the Windows port) as the iOS channel — three platforms, one tool.</sub>
+  </p>
+
+
+
+## ✨ Capability Matrix
 
 | Capability | 🤖 Android | 🍎 iOS | 📱 HarmonyOS NEXT |
 |------------|:---:|:---:|:---:|
 | Real-time mirroring | ✅ H.264 | ✅ HEVC | ✅ H.264 |
-| Touch control (tap/hold/drag) | ✅ | ✅ HID injection | ✅ |
+| Touch control (tap/hold/drag/swipe) | ✅ | ✅ HID injection | ✅ |
 | Home / Volume / Screen-off | ✅ | ✅ | ✅ |
 | Back / Recent apps | ✅ | ➖ gesture-based | ✅ |
 | Typing / CJK input | ✅ | ✅ | ✅ incl. ASCII fast path |
@@ -24,159 +48,119 @@ screen to a Windows / macOS / Linux window and control it with your keyboard and
 | Multi-window per device | ✅ | ❌ device-exclusive | ❌ device-exclusive |
 | Audio forwarding | 🎞️ | ❌ | ❌ |
 
-- Automatic device discovery (USB / wireless), double-click to mirror
-- Auto-reconnect on stream stalls (exponential backoff + watchdog)
-- Batch control: check multiple devices and broadcast screenshots / keys / screen-off
-- **Zero external dependencies**: JRE, adb, hdc, hosScrcpy, scrcpy-server are all bundled
-
 ## 📸 Screenshots
 
-| Control center: auto-discovery of all platforms | iOS mirroring (iphone-control native channel) |
+| iOS mirroring (iphone-control native channel) | Landscape mirroring: window follows rotation |
 |:---:|:---:|
-| <img src="assets/images/uniscrcpy.png" width="380"> | <img src="assets/images/uniscrcpy_ios.png" width="380"> |
+| <img src="assets/images/uniscrcpy_ios.png" width="300"> | <img src="assets/images/uniscrcpy_horizontal.png" width="460"> |
 
 | Android mirroring (scrcpy protocol) | HarmonyOS NEXT mirroring (hosScrcpy) |
 |:---:|:---:|
-| <img src="assets/images/uniscrcpy_android.png" width="380"> | <img src="assets/images/uniscrcpy_hn.png" width="380"> |
+| <img src="assets/images/uniscrcpy_android.png" width="300"> | <img src="assets/images/uniscrcpy_hn.png" width="300"> |
 
-| Landscape mirroring: window follows rotation | Control center · card view |
+| Control center · card view | Control center · list view |
 |:---:|:---:|
-| <img src="assets/images/uniscrcpy_horizontal.png" width="380"> | <img src="assets/images/main.png" width="380"> |
+| <img src="assets/images/main.png" width="420"> | <img src="assets/images/uniscrcpy.png" width="420"> |
 
-## 🚀 Quick Start (3 steps)
+## 🚀 Quick Start
 
-1. **Download** a build from [Releases](https://github.com/taxiao213/uniscrcpy/releases)
-   (macOS dmg / Windows exe / Linux deb), or use the portable package
-2. **Plug in your phone** via a direct USB cable (no hubs)
-   - Android: enable USB debugging
-   - HarmonyOS NEXT: enable USB debugging
-   - iPhone: tap "Trust This Computer" + enable [Developer Mode](#-iphone-side-preparation)
-     (Windows hosts: see [prerequisites](#-windows-prerequisites-for-iphone-control))
-3. **Double-click to mirror**: the device appears in the list; double-click its card
+1. **Download** from [Releases](https://github.com/taxiao213/uniscrcpy/releases/latest)
 
-## 💻 Requirements
+   | Platform | Artifact (portable, with checksum) |
+   |----------|----------|
+   | macOS Apple Silicon | `uniscrcpy-v<ver>-macOS-arm64.tar.gz` + `.sha256` |
+   | macOS Intel | `uniscrcpy-v<ver>-macOS-x86_64.tar.gz` + `.sha256` |
+   | Windows x64 | `uniscrcpy-v<ver>-windows-x64.zip` + `.sha256` |
+   | Linux x86_64 | `uniscrcpy-v<ver>-linux-x64.tar.gz` + `.sha256` |
 
-**Host (computer)**:
+   > Extract and run — archives contain `uniscrcpy(.app)` plus README/LICENSE docs. Verify: `shasum -a 256 -c uniscrcpy-*.sha256`.
+   > macOS gatekeeper: right-click → Open. Windows SmartScreen: More info → Run anyway.
 
-| Platform | Requirement |
-|----------|-------------|
-| macOS | 12+ (Apple Silicon / Intel) |
-| Windows | 10 / 11 x64 (iPhone control needs [prerequisites](#-windows-prerequisites-for-iphone-control) — installers bundled in this repo) |
-| Linux | x86_64 (tested on Ubuntu 22.04+) |
+2. **Plug in the phone** with a direct USB cable (no hubs)
 
-**Device (phone)**:
+   | Phone | Preparation |
+   |-------|-------------|
+   | Android | Developer options → USB debugging |
+   | HarmonyOS NEXT | Developer options → USB debugging |
+   | iPhone | Tap "Trust This Computer" + enable [Developer Mode](#-iphone-side-preparation); on Windows hosts install the [prerequisites](#-windows-prerequisites-required-for-iphone-control-on-windows) first |
 
-| Platform | Requirement |
-|----------|-------------|
-| Android | 5.0+ (API 21+), USB debugging or wireless debugging |
-| HarmonyOS NEXT | HarmonyOS NEXT (5.x), USB debugging in developer options |
-| iOS | iOS 17+; iOS 27 recommended (mirroring + HID control, fully signature-free); iOS 16 and below not supported |
+3. **Double-click to mirror** — the device appears in the list; control it with keyboard & mouse
 
 ## 🔌 Connecting Devices
 
 ### Android
 
-- **USB**: enable USB debugging → plug in → approve the debugging prompt → device appears
-- **Wireless debugging**: enable in developer options; device appears after pairing
+- **USB**: enable USB debugging → plug in → approve the prompt → appears automatically
+- **Wireless debugging**: enable in developer options; device is discovered automatically
 
 ### HarmonyOS NEXT
 
 - **USB**: Settings → Developer options → USB debugging → plug in
-- **Wireless**: type the `IP:port` shown on your phone into the "Wireless connect" box, or run
+- **Wireless**: type the phone's `IP:port` into the "Wireless connect" box, or run
   `~/.uniscrcpy/tools/<platform>/hdc tconn 192.168.x.x:port`
 
 > Wireless bandwidth is limited by WLAN — prefer USB for high frame rates.
 
 ### 🍎 iPhone Side Preparation
 
-1. Plug in via USB, tap **"Trust This Computer"**
+1. Plug in via USB and tap **"Trust This Computer"**
 2. **Settings → Privacy & Security → Developer Mode** → enable and reboot (required)
 3. The developer disk image (DDI) needs **no manual mounting**: the daemon handles it, and the
    DDI lives on the phone — switching computers requires no remount
 
-On **macOS / Linux** hosts: works out of the box — plug in and the iPhone appears.
+   macOS / Linux hosts: works out of the box. Windows hosts: one-time prerequisites below.
 
-On **Windows** hosts: two Apple components must be installed once (see below; installers are
-bundled in this repository).
+## 🪟 Windows Prerequisites (required for iPhone control on Windows)
 
-## 🪟 Windows Prerequisites (iPhone Control)
-
-Controlling iPhones from Windows requires two system components, **installed once**:
+Two system components, **installed once** — official original installers are bundled in
+[`installer/windows/`](installer/windows/) (checksums in `SHA256SUMS.txt`):
 
 | Component | Purpose |
 |-----------|---------|
 | **Apple Mobile Device Support** (AMDS x64) | iPhone USB enumeration + the `Apple Mobile Device Service` |
-| **VC++ 2015-2022 x64 Runtime** | MSVC runtime needed by the iPhone daemon (often missing on fresh systems) |
+| **VC++ 2015-2022 x64 Runtime** | MSVC runtime needed by the iPhone daemon |
 
-Official original installers are bundled in [`installer/windows/`](installer/windows/):
-`AppleMobileDeviceSupport64.msi` · `vc_redist.x64.exe` (checksums in `SHA256SUMS.txt`).
-
-### Option 1: one-shot script (recommended)
-
-Open PowerShell **as Administrator**, cd into `installer\windows`, run:
+**Option 1 (recommended)** — PowerShell as Administrator, cd into `installer\windows`:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-.\install-prereq.ps1
+.\install-prereq.ps1    # hash check → silent install → service check
 ```
 
-The script verifies SHA256 → silently installs AMDS & VC++ → checks service state,
-then prints the remaining phone-side steps.
+**Option 2** — run `AppleMobileDeviceSupport64.msi` then `vc_redist.x64.exe` manually.
 
-### Option 2: manual install
+**Option 3** — official sources: [AMDS](https://support.apple.com/zh-cn/ht204081) · [VC++](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
-Run both installers (defaults are fine):
+**Verify**: `Get-Service "Apple Mobile Device Service"` should be Running; **unplug/replug** the cable afterwards to trigger enumeration.
 
-1. `AppleMobileDeviceSupport64.msi`
-2. `vc_redist.x64.exe`
-
-### Option 3: official sources
-
-- AMDS x64: Apple's [Mobile Device Support download page](https://support.apple.com/zh-cn/ht204081), or `winget install Apple.AppleMobileDeviceSupport`
-- VC++ x64: <https://aka.ms/vs/17/release/vc_redist.x64.exe>
-
-### Verify
-
-```powershell
-Get-Service "Apple Mobile Device Service"   # should be Running
-```
-
-> ⚠️ Do **not** mix the Microsoft-Store Apple Devices/iTunes with classic AMDS — the store
-> build overwrites the service directory and breaks device recognition (known upstream issue).
-
-> ℹ️ iPhone control on Windows also runs the iphone-control daemon (wind), shipped in
-> upcoming app packages; for now grab it from
-> [iphone-control Releases](https://github.com/taxiao213/iphone-control/releases)
-> (`iphone-control-wind-*-windows-x64.zip`) and run it.
+> ⚠️ Do not mix the Microsoft-Store Apple Devices/iTunes with classic AMDS (known upstream conflict).
+> ℹ️ iPhone control also runs the iphone-control daemon (wind): grab
+> `iphone-control-wind-*-windows-x64.zip` from [iphone-control Releases](https://github.com/taxiao213/iphone-control/releases)
+> and keep it running; a future version will bundle and auto-start it (see [Roadmap](#-roadmap)).
 
 ## 🖱️ Usage
 
-**Main window**: search / platform filter on top · device cards (double-click) · right-side
-panels: Connect / Mirror settings / Batch control / Log.
+**Mirror window**: left click = touch (follows the finger) · right click = Back · middle click = Home ·
+wheel = scroll · floating toolbar: screenshot / rotate / power / volume± / paste / navigation keys.
 
-**Mirror window**:
-- Left click = touch (tap/hold/drag follows) · Right click = Back · Middle click = Home
-- Floating toolbar: screenshot / rotate / power / volume± / paste / Back·Home·Recents
-- Mouse wheel = scroll · Shortcuts (⌘ on macOS, Ctrl on Win/Linux):
+**Shortcuts** (⌘ on macOS, Ctrl on Win/Linux):
 
-| Shortcut | Action | Shortcut | Action |
-|----------|--------|----------|--------|
+| Key | Action | Key | Action |
+|-----|--------|-----|--------|
 | `⌘T` | Pin window | `⇧⌘S` | Screenshot (`~/Pictures/uniscrcpy/`) |
 | `⌘R` | Rotate | `⌘I` | Type text (CJK / multiline) |
 | `⌘V` | Paste to device | `⌘⌫` | Back |
 | `⇧⌘H` | Home | `⇧⌘O` | Recent apps |
 | `⇧⌘=` / `⌘-` | Volume up / down | | |
 
-**Mirror settings**: resolution cap / bitrate / fps — applied when a **new session starts**
-(encoding parameters are device-side boot parameters; changes require reconnecting;
-iOS streams are device-decided).
+**Mirror settings**: resolution / bitrate / fps apply to **new sessions** (they are device-side
+encoder start-up parameters — reconnect after changing; iOS stream parameters are device-decided).
 
-**Batch control**: select devices (no active mirroring needed) and broadcast screenshot /
-back / home / recents / volume / screen-off. Android supports the full set; iOS talks to the
-local daemon (screen-off = lock); iPhone has no system Back/Recents keys.
+**Batch control**: select devices (no session needed) and broadcast screenshot / back / home /
+recents / volume / screen-off. Android: full set; iOS: via the local daemon (screen-off = lock;
+no system Back/Recents keys on iPhone).
 
-**CLI**: `uniscrcpy --serial <sn> --bit-rate 30 --fps 60`, `--no-control` for view-only,
-`--help` for everything.
+**CLI**: `uniscrcpy --serial <sn> --bit-rate 30 --fps 60` · `--no-control` for view-only · `--help`.
 
 ## 🛠 Architecture
 
@@ -192,101 +176,78 @@ local daemon (screen-off = lock); iPhone has no system Back/Recents keys.
         loopback TCP on Windows — unified by IpcEndpoint)
 ```
 
-- **Unified platform SPI**: three adapters implement one interface set (video, control,
-  text, clipboard, capabilities) — zero platform branching in UI/session layers
+- **Unified platform SPI**: three adapters implement one interface set (video / control / text /
+  clipboard / capabilities) — zero platform branching in UI and session layers
 - **Decode pipeline**: raw-stream multithreaded avcodec, parameter-set change rebuild,
   reference-chain resync gate (anti-artifacting), dropped-frame → keyframe request
-- **Signature-free iOS channel**: no developer signing / WDA — RemotePairing userspace
-  tunnel + system HID injection, verified on iOS 27+; on Windows the Rust "wind" daemon
-  carries all device-side capability
-- **Encoding parameters**: Android/Harmony receive max_size/bitrate/fps (Harmony via
-  integer scale ratio mapping); iOS receives the native stream (device-decided; the only
-  client control is a keyframe request)
-- **Packaging**: jpackage portable app-image + platform installers; GitHub Actions CI
-  builds all four platforms and auto-publishes on `v*` tags
-- Stack: Java + JavaFX 21 + JavaCPP(FFmpeg) · bundled adb / hdc / hosScrcpy / scrcpy-server
-
-## ⬇️ Download
-
-[Releases](https://github.com/taxiao213/uniscrcpy/releases) (CI-built on every `v*` tag):
-
-| Platform | Artifact |
-|----------|----------|
-| macOS Apple Silicon | `uniscrcpy-v<ver>-macOS-arm64.dmg` |
-| macOS Intel | `uniscrcpy-v<ver>-macOS-x86_64.dmg` |
-| Windows x64 | `uniscrcpy-v<ver>-windows-x64-setup.exe` |
-| Linux x86_64 | `uniscrcpy-v<ver>-linux-x64.deb` / `.tar.gz` portable |
-
-> macOS first launch gatekeeper prompt: right-click → Open.
-> Windows SmartScreen: More info → Run anyway.
-
-## 🔨 Build from Source
-
-```bash
-mvn javafx:run                 # dev mode
-mvn test                       # unit tests (incl. golden decode)
-./scripts/build-package.sh     # macOS/Linux package (target/dist/)
-scripts\build-package.ps1      # Windows package
-```
-
-Produces a portable app-image by default; `INSTALLER=1` also emits dmg/exe/deb.
-Building requires JDK 21+ (end users need no Java — the runtime is bundled).
+- **Signature-free iOS channel**: RemotePairing userspace tunnel + system HID injection
+  (verified on iOS 27+); on Windows the Rust "wind" daemon carries all device-side capability
+- **Encoding parameters**: Android/Harmony receive max_size/bitrate/fps (Harmony via integer
+  scale ratio mapping); iOS receives the native stream (device-decided; only keyframe requests)
+- **Zero-dependency distribution**: JRE / adb / hdc / go-ios / iphone-control / hosScrcpy /
+  scrcpy-server are filtered per target platform into each package (build inputs live in-repo;
+  provenance & hashes: `src/main/resources/iphone-control/PROVENANCE.md`)
+- **CI/CD**: GitHub Actions four-platform matrix; tag-triggered auto Release; release body =
+  `docs/RELEASE_NOTES_v<version>.md` (fixed naming convention)
+- Stack: Java + JavaFX 21 + JavaCPP(FFmpeg)
 
 ## ❓ FAQ
 
 | Symptom | Fix |
 |---------|-----|
-| iPhone not detected (Windows) | Ensure AMDS installed & service Running; **unplug/replug** the cable; tap "Trust" on the phone |
+| iPhone not detected (Windows) | AMDS service Running? → **unplug/replug** the cable → did you tap "Trust"? |
 | "Developer Mode is disabled" on iPhone | Settings → Privacy & Security → Developer Mode → enable & reboot |
-| Android/Harmony device missing | Enable USB debugging and approve the "Allow debugging" prompt on the phone |
-| Black screen after phone locks | The lock screen is a secure surface no capture API can read — unlock the phone first, mirroring resumes automatically; use Smart Unlock for fixed workstations |
-| Lag / low FPS | Prefer USB; lower the bitrate; on Wi-Fi keep phone and PC on the same healthy WLAN |
+| Android/Harmony device missing | USB debugging on? approve the "Allow debugging" prompt on the phone |
+| Black screen after phone locks | The lock screen is a secure surface no capture API can read — unlock the phone, mirroring resumes; use Smart Unlock for fixed workstations |
+| Lag / low FPS | Prefer USB; lower the bitrate; keep phone and PC on the same healthy WLAN |
 | macOS "cannot be verified" | Right-click → Open (no paid notarization yet) |
 
 ## 🔒 Privacy & Security
 
 - All traffic stays on **your USB bus / LAN** — no servers, no telemetry
-- iPhone pairing material is stored locally (`~/.uniscrcpy/`)
-- Screenshots / recordings are saved only to your machine (`~/Pictures/uniscrcpy/`)
+- Pairing material stored locally (`~/.uniscrcpy/`); screenshots/recordings saved only on your machine
+
+## 🧭 Roadmap
+
+- [ ] Device farm (grouped multi-device management, batch install & screenshots)
+- [ ] In-mirror AI agent (drive phones with natural language)
+- [ ] Full Windows experience: wind daemon bundled & auto-started, boot persistence, device-event aware — out of the box
+- [ ] Three-platform parity: iOS file transfer, audio forwarding on all three, two-way clipboard, remote mirroring & stream relay
+
+## ⚠️ Known Limitations
+
+- No audio forwarding on iOS; no audio on HarmonyOS (Android audio is experimental, off by default)
+- iOS stream parameters are device-decided (resolution/bitrate/fps not adjustable)
+- iOS & Harmony control is single-session exclusive; multi-window per device is Android-only
+- Harmony resolution uses integer scale ratios (approximate tiers)
+- iOS 16 and below, HarmonyOS emulators, and 32-bit Windows are not supported
 
 ## 📄 Versioning
 
 Current: **v1.0.0** (first unified three-platform release). Full history: [CHANGELOG.md](CHANGELOG.md).
-
-## ⚠️ Known Limitations
-
-- No audio forwarding on iOS; no audio on HarmonyOS
-- Android audio is off by default (experimental `--audio`)
-- iOS control is **single-session exclusive** (system HID channel mutex); multi-window per device is Android-only
-- iOS stream parameters are device-decided; Harmony resolution works via integer scale ratios (approximate tiers)
-- iOS 16 and below unsupported; HarmonyOS emulators unsupported
-- 32-bit Windows unsupported
+Migrating from hnscrcpy: independent apps — uninstall the old one; fresh data dir (`~/.uniscrcpy`, no migration).
 
 ## 📜 License
 
 uniscrcpy's own code is licensed under **[Apache License 2.0](LICENSE)**,
 `Copyright 2026 taxiao (https://github.com/taxiao213)`.
 
-Key terms:
-
-- **Attribution**: keep `LICENSE` and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) verbatim in redistributions; do not endorse derivatives as "uniscrcpy official"
-- **Disclaimer**: provided "as is"; use mirroring/remote-control at your own risk
+- **Attribution**: keep `LICENSE` and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) verbatim; do not endorse derivatives as "official uniscrcpy"
+- **Disclaimer**: provided "as is"; use mirroring/remote control at your own risk
 - **Bundled Huawei components**: `hosScrcpy` jar and `hdc` binaries are © Huawei, **outside** this project's Apache-2.0 grant — personal study & research only, **no commercial use**; obtain Huawei licensing for commercial deployment. Rights holders: contact the author for immediate removal
-- **Bundled Apple installer**: `installer/windows/AppleMobileDeviceSupport64.msi` is a verbatim copy of Apple's official package for convenient offline install; copyright remains Apple's — prefer official channels when possible
+- **Bundled Apple installer**: `installer/windows/AppleMobileDeviceSupport64.msi` is a verbatim copy of Apple's official package for convenient offline install; copyright remains Apple's — prefer official channels
 
 Third-party dependency licenses: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-## 👤 Author & Contact
+## 👤 Author
 
-| Channel | Info |
-|---------|------|
-| **Author** | taxiao |
-| **WeChat Official Account** | 他晓 (Ta Xiao) |
-| **GitHub** | <https://github.com/taxiao213> |
-| **Email** | yin13753884368@163.com |
+taxiao · WeChat Official Account **Ta Xiao (他晓)** · GitHub <https://github.com/taxiao213> · Email yin13753884368@163.com
 
-> 💬 **User group**: scan the QR to join (feedback / Q&A / release notices). If the QR expired, add the personal WeChat and reply "他晓".
+## 💬 Community & Support
 
-| WeChat Official Account | User Group | Personal WeChat | Buy me a coffee |
-|:---:|:---:|:---:|:---:|
-| <img src="assets/images/qrcode_gzh.jpg" width="200"> | <img src="assets/images/qrcode_group.jpg" width="200"> | <img src="assets/images/qrcode_wechat.png" width="200"> | <img src="assets/images/qrcode_ds.jpg" width="200"> |
+- **WeChat group**: follow the official account and reply "**他晓**" to get an invite
+
+| <img src="assets/images/qrcode_gzh.jpg" width="170"><br>**Official Account** | <img src="assets/images/qrcode_group.jpg" width="170"><br>**User Group** | <img src="assets/images/qrcode_wechat.png" width="170"><br>**Personal WeChat** | <img src="assets/images/qrcode_ds.jpg" width="170"><br>**Support Us** |
+| :---: | :---: | :---: | :---: |
+
+> Release notes and tips are published on the WeChat account. Apache-2.0 — forks and custom builds welcome (keep attribution; commercial licensing by arrangement).

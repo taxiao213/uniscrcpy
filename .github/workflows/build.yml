@@ -53,9 +53,6 @@ jobs:
           java-version: "26"
           architecture: ${{ matrix.java_arch }}
           cache: maven
-      - name: Install deb packaging tools (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y fakeroot binutils
       # 构建资源（go-ios / iphone-control 各平台二进制）随仓库分发，CI 不再联网拉取
       # （2026-12-05 定稿；来源/版本/哈希见 src/main/resources/iphone-control/PROVENANCE.md）
       - name: Verify bundled binaries present
@@ -70,32 +67,46 @@ jobs:
       - name: Package (macOS/Linux)
         if: runner.os != 'Windows'
         run: ./scripts/build-package.sh
-        env:
-          INSTALLER: "1" # CI 产出安装包；本地默认只出免安装 app-image
       - name: Package (Windows)
         if: runner.os == 'Windows'
         run: ./scripts/build-package.ps1
-        env:
-          INSTALLER: "1"
-      # 产物命名：uniscrcpy-<tag>-<平台>.<格式>（tag v1.0.0 → uniscrcpy-v1.0.0-macOS-arm64.dmg；
-      # main 分支构建时 ref_name=main，产物为 uniscrcpy-main-* 仅作 CI 验证）
-      - name: Stage release asset (macOS)
-        if: runner.os == 'macOS'
+      # 发布产物格式（2026-12-05 定稿，对齐 iphone-control 仓库风格）：免安装包 + SHA256 成对。
+      # tar.gz/zip 顶层目录 uniscrcpy-<tag>-<平台>/，内含 app-image 本体与 README.md、
+      # README.en.md、LICENSE、THIRD-PARTY-NOTICES.md 文档。不再产出 dmg/deb/setup.exe。
+      # main 分支构建时 ref_name=main（uniscrcpy-main-*），仅作 CI 验证。
+      - name: Stage portable release assets (macOS/Linux)
+        if: runner.os != 'Windows'
         run: |
-          mkdir -p target/release-assets
-          cp target/dist/*.dmg "target/release-assets/uniscrcpy-${{ github.ref_name }}-${{ matrix.label }}.dmg"
-      - name: Stage release asset (Windows)
+          set -e
+          T="uniscrcpy-${GITHUB_REF_NAME}-${{ matrix.label }}"
+          mkdir -p "stage/$T" target/release-assets
+          if [ "$(uname)" = "Darwin" ]; then
+            cp -R target/dist/uniscrcpy.app "stage/$T/"
+          else
+            cp -R target/dist/uniscrcpy "stage/$T/uniscrcpy"
+          fi
+          cp README.md README.en.md LICENSE THIRD-PARTY-NOTICES.md "stage/$T/"
+          tar -czf "$T.tar.gz" -C stage "$T"
+          if [ "$(uname)" = "Darwin" ]; then
+            shasum -a 256 "$T.tar.gz" > "$T.tar.gz.sha256"
+          else
+            sha256sum "$T.tar.gz" > "$T.tar.gz.sha256"
+          fi
+          mv "$T.tar.gz" "$T.tar.gz.sha256" target/release-assets/
+          ls -la target/release-assets/
+      - name: Stage portable release assets (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $T = "uniscrcpy-${env:GITHUB_REF_NAME}-windows-x64"
+          New-Item -ItemType Directory -Force "stage\$T" | Out-Null
           New-Item -ItemType Directory -Force target/release-assets | Out-Null
-          Copy-Item target/dist/*.exe "target/release-assets/uniscrcpy-${{ github.ref_name }}-${{ matrix.label }}-setup.exe"
-      - name: Stage release assets (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          mkdir -p target/release-assets
-          cp target/dist/*.deb "target/release-assets/uniscrcpy-${{ github.ref_name }}-${{ matrix.label }}.deb"
-          tar -C target/dist -czf "target/release-assets/uniscrcpy-${{ github.ref_name }}-${{ matrix.label }}.tar.gz" uniscrcpy
+          Copy-Item -Recurse "target\dist\uniscrcpy\*" "stage\$T\"
+          Copy-Item README.md,README.en.md,LICENSE,THIRD-PARTY-NOTICES.md "stage\$T\"
+          Compress-Archive -Path "stage\$T" -DestinationPath "$T.zip"
+          $h = (Get-FileHash "$T.zip" -Algorithm SHA256).Hash
+          "$h  $T.zip" | Out-File "$T.zip.sha256" -Encoding ascii
+          Copy-Item "$T.zip","$T.zip.sha256" target/release-assets/
       - uses: actions/upload-artifact@v4
         with:
           name: uniscrcpy-${{ github.ref_name }}-${{ matrix.label }}
