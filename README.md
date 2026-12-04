@@ -145,4 +145,4 @@ hnscrcpy 自有代码以 **[Apache License 2.0](LICENSE)** 授权，`Copyright 2
 
 | 微信公众号「他晓」 | 客户交流群（扫码进群） | 个人微信 |
 |:---:|:---:|:---:|
-| <img src="docs/images/qrcode_gzh.jpg" width="200"> | <img src="docs/images/qrcode_group.png" width="200"> | <img src="docs/images/qrcode_wechat.png" width="200"> |
+| <img src="docs/images/qrcode_gzh.jpg" width="200"> | <img src="docs/images/qrcode_group.jpg" width="200"> | <img src="docs/images/qrcode_wechat.png" width="200"> |
