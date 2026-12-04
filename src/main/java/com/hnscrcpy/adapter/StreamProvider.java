@@ -18,4 +18,10 @@ public interface StreamProvider {
     void stop();
 
     boolean isRunning();
+
+    /**
+     * 请求设备端立即出关键帧（丢帧破坏参考链后恢复画面用）。
+     * daemon screen_stream 协议：客户端写单字节 {@code 'K'}；其他来源默认空实现。
+     */
+    default void requestKeyframe() {}
 }

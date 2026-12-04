@@ -32,6 +32,15 @@ public interface FrameSink {
     default void onH265Frame(byte[] data) {}
 
     /**
+     * 同上，附带 daemon 分帧层的关键帧标记（type=1 IDR / type=2 delta）。
+     * 消费方据此在丢帧后跳过 P 帧直到 IDR（参考链已断，照解必花屏）。
+     * 默认委托 {@link #onH265Frame(byte[])}（未知关键帧性）。
+     */
+    default void onH265Frame(byte[] data, boolean keyframe) {
+        onH265Frame(data);
+    }
+
+    /**
      * 设备旋转角度（0/90/180/270，顺时针）。iOS daemon screen_stream 始终发竖屏帧，
      * 设备方向由 rotation 元数据表达——实现方据此旋转解码帧到有效方向。默认空实现。
      */

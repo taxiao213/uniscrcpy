@@ -52,6 +52,23 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
     private final AtomicLong consumedCount = new AtomicLong();
     private final AtomicLong decodeFailedCount = new AtomicLong();
     private final AtomicLong droppedCount = new AtomicLong();
+    /** resync 期间被跳过的断链 P 帧数（诊断用）。 */
+    private final AtomicLong skippedForResync = new AtomicLong();
+
+    /**
+     * h265 resync 门闩：队列丢帧破坏 P 帧参考链后置位，跳过所有 P 帧直到下一个
+     * IDR。参考链断裂的 P 帧照解必花屏（avcodec 不硬失败，输出残影
+     * ——2026-12-04 Win10/Mac 投屏花屏实测根因）。IDR 到达即清除。
+     */
+    private volatile boolean resyncH265;
+
+    /** resync 置位时催设备端立即出 IDR 的回调（MirrorSession 接 daemon 流 'K' 通道）。 */
+    private volatile Runnable keyframeRequester;
+
+    /** 接线丢帧催帧回调（StreamProvider::requestKeyframe；无通道的实现为空操作）。 */
+    public void setKeyframeRequester(Runnable r) {
+        this.keyframeRequester = r;
+    }
 
     private H264Decoder decoder;
     private H265Decoder decoderH265;
@@ -147,12 +164,61 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
     /**
      * H.265/HEVC 帧（daemon screen_stream）。首条消息通常是 VPS/SPS/PPS+IDR 合体，
      * pumpLoop 里先 extractParams 建解码器再整条喂入（参数集带内重发无害）。
+     * 未知关键帧性的旧入口按 P 帧处理（resync 时会被门闩跳过）。
      */
     @Override
     public void onH265Frame(byte[] data) {
+        onH265Frame(data, false);
+    }
+
+    /**
+     * 带关键帧标记的 HEVC 入口（daemon 分帧层 type=1/2）。resync 门闩：
+     * 丢帧破坏参考链后跳过 P 帧直到 IDR（'K' 已同时催出，通常 1-2 帧内恢复）。
+     */
+    @Override
+    public void onH265Frame(byte[] data, boolean keyframe) {
         markSerial();
         codec = "h265";
-        enqueue(data);
+        enqueueH265(data, keyframe);
+    }
+
+    /**
+     * h265 专用入队：参考链保护。IDR 清积压插队头；P 帧在 resync 期间直接跳过；
+     * 队满丢帧时全队作废 + 置位 resync + 催 IDR（对比 h264 路径保持 v1.0.3
+     * drop-oldest 原样——scrcpy 周期性 IDR 自愈，且无逐帧催帧通道）。
+     */
+    private void enqueueH265(byte[] data, boolean keyframe) {
+        synchronized (queueLock) {
+            if (keyframe) {
+                // IDR 重建参考链：断链 P 帧全部作废，IDR 插队头立即解码
+                pending.clear();
+                resyncH265 = false;
+                pending.offer(data);
+                queueLock.notify();
+                return;
+            }
+            if (resyncH265) {
+                skippedForResync.incrementAndGet();
+                return;
+            }
+            if (pending.size() >= QUEUE_CAPACITY) {
+                pending.clear();
+                resyncH265 = true;
+                droppedCount.incrementAndGet();
+                Runnable r = keyframeRequester;
+                if (r != null) {
+                    try {
+                        r.run();
+                    } catch (RuntimeException ignored) {
+                        // 催帧通道故障不阻塞读线程
+                    }
+                }
+                queueLock.notify();
+                return;
+            }
+            pending.offer(data);
+            queueLock.notify();
+        }
     }
 
     @Override

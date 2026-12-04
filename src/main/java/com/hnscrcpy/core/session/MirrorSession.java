@@ -167,6 +167,9 @@ public final class MirrorSession implements AutoCloseable {
             return t;
         });
         pump.setErrorHandler(this::onStreamFailure);
+        // 丢帧破坏参考链 → 泵催 IDR：接流的催帧通道（daemon screen_stream 写 'K'；
+        // 其他流来源为默认空实现，接线无副作用）
+        pump.setKeyframeRequester(stream::requestKeyframe);
         // 流就绪即催 IDR：hosScrcpy 1.0.20 首帧参数集可能延迟数秒才推，主动催缩短黑屏
         pump.setReadyListener(() -> {
             if (state != State.CLOSED) {

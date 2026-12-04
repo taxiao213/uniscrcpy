@@ -55,9 +55,38 @@ final class IosConnection implements DeviceConnection {
     private volatile TextChannel text;
     private volatile int[] screenSize;         // null=未探测, {w,h} 或 {0,0}
 
-    // go-ios 轻量构造（不触发 tunnel 探测，只有真正执行命令时才 ProcessRunner）
-    private final GoIosControl goIos = new GoIosControl();
-    private final GoIosText goIosText = new GoIosText(null, null);
+    // go-ios 懒构造：GoIosLocator 在二进制缺失时会抛 IllegalStateException（Windows 上
+    // go-ios 非必需——daemon 路径覆盖 iOS 27+ 全部能力）。字段急切初始化曾让 IosConnection
+    // 构造直接炸掉、连探测①（daemon）都跑不到——黑屏根因（2026-12-04 Win10 实测）。
+    // 改为首次使用才构造：仅② devicekit 分支会触碰，异常由级联 try/catch 吸收降级。
+    private volatile GoIosControl goIos;
+    private volatile GoIosText goIosText;
+
+    private GoIosControl goIos() {
+        GoIosControl g = goIos;
+        if (g == null) {
+            synchronized (this) {
+                if (goIos == null) {
+                    goIos = new GoIosControl();
+                }
+                g = goIos;
+            }
+        }
+        return g;
+    }
+
+    private GoIosText goIosText() {
+        GoIosText g = goIosText;
+        if (g == null) {
+            synchronized (this) {
+                if (goIosText == null) {
+                    goIosText = new GoIosText(null, null);
+                }
+                g = goIosText;
+            }
+        }
+        return g;
+    }
 
     private volatile Thread pumpThread;
     private volatile boolean closed;
@@ -74,6 +103,17 @@ final class IosConnection implements DeviceConnection {
 
     @Override
     public Platform platform() { return Platform.IOS; }
+
+    /**
+     * iOS HEVC 流固定原生解码输出，禁自适应降采样。DeviceConnection 文档与此处
+     * 2026-12 即有此约定，但覆盖此前缺失（默认 true）——窗口尺寸动画期间 hint
+     * 逐帧跨越量子边界 → sws 缩放器每帧重建（Win10 实测 13 秒 14 次）→ 泵线程
+     * 处理能力骤降 → 队列丢帧 + P 帧缺参考 → 花屏/丢帧（2026-12-04 实测）。
+     */
+    @Override
+    public boolean adaptiveHint() {
+        return false;
+    }
 
     /**
      * 唯一探测点：5s 内按优先级探测三档远控通道。
@@ -115,12 +155,12 @@ final class IosConnection implements DeviceConnection {
 
             // ② go-ios DeviceKit（iOS 17-26 或 iOS 27+ iphone-control 未启时）
             try {
-                if (goIos.uiBackendReady()) {
+                if (goIos().uiBackendReady()) {
                     probeResult = "devicekit";
                     caps = DeviceCaps.iosDeviceKitControl();
-                    control = goIos;
-                    text = goIosText;
-                    int[] sz = goIos.screenSize();
+                    control = goIos();
+                    text = goIosText();
+                    int[] sz = goIos().screenSize();
                     screenSize = (sz != null && sz[0] > 0) ? sz : new int[]{0, 0};
                     log.info("iOS go-ios DeviceKit 就绪：{}×{} 远控已启用", screenSize[0], screenSize[1]);
                     return caps;

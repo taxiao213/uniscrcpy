@@ -122,8 +122,10 @@ public final class DaemonVideoStream implements StreamProvider {
                 payload.get(0, data);
 
                 switch (type) {
-                    // type=1 关键帧（VPS/SPS/PPS+IDR），type=2 P 帧——都是 HEVC Annex-B
-                    case 1, 2 -> sink.onH265Frame(data);
+                    // type=1 关键帧（VPS/SPS/PPS+IDR），type=2 P 帧——都是 HEVC Annex-B；
+                    // 关键帧标记随帧传递，消费方丢帧后可据此跳帧等 IDR（防花屏）
+                    case 1 -> sink.onH265Frame(data, true);
+                    case 2 -> sink.onH265Frame(data, false);
                     case 0 -> log.debug("codec meta: {}", new String(data, StandardCharsets.UTF_8).trim());
                     case 3 -> {
                         String meta = new String(data, StandardCharsets.UTF_8).trim();
@@ -195,6 +197,27 @@ public final class DaemonVideoStream implements StreamProvider {
     @Override
     public boolean isRunning() {
         return running;
+    }
+
+    /**
+     * 请求设备端立即出关键帧：向流写单字节 {@code 'K'}（daemon screen_stream 协议）。
+     * 泵线程丢帧破坏 P 帧参考链后调用，daemon 转催手机出 IDR，1-2 帧内恢复干净画面。
+     * 读线程同时在读（SocketChannel 读写两侧并发安全）；写失败只记日志不中断流。
+     */
+    @Override
+    public void requestKeyframe() {
+        SocketChannel ch = channel;
+        if (ch == null || !running) {
+            return;
+        }
+        try {
+            synchronized (this) {
+                ch.write(StandardCharsets.UTF_8.encode("K"));
+            }
+            log.debug("keyframe requested ('K' written)");
+        } catch (IOException e) {
+            log.debug("keyframe request failed: {}", e.getMessage());
+        }
     }
 
     private void closeQuietly() {

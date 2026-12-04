@@ -146,7 +146,7 @@ public final class IosDeviceEnumerator implements DeviceEnumerator {
                 listener.onDevicesChanged(result);
             }
         } catch (Exception e) {
-            log.debug("iOS device poll error (will retry): {}", e.getMessage());
+            log.warn("iOS device poll error (will retry): {}", e.getMessage());
         }
     }
 
@@ -162,6 +162,10 @@ public final class IosDeviceEnumerator implements DeviceEnumerator {
             String listResp = IpcHttpControl.ctlSockSend("{\"op\":\"list_devices\"}");
             String listText = extractJsonText(listResp);
             if (listText == null) {
+                // daemon 回了 error JSON（或空响应）：降级 CLI。error 正文对定位
+                // 关键（如"已有任务在运行"），INFO 留痕——正常态不会走到这里
+                log.info("daemon list_devices 无 text 响应: {}", listResp == null ? "null"
+                        : listResp.substring(0, Math.min(listResp.length(), 200)));
                 return null; // 非法/错误响应：daemon 未起或 op 失败
             }
             String statusText = "";
@@ -192,7 +196,7 @@ public final class IosDeviceEnumerator implements DeviceEnumerator {
             }
             return devices;
         } catch (Exception e) {
-            log.debug("daemon IPC 发现不可用，降级 CLI: {}", e.getMessage());
+            log.warn("daemon IPC 发现不可用，降级 CLI: {}", e.getMessage());
             return null;
         }
     }
