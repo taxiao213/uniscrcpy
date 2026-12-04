@@ -17,28 +17,23 @@ public final class AboutDialog {
     private AboutDialog() {
     }
 
-    /** 控制中心用：纯软件介绍。 */
+    /** 控制中心用：软件介绍（与投屏窗同源，无设备行）。 */
     public static void showSoftware(Window owner) {
-        show(owner, softwareContent());
+        show(owner, body(null));
     }
 
-    /** 投屏窗用：软件介绍 + 当前设备行。 */
+    /** 投屏窗用：与旧版 about 逐字一致，仅删"视频源"一行（设备行位置保持第二行）。 */
     public static void showWithDevice(Window owner, String deviceText) {
-        show(owner, softwareContent() + "\n设备: " + deviceText);
+        show(owner, body(deviceText));
     }
 
-    static String softwareContent() {
-        return """
-                安卓 · iOS · 鸿蒙 NEXT 三端统一投屏远控工具
-
-                · 安卓：scrcpy 协议，投屏 + 反控 + 剪贴板同步
-                · iOS：iphone-control 原生通道，免签 HID 触摸 + HEVC 投屏
-                  （Mac / Windows 双主机平台，iOS 27+）
-                · 鸿蒙 NEXT：hosScrcpy 通道，投屏 + 反控 + 横竖屏
-
-                作者: 微信公众号「他晓」
-                GitHub: https://github.com/taxiao213
-                邮箱: yin13753884368@163.com""";
+    static String body(String deviceText) {
+        // 2026-12-05 用户定稿：保持原有文案，只删除"视频源"一行，不自增内容
+        String deviceLine = deviceText == null ? "" : "\n设备: " + deviceText;
+        return "鸿蒙 NEXT 投屏远控工具" + deviceLine
+                + "\n\n作者: 微信公众号「他晓」"
+                + "\nGitHub: https://github.com/taxiao213"
+                + "\n邮箱: yin13753884368@163.com";
     }
 
     private static void show(Window owner, String content) {
