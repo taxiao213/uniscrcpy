@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -27,14 +27,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-latest
             label: macOS-arm64
-          - os: macos-15-intel # macos-13 已退役（2025 年底下线），Intel 构建用 macos-15-intel
+            java_arch: aarch64
+          # Intel 包：arm runner 上跑 x64 JDK（Rosetta 转译，GitHub 官方支持组合）。
+          # macos-14/macos-15-intel 标签已被 runner 新政拒绝（configuration not
+          # supported，2026-12-05 实测），fork 仓库同款方案今日验证可用。
+          # x64 JVM 的 os.arch=x86_64 → pom profile mac-x86_64 自动命中：
+          # classifier 选择、资源排除、jlink 运行时全部随动，无需额外参数。
+          - os: macos-latest
             label: macOS-x86_64
+            java_arch: x64
           - os: windows-latest
             label: windows-x64
+            java_arch: x64
           - os: ubuntu-latest
             label: linux-x64
+            java_arch: x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +51,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "26"
+          architecture: ${{ matrix.java_arch }}
           cache: maven
       - name: Install deb packaging tools (Linux)
         if: runner.os == 'Linux'
