@@ -30,7 +30,7 @@ public final class AboutDialog {
     static String body(String deviceText) {
         // 2026-12-05 用户定稿：保持原有文案，只删除"视频源"一行，不自增内容
         String deviceLine = deviceText == null ? "" : "\n设备: " + deviceText;
-        return "鸿蒙 NEXT 投屏远控工具" + deviceLine
+        return "安卓 · iOS · 鸿蒙 NEXT 三端统一投屏远控工具" + deviceLine
                 + "\n\n作者: 微信公众号「他晓」"
                 + "\nGitHub: https://github.com/taxiao213"
                 + "\n邮箱: yin13753884368@163.com";
