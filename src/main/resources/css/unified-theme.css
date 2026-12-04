@@ -1,5 +1,5 @@
 /*
- * hnscrcpy 统一主题（JavaFX CSS）— Apple-esque 浅色（2026-12-01 全局换肤）
+ * uniscrcpy 统一主题（JavaFX CSS）— Apple-esque 浅色（2026-12-01 全局换肤）
  * 参考：iphone-control 桌面端风格分析（docs/UI_STYLE_ANALYSIS_iphone-control.md）
  * 色板全部走 looked-up colors（JavaFX 的 CSS 变量），改色只动 .root 一处。
  * 生命周期约定：状态样式类由代码切换（如 .live / .selected），伪类只负责 hover/armed。

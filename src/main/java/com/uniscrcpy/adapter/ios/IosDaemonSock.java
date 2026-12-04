@@ -1,0 +1,329 @@
+package com.uniscrcpy.adapter.ios;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+
+/**
+ * iphone-control daemon ctl.sock 持久控制连接（对齐 Android scrcpy 直写模式）。
+ *
+ * <p>旧实现每条控制事件新建一条 Unix socket 连接（连接 + daemon 串行处理 ≈ 30-230ms/条），
+ * 拖拽 60Hz 事件在 controlExecutor 无界队列里积压 → 画面"卡住"→ 松手后爆发执行，
+ * 手势时序被彻底破坏（按住上滑进主页失效）。</p>
+ *
+ * <p>本类对齐 Android 模式：</p>
+ * <ol>
+ *   <li><b>持久连接</b>：一条 ctl.sock 连接复用（daemon 支持单连接多请求，实测）；
+ *       队列空闲 10s 自动断开，下次入队重连（daemon 重启自愈）。</li>
+ *   <li><b>内部串行发送线程 + 有界队列</b>：ControlChannel 方法只入队（快返回），
+ *       worker 逐条 写请求 → 读响应（防 socket 缓冲膨胀）。</li>
+ *   <li><b>move 合并</b>：入队时队尾同为 touch move → 替换坐标（过时 move 无意义）；
+ *       队列满（{@value #QUEUE_LIMIT}）→ 从队首丢 move（down/up/按钮永不丢）。
+ *       daemon 吞吐 ~30ms/条，60Hz 输入靠合并收敛到实时。</li>
+ * </ol>
+ *
+ * <p>协议：每行一个 JSON 请求，daemon 回一行 JSON。</p>
+ *
+ * @Author: taxiao
+ * Github: https://github.com/taxiao213
+ */
+final class IosDaemonSock {
+
+    private static final Logger log = LoggerFactory.getLogger(IosDaemonSock.class);
+
+    /** 队列上限：拖拽爆发时超限丢最旧 move。 */
+    private static final int QUEUE_LIMIT = 64;
+    /** 队列空闲多久自动断开连接（daemon 侧连接资源有限）。 */
+    private static final long IDLE_DISCONNECT_MS = 10_000;
+    /** 写互斥：直发（控制单发 op）与 worker 队列写共用 channel，防 JSON 行交错。 */
+    private final Object writeLock = new Object();
+
+    private final String endpoint;
+    private final Object lock = new Object();
+    /** 队列元素：String=op JSON 行；Long=停顿毫秒（App Switcher 手势的"滑到中部停住"语义）。 */
+    private final ArrayDeque<Object> queue = new ArrayDeque<>();
+    private Thread worker;
+    private SocketChannel channel;
+    private boolean running;
+    /** 诊断计数：被合并掉的 move 数（日志观测积压程度）。 */
+    private long mergedMoves;
+    /** 诊断计数：队列满时被丢弃的事件数。 */
+    private long droppedOverflow;
+
+    IosDaemonSock(String endpoint) {
+        this.endpoint = endpoint;
+    }
+
+    /** 相邻 move 采样合并的距离阈值（pt）：小于此距离视为过密冗余。 */
+    private static final double MERGE_DIST_PT = 40.0;
+
+    /** 入队一条 op JSON 行（快速返回，绝不阻塞调用线程）。 */
+    void enqueue(String opLine) {
+        synchronized (lock) {
+            // move 合并仅在 worker 落后（队列有积压）且相邻采样过密（<40pt）时执行：
+            // - 过密采样合并 = 去冗余，不影响手势识别
+            // - 大跳变必须保留——快速手势的 move 轨迹形状是时序敏感的，
+            //   只留最新坐标会让 daemon HID 手指瞬移、iOS 手势识别中断
+            //   （实测：底缘上滑轨迹被吞 → 手势失效，2026-12 教训）
+            boolean isMove = opLine.contains("\"phase\":\"move\"");
+            if (isMove && queue.size() >= 2) {
+                int[] last = lastMoveCoords();
+                int[] now = moveCoords(opLine);
+                if (last != null && now != null
+                        && Math.hypot(now[0] - last[0], now[1] - last[1]) < MERGE_DIST_PT) {
+                    removeLastMove();
+                    mergedMoves++;
+                }
+            }
+            while (queue.size() >= QUEUE_LIMIT) {
+                if (!dropOldestMove()) {
+                    queue.pollFirst();     // 全是 down/up 的极端场景，丢最旧保活
+                }
+                droppedOverflow++;
+            }
+            queue.addLast(opLine);
+            if (worker == null || !worker.isAlive()) {
+                startWorker();
+            }
+            lock.notifyAll();
+        }
+    }
+
+    /**
+     * 入队一段停顿（worker sleep，不产生设备事件）。
+     * 用途：App Switcher 手势"上滑至屏幕中部后停住"——按住停顿期间 HID 会话保持。
+     */
+    void enqueuePause(long ms) {
+        synchronized (lock) {
+            queue.addLast(ms);
+            if (worker == null || !worker.isAlive()) {
+                startWorker();
+            }
+            lock.notifyAll();
+        }
+    }
+
+    /** 解析 touch move op JSON 里的 x,y（非 move/解析失败返回 null）。 */
+    private static int[] moveCoords(String op) {
+        try {
+            int xi = op.indexOf("\"x\":");
+            int yi = op.indexOf("\"y\":");
+            if (xi < 0 || yi < 0) {
+                return null;
+            }
+            int xe = op.indexOf(',', xi);
+            int ye = op.indexOf('}', yi);
+            return new int[]{
+                    Integer.parseInt(op.substring(xi + 4, xe > 0 ? xe : op.length()).trim()),
+                    Integer.parseInt(op.substring(yi + 4, ye > 0 ? ye : op.length()).trim())
+            };
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 从队尾向队首找最近的 touch move op（跳过 pause 条目），返回其坐标；新手势/无 move 返回 null。 */
+    private int[] lastMoveCoords() {
+        var it = queue.descendingIterator();
+        while (it.hasNext()) {
+            Object item = it.next();
+            if (item instanceof String s && s.contains("\"phase\":\"move\"")) {
+                return moveCoords(s);
+            }
+            if (item instanceof Long) {
+                return null; // pause 之后的 move 序列是新手势，不可跨它合并
+            }
+        }
+        return null;
+    }
+
+    private void removeLastMove() {
+        var it = queue.descendingIterator();
+        while (it.hasNext()) {
+            Object item = it.next();
+            if (item instanceof String s && s.contains("\"phase\":\"move\"")) {
+                it.remove();
+                return;
+            }
+            if (item instanceof Long) {
+                return;
+            }
+        }
+    }
+
+    /** 队首开始丢 move（down/up/按钮/停顿保留——手势骨架不可断）。 */
+    private boolean dropOldestMove() {
+        var it = queue.iterator();
+        while (it.hasNext()) {
+            Object item = it.next();
+            if (item instanceof String s && s.contains("\"phase\":\"move\"")) {
+                it.remove();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void startWorker() {
+        running = true;
+        worker = new Thread(this::workLoop, "ios-ctl-sock");
+        worker.setDaemon(true);
+        worker.start();
+        Thread reader = new Thread(this::readLoop, "ios-ctl-sock-reader");
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    private void workLoop() {
+        while (running) {
+            Object item = null;
+            synchronized (lock) {
+                while (queue.isEmpty() && running) {
+                    try {
+                        // 空闲超时：断开连接省 daemon 资源；有入队会被 notify
+                        lock.wait(IDLE_DISCONNECT_MS);
+                        if (queue.isEmpty()) {
+                            disconnectQuietly();
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+                item = queue.pollFirst();
+            }
+            if (item == null) {
+                continue;
+            }
+            if (item instanceof Long pauseMs) {
+                try {
+                    Thread.sleep(pauseMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                continue;
+            }
+            dispatch((String) item);
+        }
+        disconnectQuietly();
+    }
+
+    /**
+     * 响应消费线程（与写线程分离）。
+     * 实测教训（2026-12）：旧实现"写一条 → 阻塞读响应 → 下一条"把 touch down 的
+     * 响应等待（~200ms+）插进 down 与 up 之间，HID 按压间隔被拖到长按阈值边缘 →
+     * 点击随机失效（"点好几次才触发"）。读写分离后 write 零阻塞，手势时序精准；
+     * TCP 顺序保证 daemon 按发送序执行，响应错位读取无害（仅用于防缓冲膨胀）。
+     */
+    private void readLoop() {
+        ByteBuffer buf = ByteBuffer.allocate(8192);   // 复用，免每轮分配致 GC
+        while (running) {
+            SocketChannel ch = channel;
+            if (ch == null || !ch.isOpen()) {
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                continue;
+            }
+            try {
+                // 非阻塞读（channel 恒非阻塞，与 fire-and-forget 写一致）；无数据短睡避免忙等
+                buf.clear();
+                int n = ch.read(buf);
+                if (n < 0) {
+                    disconnectQuietly();    // daemon 关连接 → 写线程下次重连
+                } else if (n == 0) {
+                    Thread.sleep(5);
+                }
+                // 读到即丢弃（响应内容只防缓冲膨胀，不参与控制逻辑）
+            } catch (Exception e) {
+                disconnectQuietly();        // close 会使 read 抛异常 → 退出/重连
+            }
+        }
+    }
+
+    /** 只写不读（响应由 readLoop 消费）；writeLock 与直发互斥防 JSON 行交错。 */
+    private void dispatch(String op) {
+        writeFireAndForget(op);
+    }
+
+    /**
+     * 控制类单发 op 直写（后退/音量等立即执行）。与触摸共用非阻塞 fire-and-forget 写。
+     */
+    void sendDirect(String opLine) {
+        writeFireAndForget(opLine);
+    }
+
+    /**
+     * 非阻塞 fire-and-forget 写：缓冲满（write 返回 0）立即丢弃该 op，绝不阻塞发送线程。
+     * 用户定稿 2026-12-02：控制只管发、不排队等待。daemon 忙于视频致 socket 缓冲满时，
+     * 丢弃过载 op（触摸 move 可丢；按钮 op 极小通常一次写完）而非卡死数秒。
+     */
+    private void writeFireAndForget(String op) {
+        synchronized (writeLock) {
+            try {
+                ensureConnected();
+                ByteBuffer buf = StandardCharsets.UTF_8.encode(op + "\n");
+                while (buf.hasRemaining()) {
+                    int n = channel.write(buf);
+                    if (n < 0) {
+                        throw new IOException("write EOF");
+                    }
+                    if (n == 0) {
+                        log.debug("ctl.sock 缓冲满，丢弃 op: {}", op);
+                        return;   // fire-and-forget：不阻塞等待
+                    }
+                }
+            } catch (Exception e) {
+                disconnectQuietly();
+                log.debug("ctl.sock write failed, dropped: {} ({})", op, e.toString());
+            }
+        }
+    }
+
+    private void ensureConnected() throws IOException {
+        if (channel != null && channel.isOpen()) {
+            return;
+        }
+        channel = IpcEndpoint.open(endpoint);
+        // 非阻塞：写缓冲满时立即返回 0（fire-and-forget 丢弃），绝不阻塞发送线程数秒
+        // （此前阻塞 write 在 daemon 忙于视频、socket 缓冲满时卡死控制——用户实测延迟数秒）
+        channel.configureBlocking(false);
+    }
+
+    private void disconnectQuietly() {
+        synchronized (lock) {
+            if (channel != null) {
+                try {
+                    channel.close();
+                } catch (IOException ignored) {
+                    // 关闭失败无需处理
+                }
+                channel = null;
+            }
+        }
+    }
+
+    void shutdown() {
+        running = false;
+        synchronized (lock) {
+            lock.notifyAll();
+        }
+        if (worker != null) {
+            worker.interrupt();
+        }
+        disconnectQuietly();
+    }
+
+    /** 诊断快照（日志/自测用）。 */
+    synchronized String stats() {
+        return "queue=" + queue.size() + " mergedMoves=" + mergedMoves
+                + " droppedOverflow=" + droppedOverflow;
+    }
+}

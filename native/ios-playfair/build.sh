@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建 hnscrcpy 的 FairPlay(playfair) JNI 库。
+# 构建 uniscrcpy 的 FairPlay(playfair) JNI 库。
 #
 # ⚠️ 合规提示：playfair 算法源码来自 UxPlay（https://github.com/FDH2/UxPlay，lib/playfair/），
 # 许可为 GPL-3.0。本脚本不在仓库内保存该源码，只从你本机的 UxPlay 检出目录编译。
@@ -7,7 +7,7 @@
 #
 # 用法：
 #   UXPLAY_DIR=/path/to/UxPlay ./build.sh [输出目录]
-# 产物：$OUT/libhnscrcpy_playfair.dylib (macOS) / .so (Linux) / .dll (mingw)
+# 产物：$OUT/libuniscrcpy_playfair.dylib (macOS) / .so (Linux) / .dll (mingw)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,7 +31,7 @@ case "$(uname -s)" in
   Linux)  EXT=so ;;
   *)      EXT=dll ;;
 esac
-LIB="$OUT/libhnscrcpy_playfair.$EXT"
+LIB="$OUT/libuniscrcpy_playfair.$EXT"
 
 CC="${CC:-cc}"
 "$CC" -O2 -shared -fPIC \
@@ -43,4 +43,4 @@ CC="${CC:-cc}"
   "$PF/hand_garble.c" "$PF/omg_hax.c" "$PF/sap_hash.c" "$PF/modified_md5.c" "$PF/playfair.c"
 
 echo "已生成 $LIB"
-echo "运行时指定：-Dhnscrcpy.playfair.lib=$LIB"
+echo "运行时指定：-Duniscrcpy.playfair.lib=$LIB"

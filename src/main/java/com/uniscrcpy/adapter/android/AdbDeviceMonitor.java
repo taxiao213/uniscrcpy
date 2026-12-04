@@ -1,0 +1,116 @@
+package com.uniscrcpy.adapter.android;
+
+import com.uniscrcpy.adapter.DeviceEnumerator;
+import com.uniscrcpy.device.DeviceInfo;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Android 设备轮询监视器（对标 adapter.harmony.DeviceMonitor）：
+ * 每 2 秒 `adb devices` 刷新，仅变化时回调；设备详情缓存。
+ *
+ * @Author: taxiao
+ * Github: https://github.com/taxiao213
+ */
+public final class AdbDeviceMonitor implements DeviceEnumerator {
+
+    private static final Logger log = LoggerFactory.getLogger(AdbDeviceMonitor.class);
+    private static final long POLL_INTERVAL_SEC = 2;
+
+    private final AdbClient adb;
+    private final Listener listener;
+    private final Map<String, DeviceInfo> detailCache = new LinkedHashMap<>();
+    private ScheduledExecutorService scheduler;
+    private List<String> lastSerials = List.of();
+
+    public AdbDeviceMonitor(AdbClient adb, Listener listener) {
+        this.adb = adb;
+        this.listener = listener;
+    }
+
+    @Override
+    public synchronized void start() {
+        if (scheduler != null) {
+            return;
+        }
+        scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "android-device-monitor");
+            t.setDaemon(true);
+            return t;
+        });
+        scheduler.scheduleWithFixedDelay(this::pollSafely, 0, POLL_INTERVAL_SEC, TimeUnit.SECONDS);
+    }
+
+    @Override
+    public synchronized void stop() {
+        if (scheduler != null) {
+            scheduler.shutdownNow();
+            scheduler = null;
+        }
+    }
+
+    @Override
+    public synchronized void refreshNow() {
+        if (scheduler != null) {
+            scheduler.schedule(this::pollSafely, 0, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    @Override
+    public String connectWireless(String addr) {
+        AdbClient.ConnectResult r = adb.connect(addr);
+        return r.ok() ? null : r.message();
+    }
+
+    @Override
+    public String disconnectWireless(String addr) {
+        AdbClient.ConnectResult r = adb.disconnect(addr);
+        return r.ok() ? null : r.message();
+    }
+
+    private void pollSafely() {
+        try {
+            poll();
+        } catch (Exception e) {
+            log.warn("android device poll failed: {}", e.toString());
+        }
+    }
+
+    private void poll() {
+        List<AdbClient.DeviceEntry> entries = adb.listTargetsDetailed();
+        List<String> keys = entries.stream().map(AdbClient.DeviceEntry::serial).toList();
+        if (keys.equals(lastSerials)) {
+            return;
+        }
+        for (String sn : lastSerials) {
+            if (!keys.contains(sn)) {
+                com.uniscrcpy.diag.DiagnosticRegistry.deviceOffline(sn);
+            }
+        }
+        for (String sn : keys) {
+            if (!lastSerials.contains(sn)) {
+                com.uniscrcpy.diag.DiagnosticRegistry.deviceOnline(sn, sn);
+            }
+        }
+        lastSerials = keys;
+        List<DeviceInfo> devices = entries.stream().map(e -> detailCache.computeIfAbsent(e.serial(), sn -> {
+            if ("device".equals(e.state())) {
+                return adb.describe(sn);
+            }
+            // 未授权/离线：不产生 getprop 流量，给出可读状态
+            String model = "unauthorized".equals(e.state()) ? "（待授权：请在手机上允许 USB 调试）" : "（离线）";
+            return new DeviceInfo(sn, model, "", com.uniscrcpy.adapter.Platform.ANDROID,
+                    e.state(), 0);
+        })).toList();
+        if (listener != null) {
+            listener.onDevicesChanged(devices);
+        }
+    }
+}

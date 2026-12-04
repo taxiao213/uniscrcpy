@@ -6,9 +6,9 @@
         </encoder>
     </appender>
     <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <file>${user.home}/.hnscrcpy/logs/hnscrcpy.log</file>
+        <file>${user.home}/.uniscrcpy/logs/uniscrcpy.log</file>
         <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
-            <fileNamePattern>${user.home}/.hnscrcpy/logs/hnscrcpy.%d{yyyy-MM-dd}.log</fileNamePattern>
+            <fileNamePattern>${user.home}/.uniscrcpy/logs/uniscrcpy.%d{yyyy-MM-dd}.log</fileNamePattern>
             <maxHistory>7</maxHistory>
         </rollingPolicy>
         <encoder>
@@ -19,5 +19,5 @@
         <appender-ref ref="CONSOLE"/>
         <appender-ref ref="FILE"/>
     </root>
-    <logger name="com.hnscrcpy" level="DEBUG"/>
+    <logger name="com.uniscrcpy" level="DEBUG"/>
 </configuration>

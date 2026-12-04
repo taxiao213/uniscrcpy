@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP=hnscrcpy
+APP=uniscrcpy
 VER=$(mvn -q help:evaluate -Dexpression=project.version -DforceStdout)
 APP_VER=${VER//-SNAPSHOT/}
 JAR="target/$APP-$VER.jar"
@@ -17,23 +17,23 @@ cp "$JAR" target/libs/
 OS=$(uname -s)
 ARCH=$(uname -m)
 case "$OS/$ARCH" in
-  Darwin/arm64|Darwin/x86_64) INSTALLER_TYPE=dmg; ICON_ARG=(--icon "design/icon/hnscrcpy.icns") ;;
-  Linux/*) INSTALLER_TYPE=deb; ICON_ARG=(--icon "design/icon/hnscrcpy-linux.png") ;; # 需 fakeroot/dpkg（CI ubuntu-latest 已装）
+  Darwin/arm64|Darwin/x86_64) INSTALLER_TYPE=dmg; ICON_ARG=(--icon "design/icon/uniscrcpy.icns") ;;
+  Linux/*) INSTALLER_TYPE=deb; ICON_ARG=(--icon "design/icon/uniscrcpy-linux.png") ;; # 需 fakeroot/dpkg（CI ubuntu-latest 已装）
   *) echo "Windows 请使用 scripts/build-package.ps1"; exit 1 ;;
 esac
 
 rm -rf target/dist
 
-# 1) app-image：免安装直接运行（macOS 为 hnscrcpy.app，Linux 为 hnscrcpy/）
+# 1) app-image：免安装直接运行（macOS 为 uniscrcpy.app，Linux 为 uniscrcpy/）
 jpackage \
   --type app-image \
   --name "$APP" \
   --app-version "$APP_VER" \
   --input target/libs \
   --main-jar "$(basename "$JAR")" \
-  --main-class com.hnscrcpy.Launcher \
+  --main-class com.uniscrcpy.Launcher \
   --java-options "-Xmx1G" \
-  --java-options "-XX:ErrorFile=/tmp/hnscrcpy_hs_err_pid%p.log" \
+  --java-options "-XX:ErrorFile=/tmp/uniscrcpy_hs_err_pid%p.log" \
   "${ICON_ARG[@]}" \
   --dest target/dist
 
@@ -47,9 +47,9 @@ if [ "${INSTALLER:-0}" = "1" ]; then
       --app-version "$APP_VER" \
       --input target/libs \
       --main-jar "$(basename "$JAR")" \
-      --main-class com.hnscrcpy.Launcher \
+      --main-class com.uniscrcpy.Launcher \
       --java-options "-Xmx1G" \
-  --java-options "-XX:ErrorFile=/tmp/hnscrcpy_hs_err_pid%p.log" \
+  --java-options "-XX:ErrorFile=/tmp/uniscrcpy_hs_err_pid%p.log" \
       --linux-package-name "$APP" \
       "${ICON_ARG[@]}" \
       --dest target/dist
@@ -60,9 +60,9 @@ if [ "${INSTALLER:-0}" = "1" ]; then
       --app-version "$APP_VER" \
       --input target/libs \
       --main-jar "$(basename "$JAR")" \
-      --main-class com.hnscrcpy.Launcher \
+      --main-class com.uniscrcpy.Launcher \
       --java-options "-Xmx1G" \
-  --java-options "-XX:ErrorFile=/tmp/hnscrcpy_hs_err_pid%p.log" \
+  --java-options "-XX:ErrorFile=/tmp/uniscrcpy_hs_err_pid%p.log" \
       "${ICON_ARG[@]}" \
       --dest target/dist
   fi

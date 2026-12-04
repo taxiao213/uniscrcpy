@@ -53,3 +53,6 @@ pymobiledevice3-*.zip
 # 工具二进制本地放置（体积大，CI build.yml 按平台自动下载，不入库）
 /src/main/resources/go-ios/
 /src/main/resources/iphone-control/
+
+# 内部工作文档：不入库不进历史（2026-12-05 决策）
+docs/

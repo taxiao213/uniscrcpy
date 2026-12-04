@@ -1,11 +1,11 @@
 /*
- * hnscrcpy — FairPlay(playfair) ekey 解密的 JNI 薄包装。
+ * uniscrcpy — FairPlay(playfair) ekey 解密的 JNI 薄包装。
  *
  * 直接链接 UxPlay 的 playfair 参考实现（hand_garble.c / omg_hax.c / sap_hash.c /
  * modified_md5.c / playfair.c，GPL-2.1+，LGPL）。这些源码是刻意混淆的位运算，
  * 不做任何"翻译"，只编译——正确性即参考实现本身。
  *
- * Java 侧：com.hnscrcpy.adapter.ios.crypto.PlayfairNative
+ * Java 侧：com.uniscrcpy.adapter.ios.crypto.PlayfairNative
  *   private static native int decrypt0(byte[] keymsg164, byte[] ekey72, byte[] out16)
  * （JNI 符号名 = Java_<全限定类名下划线>_decrypt0，改名需同步）
  */
@@ -14,7 +14,7 @@
 #include "playfair.h"
 
 JNIEXPORT jint JNICALL
-Java_com_hnscrcpy_adapter_ios_crypto_PlayfairNative_decrypt0(JNIEnv *env, jclass clz,
+Java_com_uniscrcpy_adapter_ios_crypto_PlayfairNative_decrypt0(JNIEnv *env, jclass clz,
         jbyteArray jKeymsg, jbyteArray jEkey, jbyteArray jOut)
 {
     (void) clz;

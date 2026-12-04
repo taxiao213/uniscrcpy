@@ -1,10 +1,10 @@
 # 构建 Windows 产物，产物在 target/dist/。
-# 默认只生成可直接运行的 app-image（hnscrcpy/hnscrcpy.exe，免安装）；
+# 默认只生成可直接运行的 app-image（uniscrcpy/uniscrcpy.exe，免安装）；
 # 设置环境变量 INSTALLER=1 时额外生成安装包（exe）。
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 
-$APP = "hnscrcpy"
+$APP = "uniscrcpy"
 # 直接从 pom.xml 取版本号：PowerShell 调 mvn.cmd 的 -Dexpression 参数会被搅坏，
 # 把整个 pom 当版本号吐出来（CI 实测）
 $VER = (Select-Xml -Path pom.xml -XPath "/*[local-name()='project']/*[local-name()='version']").Node.InnerText.Trim()
@@ -18,18 +18,18 @@ Copy-Item $JAR target/libs/
 
 Remove-Item -Recurse -Force target/dist -ErrorAction SilentlyContinue
 
-$ICON = "design/icon/hnscrcpy.ico"
+$ICON = "design/icon/uniscrcpy.ico"
 
-# 1) app-image：免安装直接运行 target/dist/hnscrcpy/hnscrcpy.exe
+# 1) app-image：免安装直接运行 target/dist/uniscrcpy/uniscrcpy.exe
 jpackage `
   --type app-image `
   --name $APP `
   --app-version $APP_VER `
   --input target/libs `
   --main-jar (Split-Path $JAR -Leaf) `
-  --main-class com.hnscrcpy.Launcher `
+  --main-class com.uniscrcpy.Launcher `
   --java-options "-Xmx1G" `
-  --java-options "-XX:ErrorFile=$env:TEMP\hnscrcpy_hs_err_pid%p.log" `
+  --java-options "-XX:ErrorFile=$env:TEMP\uniscrcpy_hs_err_pid%p.log" `
   --icon $ICON `
   --dest target/dist
 
@@ -41,9 +41,9 @@ if ($env:INSTALLER -eq "1") {
     --app-version $APP_VER `
     --input target/libs `
     --main-jar (Split-Path $JAR -Leaf) `
-    --main-class com.hnscrcpy.Launcher `
+    --main-class com.uniscrcpy.Launcher `
     --java-options "-Xmx1G" `
-    --java-options "-XX:ErrorFile=$env:TEMP\hnscrcpy_hs_err_pid%p.log" `
+    --java-options "-XX:ErrorFile=$env:TEMP\uniscrcpy_hs_err_pid%p.log" `
     --win-menu `
     --win-shortcut `
     --icon $ICON `

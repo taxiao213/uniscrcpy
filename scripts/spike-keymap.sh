@@ -13,13 +13,13 @@
 #      脚本每 10 键自动重击正文（位置由正文实时 bounds 推导）把光标拉回文末
 #
 # 用法: ./scripts/spike-keymap.sh [serial]
-# 产物: /tmp/hnscrcpy-keymap/keymap-result.txt —— 把内容贴回来用于回填 KeyCharMap
+# 产物: /tmp/uniscrcpy-keymap/keymap-result.txt —— 把内容贴回来用于回填 KeyCharMap
 set -u
-HDC="$HOME/.hnscrcpy/tools/mac-arm64/hdc"
+HDC="$HOME/.uniscrcpy/tools/mac-arm64/hdc"
 SN="${1:-$("$HDC" list targets | head -1)}"
 [ -z "$SN" ] || [ "$SN" = "[Empty]" ] && { echo "无设备连接"; exit 1; }
 
-WORK=/tmp/hnscrcpy-keymap
+WORK=/tmp/uniscrcpy-keymap
 mkdir -p "$WORK"
 RESULT="$WORK/keymap-result.txt"
 : > "$RESULT"

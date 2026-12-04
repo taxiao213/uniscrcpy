@@ -111,28 +111,28 @@ jobs:
         run: ./scripts/build-package.ps1
         env:
           INSTALLER: "1"
-      # 产物命名：hnscrcpy-<tag>-<平台>.<格式>（tag v1.0.0 → hnscrcpy-v1.0.0-macOS-arm64.dmg；
-      # main 分支构建时 ref_name=main，产物为 hnscrcpy-main-* 仅作 CI 验证）
+      # 产物命名：uniscrcpy-<tag>-<平台>.<格式>（tag v1.0.0 → uniscrcpy-v1.0.0-macOS-arm64.dmg；
+      # main 分支构建时 ref_name=main，产物为 uniscrcpy-main-* 仅作 CI 验证）
       - name: Stage release asset (macOS)
         if: runner.os == 'macOS'
         run: |
           mkdir -p target/release-assets
-          cp target/dist/*.dmg "target/release-assets/hnscrcpy-${{ github.ref_name }}-${{ matrix.label }}.dmg"
+          cp target/dist/*.dmg "target/release-assets/uniscrcpy-${{ github.ref_name }}-${{ matrix.label }}.dmg"
       - name: Stage release asset (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force target/release-assets | Out-Null
-          Copy-Item target/dist/*.exe "target/release-assets/hnscrcpy-${{ github.ref_name }}-${{ matrix.label }}-setup.exe"
+          Copy-Item target/dist/*.exe "target/release-assets/uniscrcpy-${{ github.ref_name }}-${{ matrix.label }}-setup.exe"
       - name: Stage release assets (Linux)
         if: runner.os == 'Linux'
         run: |
           mkdir -p target/release-assets
-          cp target/dist/*.deb "target/release-assets/hnscrcpy-${{ github.ref_name }}-${{ matrix.label }}.deb"
-          tar -C target/dist -czf "target/release-assets/hnscrcpy-${{ github.ref_name }}-${{ matrix.label }}.tar.gz" hnscrcpy
+          cp target/dist/*.deb "target/release-assets/uniscrcpy-${{ github.ref_name }}-${{ matrix.label }}.deb"
+          tar -C target/dist -czf "target/release-assets/uniscrcpy-${{ github.ref_name }}-${{ matrix.label }}.tar.gz" uniscrcpy
       - uses: actions/upload-artifact@v4
         with:
-          name: hnscrcpy-${{ github.ref_name }}-${{ matrix.label }}
+          name: uniscrcpy-${{ github.ref_name }}-${{ matrix.label }}
           path: target/release-assets/*
           if-no-files-found: error
 
@@ -141,14 +141,24 @@ jobs:
     needs: package
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4 # release 正文按 tag 读 docs/RELEASE_NOTES_<tag>.md
+      - uses: actions/checkout@v4
+      # 发布说明惯例（2.0 起）：正文=annotated tag message。
+      # 本地保持 docs/RELEASE_NOTES_<tag>.md 为底稿（docs/ 不进仓库），
+      # 打 tag 时：git tag -a vX.Y.Z -F docs/RELEASE_NOTES_vX.Y.Z.md
+      - name: Resolve release notes (annotated tag message)
+        run: |
+          TAG_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.sha')
+          gh api "repos/${GITHUB_REPOSITORY}/git/tags/${TAG_SHA}" --jq '.message' > notes.md \
+            || echo "Release ${GITHUB_REF_NAME}" > notes.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/download-artifact@v4
         with:
-          pattern: hnscrcpy-*
+          pattern: uniscrcpy-*
           path: dist
           merge-multiple: true
       # 重打同名 tag 时该 Release 已存在：action-gh-release 只更新产物不更新正文，
-      # 先删除旧 Release（保留 tag）再创建，确保正文来自本 tag 的 notes 文件
+      # 先删除旧 Release（保留 tag）再创建，确保正文来自本 tag 的 notes
       - name: Delete existing release (re-tag safe)
         run: gh release delete "${{ github.ref_name }}" --yes --cleanup-tag=false || true
         env:
@@ -157,6 +167,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
-          body_path: docs/RELEASE_NOTES_${{ github.ref_name }}.md
+          body_path: notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

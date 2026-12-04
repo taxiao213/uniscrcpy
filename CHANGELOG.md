@@ -4,7 +4,7 @@
 
 ### 新增
 - 投屏窗口「窗口置顶」菜单项增加 ✓ 勾选态显示（此前无任何状态反馈，状态栏提示又被每秒 FPS 统计覆盖，置顶是否生效不可见）
-- ASCII 打字快通道：全部 95 个可打印 ASCII 字符（含大写与移位符号，Shift 组合键实测可用）逐键直发 uinput 键盘事件，单字符延迟 ~900ms → ~130ms；与文本攒批共用控制线程保证「先文后键」顺序；中文与未映射字符仍走 inputText 批量注入。键码表已经 `scripts/spike-keymap.sh` 真机标定（修正：空格=2050 非文档值 2052，方向键=2012-2015 非 2071-2074）；异常设备可用 `-Dhnscrcpy.keyFastPath=false` 整体回退
+- ASCII 打字快通道：全部 95 个可打印 ASCII 字符（含大写与移位符号，Shift 组合键实测可用）逐键直发 uinput 键盘事件，单字符延迟 ~900ms → ~130ms；与文本攒批共用控制线程保证「先文后键」顺序；中文与未映射字符仍走 inputText 批量注入。键码表已经 `scripts/spike-keymap.sh` 真机标定（修正：空格=2050 非文档值 2052，方向键=2012-2015 非 2071-2074）；异常设备可用 `-Duniscrcpy.keyFastPath=false` 整体回退
 
 ### 修复
 - 看门狗误杀静态画面流（hosScrcpy 1.0.20 起 IDR 请求不再强制推帧）：改为桥内探活 + 输入预言机 + 5 分钟纯静默兜底，画面静止时不再周期性黑屏重连
@@ -55,15 +55,15 @@
 - 快捷键（macOS ⌘ / Win·Linux Ctrl）：⌘T 置顶 / ⇧⌘S 截图 / ⌘R 旋转 / ⇧⌘= 音量加 / ⌘- 音量减 / ⌘⌫ 返回 / ⇧⌘H 主页 / ⇧⌘O 最近任务
 - 右侧悬浮竖排工具条 + ☰ 下拉菜单（样式对标 DevEco Testing 远控面板）：窗口置顶、关于
 - 画面圆角裁剪 + 投影，深色背景悬浮布局；音量± 走 uinput（16/17）
-- 设备旋转自适应；截图保存 ~/Pictures/hnscrcpy/
+- 设备旋转自适应；截图保存 ~/Pictures/uniscrcpy/
 - 断流自动重连：视频流异常断开时指数退避重连（1s→10s，最多 5 次），状态栏提示重连进度
 - 静默断流看门狗：每 10s 请求 IDR 心跳，连续两轮无新帧判死重连（设备侧退出/被抢占时 gRPC 可能无任何异常回调）
 - CLI：--serial / --max-size(预留) / --bit-rate / --fps / --no-control / --help / --version
-- 配置持久化 ~/.hnscrcpy/config.properties
+- 配置持久化 ~/.uniscrcpy/config.properties
 
 ### 工程
-- 三平台 hdc + libusb 内置，运行时释放到 ~/.hnscrcpy/tools/
-- hosScrcpy jar 运行时发现（env / ~/.hnscrcpy/lib / JetBrains 插件目录），不进包
+- 三平台 hdc + libusb 内置，运行时释放到 ~/.uniscrcpy/tools/
+- hosScrcpy jar 运行时发现（env / ~/.uniscrcpy/lib / JetBrains 插件目录），不进包
 - jpackage 打包：macOS dmg、Windows exe；GitHub Actions 三平台 CI
 - 82 个单元测试，行覆盖率 83%（jacoco，UI/会话装配层除外）
 - golden 样本（sample1.h264，48 帧真机采集）解码回归测试

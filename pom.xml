@@ -4,14 +4,14 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>com.hnscrcpy</groupId>
-    <artifactId>hnscrcpy</artifactId>
-    <version>1.0.3</version>
+    <groupId>com.uniscrcpy</groupId>
+    <artifactId>uniscrcpy</artifactId>
+    <version>2.0.0</version>
     <packaging>jar</packaging>
 
-    <name>hnscrcpy</name>
+    <name>uniscrcpy</name>
     <description>鸿蒙 NEXT 投屏远控桌面工具（类似 scrcpy 体验）</description>
-    <url>https://github.com/taxiao213/hnscrcpy</url>
+    <url>https://github.com/taxiao213/uniscrcpy</url>
 
     <licenses>
         <license>
@@ -248,13 +248,13 @@
                 <configuration>
                     <excludes>
                         <!-- UI/会话装配层由真机冒烟与截图验证覆盖，不计入分母 -->
-                        <exclude>com/hnscrcpy/App.class</exclude>
-                        <exclude>com/hnscrcpy/Launcher.class</exclude>
-                        <exclude>com/hnscrcpy/ui/*</exclude>
-                        <exclude>com/hnscrcpy/ui/spike/*</exclude>
-                        <exclude>com/hnscrcpy/core/session/*</exclude>
+                        <exclude>com/uniscrcpy/App.class</exclude>
+                        <exclude>com/uniscrcpy/Launcher.class</exclude>
+                        <exclude>com/uniscrcpy/ui/*</exclude>
+                        <exclude>com/uniscrcpy/ui/spike/*</exclude>
+                        <exclude>com/uniscrcpy/core/session/*</exclude>
                         <!-- 平台适配层：真机依赖（hdc/hosScrcpy 桥），由真机冒烟覆盖 -->
-                        <exclude>com/hnscrcpy/adapter/harmony/*</exclude>
+                        <exclude>com/uniscrcpy/adapter/harmony/*</exclude>
                         <!-- JDK 内部类，jacoco 在 JDK 25 下无法插桩，静默 -->
                         <exclude>sun/util/resources/cldr/**</exclude>
                         <!-- 测试期动态编译的 hosScrcpy 桩类（JDK 25 字节码），不插桩 -->
@@ -277,7 +277,7 @@
                 <artifactId>javafx-maven-plugin</artifactId>
                 <version>0.0.8</version>
                 <configuration>
-                    <mainClass>com.hnscrcpy.App</mainClass>
+                    <mainClass>com.uniscrcpy.App</mainClass>
                 </configuration>
             </plugin>
             <plugin>

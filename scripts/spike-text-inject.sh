@@ -4,7 +4,7 @@
 # 验证: ① uitest uiInput inputText 是否存在 ② ASCII/中文注入效果
 #       ③ 注入是否重点击坐标 ④ uinput 键值（ESC/方向键）
 set -u
-HDC="$HOME/.hnscrcpy/tools/mac-arm64/hdc"
+HDC="$HOME/.uniscrcpy/tools/mac-arm64/hdc"
 SN="${1:-$("$HDC" list targets | head -1)}"
 [ -z "$SN" ] || [ "$SN" = "[Empty]" ] && { echo "无设备连接"; exit 1; }
 echo "== 设备: $SN =="

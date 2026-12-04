@@ -19,11 +19,11 @@ video iv     = SHA512("AirPlayStreamIV"  + streamConnectionID ‖ videoKeyBase)[
 
 ```bash
 UXPLAY_DIR=/path/to/UxPlay native/ios-playfair/build.sh target/native
-# 运行：-Dhnscrcpy.playfair.lib=$PWD/target/native/libhnscrcpy_playfair.dylib
-#   或：export HNSCRCPY_PLAYFAIR_LIB=...
+# 运行：-Duniscrcpy.playfair.lib=$PWD/target/native/libuniscrcpy_playfair.dylib
+#   或：export UNISCRCPY_PLAYFAIR_LIB=...
 ```
 
-Java 入口：`com.hnscrcpy.adapter.ios.crypto.PlayfairNative.decrypt(byte[164], byte[72]) → byte[16]`。
+Java 入口：`com.uniscrcpy.adapter.ios.crypto.PlayfairNative.decrypt(byte[164], byte[72]) → byte[16]`。
 库缺失时 `decrypt` 抛 `IllegalStateException`，`isAvailable()` 返回 false，会话其余部分不受影响。
 
 ## ⚠️ 许可评估（分发前必须决定）
