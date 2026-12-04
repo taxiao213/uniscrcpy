@@ -1093,8 +1093,6 @@ public final class ControlCenterView {
         });
         p.getChildren().add(paramRow("同设备多开", multiOpenToggle));
 
-        p.getChildren().add(label("通用（Android / HarmonyOS / iOS）", "subhead"));
-
         HBox saveRow = new HBox(8);
         Button save = ghostBtn("保存为默认配置", null, "");
         save.setMaxWidth(Double.MAX_VALUE);
