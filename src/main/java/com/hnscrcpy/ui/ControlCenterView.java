@@ -501,19 +501,18 @@ public final class ControlCenterView {
             guide.setPadding(new Insets(14, 16, 14, 16));
             guide.getStyleClass().addAll("card", "dashed");
 
-            // 主通道（USB CoreDevice，推荐）
+            // 主通道（USB CoreDevice，推荐）——三行简明文案（用户定稿 2026-12-04）
             VBox main = new VBox(4,
                     label("① 插 USB 线 → iPhone 点「信任这台电脑」", "dev-sub"),
                     label("② iPhone 设置 → 隐私与安全性 → 开启开发者模式", "dev-sub"),
-                    label("③ hnscrcpy 自动投屏（go-ios CoreDevice）+ 远控（iphone-control 原生）", "dev-sub"),
-                    label("   ✅ iOS 27+ 零签名  🔒 全功能（触摸/按键/文本/录屏）", "dev-sub"));
+                    label("③ 自动投屏远控 iOS 27+ 零签名", "dev-sub"));
+            // 精简卡片（2026-12-04 用户定稿）：只留标题 + ①②③ 三步，
+            // 删除「推荐：USB CoreDevice 通道」「— 或 —」「备用：WiFi AirPlay」三行
             guide.getChildren().addAll(
                     Icons.icon("apple", 22, WEB_IOS),
                     new VBox(4,
                             label("iOS 适配器 · 已就绪", "dev-name"),
-                            new VBox(label("推荐：USB CoreDevice 通道", "dev-sub"), main),
-                            label("— 或 —", "dev-sub"),
-                            label("备用：WiFi AirPlay 屏幕镜像（只读投屏，无远控）", "dev-sub")));
+                            main));
             cardBox.getChildren().add(guide);
         }
 
@@ -1167,7 +1166,9 @@ public final class ControlCenterView {
         }
         String[][] batchBtns = {{"camera", "截图"}, {"back", "返回"}, {"home", "主页"},
                 {"recents", "任务"}, {"volup", "音量+"}, {"voldown", "音量-"},
-                {"screenoff", "熄屏"}, {"rotate-h", "横屏"}, {"rotate-v", "竖屏"}};
+                {"screenoff", "熄屏"}};
+        // 横屏/竖屏按钮已删除（2026-12-04 用户定稿：旋转语义绑定各投屏窗口，批量下发无意义；
+        // 单窗旋转仍在投屏窗工具栏）。broadcast 的 rotate- 分支保留为防御。
         for (int i = 0; i < batchBtns.length; i++) {
             final String[] def = batchBtns[i];
             Button b = ghostBtn(def[1], def[0], "");

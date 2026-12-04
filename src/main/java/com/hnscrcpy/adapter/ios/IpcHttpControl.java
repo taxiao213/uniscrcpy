@@ -419,9 +419,11 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
     static String ctlSockSend(String jsonLine) throws Exception {
         try (SocketChannel ch = IpcEndpoint.open(ENDPOINT)) {
             ch.write(StandardCharsets.UTF_8.encode(jsonLine.endsWith("\n") ? jsonLine : jsonLine + "\n"));
-            // 读到行尾（daemon 每请求回一行 JSON）
+            // 读到行尾（daemon 每请求回一行 JSON）。收原始字节后整体 UTF-8 解码——
+            // 逐字节 (char)(b&0xFF) 拼串曾把 daemon 中文应答（"已按 volume_up"等）
+            // 炸成 Latin-1 乱码（2026-12-04 批量直连实测现形）
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream(256);
             ByteBuffer one = ByteBuffer.allocate(1);
-            StringBuilder sb = new StringBuilder(128);
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
             while (System.nanoTime() < deadline) {
                 one.clear().limit(1);
@@ -433,12 +435,12 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
                 if (b == '\n') {
                     break;
                 }
-                sb.append((char) (b & 0xFF));
-                if (sb.length() > 4_000_000) {
+                buf.write(b);
+                if (buf.size() > 4_000_000) {
                     break; // 防御上限：须容纳 screenshot 的大 base64（65536 会截断致解析失败）
                 }
             }
-            return sb.toString();
+            return buf.toString(StandardCharsets.UTF_8);
         }
     }
 
