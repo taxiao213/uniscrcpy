@@ -644,21 +644,10 @@ public final class MirrorWindow {
     }
 
     private void onAbout() {
-        Alert alert = new Alert(Alert.AlertType.INFORMATION);
-        alert.setTitle("关于 hnscrcpy");
-        alert.setHeaderText("hnscrcpy v" + com.hnscrcpy.App.VERSION);
-        // displayName 已包含序列号，不再重复拼接
+        // displayName 已包含序列号，不再重复拼接；内容/样式走共享 AboutDialog
+        // （视频源实现细节行已删，2026-12-05 用户定稿）
         String deviceText = device != null ? device.displayName() : "未连接";
-        alert.setContentText("鸿蒙 NEXT 投屏远控工具\n设备: " + deviceText
-                + "\n\n视频源: hosScrcpy H.264 流 · avcodec 直解渲染"
-                + "\n\n作者: 微信公众号「他晓」\nGitHub: https://github.com/taxiao213"
-                + "\n邮箱: yin13753884368@163.com");
-        alert.initOwner(stage);
-        // 弹窗样式与主窗口一致（默认 Modena 蓝按钮与整体风格不搭）
-        var pane = alert.getDialogPane();
-        pane.getStyleClass().add("about-dialog");
-        pane.getStylesheets().add(toolbarStylesheetUrl());
-        alert.showAndWait();
+        AboutDialog.showWithDevice(stage, deviceText);
     }
 
     /**

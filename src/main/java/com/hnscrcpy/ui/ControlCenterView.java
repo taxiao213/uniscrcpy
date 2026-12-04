@@ -1367,8 +1367,14 @@ public final class ControlCenterView {
         bar.getChildren().addAll(statusTools);
         Region grow = new Region();
         HBox.setHgrow(grow, Priority.ALWAYS);
-        bar.getChildren().addAll(grow, statusCounts,
-                label("hnscrcpy v" + com.hnscrcpy.App.VERSION + " · 控制中心", "faint"));
+        // 版本行可点击 → 关于弹窗（桌面惯例落位：状态栏右下角，不新增区块；
+        // 2026-12-05 用户需求：控制中心加软件介绍入口）
+        Label about = label("hnscrcpy v" + com.hnscrcpy.App.VERSION + " · 控制中心", "faint");
+        about.setTooltip(new Tooltip("点击查看评论软件介绍"));
+        about.setCursor(javafx.scene.Cursor.HAND);
+        about.setOnMouseClicked(e -> AboutDialog.showSoftware(root.getScene() == null
+                ? null : root.getScene().getWindow()));
+        bar.getChildren().addAll(grow, statusCounts, about);
         return bar;
     }
 
