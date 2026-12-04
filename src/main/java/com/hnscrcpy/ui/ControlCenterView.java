@@ -1277,6 +1277,10 @@ public final class ControlCenterView {
                             case "recents" -> s.controller().keyRecentTasks();
                             case "volup" -> s.controller().keyVolumeUp();
                             case "voldown" -> s.controller().keyVolumeDown();
+                            // 熄屏：三平台统一 keyPower（iOS=press_button lock 锁屏语义，
+                            // Android/鸿蒙=电源键）。2026-12-04 修复：此前无此 case，
+                            // 投屏中的设备点熄屏被 default 静默丢弃
+                            case "screenoff" -> s.controller().keyPower();
                             default -> {
                             }
                         }

@@ -53,6 +53,11 @@ public final class BatchDirectOps {
         if (action == Action.ROTATE_HORIZONTAL || action == Action.ROTATE_VERTICAL) {
             return false;
         }
+        // iOS：daemon press_button 枚举只有 home/volume_up/volume_down/lock——
+        // 返回/最近任务无系统按键通道（手势仅存在于投屏窗口内），未投屏置灰
+        if (platform == Platform.IOS) {
+            return action != Action.BACK && action != Action.RECENTS;
+        }
         return true;
     }
 
@@ -104,6 +109,29 @@ public final class BatchDirectOps {
             return f == null ? DirectResult.fail("截图失败（详见应用日志）")
                     : DirectResult.ok("已保存 " + f);
         }
+        if (platform == Platform.IOS) {
+            // iPhone 未投屏批量：daemon ctl.sock press_button（daemon 常驻，无需会话）。
+            // 2026-12-04 修复：此前 iOS 无任何分支，fall through 进鸿蒙 hdc 分支全军覆没。
+            String button = iosButton(action);
+            if (button == null) {
+                return DirectResult.fail(action == Action.BACK || action == Action.RECENTS
+                        ? "iPhone 无系统返回/最近任务键（投屏窗内手势可用）" : "不支持的动作");
+            }
+            try {
+                String resp = com.hnscrcpy.adapter.ios.IpcHttpControl.directSendRaw(
+                        "{\"op\":\"press_button\",\"button\":\"" + button + "\"}");
+                if (resp == null || resp.isBlank()) {
+                    return DirectResult.fail("daemon 无应答（iphone-control 未运行？）");
+                }
+                if (resp.contains("\"kind\":\"error\"")) {
+                    return DirectResult.fail("daemon: " + extractField(resp, "message"));
+                }
+                String text = extractField(resp, "text");
+                return DirectResult.ok(text.isEmpty() ? "已下发" : text);
+            } catch (Exception e) {
+                return DirectResult.fail("连不上 daemon（ctl.sock）: " + e.getMessage());
+            }
+        }
         if (platform == Platform.ANDROID) {
             Integer code = switch (action) {
                 case BACK -> 4;
@@ -145,6 +173,24 @@ public final class BatchDirectOps {
             Files.createDirectories(dir);
             String ts = new SimpleDateFormat("yyyyMMdd-HHmmss").format(new Date());
             String tag = serial.replaceAll("[^A-Za-z0-9._-]", "-");
+            if (platform == Platform.IOS) {
+                // daemon screenshot op：原生分辨率 JPEG（无 adb/hdc 落盘拉取环节）。
+                // 锁屏时 daemon 拒截（error），如实上抛文案。
+                byte[] jpeg = com.hnscrcpy.adapter.ios.IpcHttpControl.directScreenshotJpeg();
+                if (jpeg == null) {
+                    log.warn("ios batch screenshot null (daemon down or screen locked): {}", serial);
+                    return null;
+                }
+                Path local = dir.resolve("screenshot-" + tag + "-" + ts + ".png");
+                var img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(jpeg));
+                if (img == null) {
+                    log.warn("ios batch screenshot jpeg decode failed: {} ({}B)", serial, jpeg.length);
+                    return null;
+                }
+                javax.imageio.ImageIO.write(img, "png", local.toFile());
+                log.info("ios batch screenshot saved: {}", local);
+                return local;
+            }
             if (platform == Platform.ANDROID) {
                 String adb = AdbLocator.locate().toString();
                 String remote = "/sdcard/Download/hnscrcpy-shot-" + tag + ".png";
@@ -177,6 +223,48 @@ public final class BatchDirectOps {
             log.warn("batch direct screenshot error: {} : {}", serial, e.toString());
             return null;
         }
+    }
+
+    // ---- iOS 直连映射（纯函数，单测锁定） ----
+
+    /** 动作 → daemon press_button 枚举（home/volume_up/volume_down/lock 之外无键）。 */
+    public static String iosButton(Action action) {
+        return switch (action) {
+            case HOME -> "home";
+            case VOLUME_UP -> "volume_up";
+            case VOLUME_DOWN -> "volume_down";
+            case SCREEN_OFF -> "lock";
+            default -> null;
+        };
+    }
+
+    /** 从 daemon 行 JSON 提取字符串字段（"key":"value"）；无则空串。 */
+    static String extractField(String json, String key) {
+        int i = json.indexOf("\"" + key + "\":\"");
+        if (i < 0) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int p = i + key.length() + 4; p < json.length(); p++) {
+            char c = json.charAt(p);
+            if (c == '"') {
+                break;
+            }
+            if (c == '\\' && p + 1 < json.length()) {
+                char n = json.charAt(++p);
+                sb.append(switch (n) {
+                    case 'n' -> '\n';
+                    case 'r' -> '\r';
+                    case 't' -> '\t';
+                    case '"' -> '"';
+                    case '\\' -> '\\';
+                    default -> n;
+                });
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     // ---- 命令构造（纯函数，单测锁定 argv） ----

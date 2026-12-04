@@ -186,6 +186,22 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
         }
     }
 
+    // ---- 批量直连（无投屏会话；daemon 常驻即可用，2026-12-04 iOS 批量修复）----
+
+    /** 直发一行 op JSON 并取回应答（不经会话控制通道，daemon 独立常驻）。 */
+    public static String directSendRaw(String opJson) throws Exception {
+        return ctlSockSend(opJson);
+    }
+
+    /** 直连原生截屏（批量面板未投屏路径）；daemon 不在/锁屏拒绝 → null。 */
+    public static byte[] directScreenshotJpeg() {
+        try {
+            return parseJpegBase64(ctlSockSend("{\"op\":\"screenshot\"}\n"));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** 从 screenshot op 响应提取 jpeg_base64 并解码；格式不符返回 null。 */
     static byte[] parseJpegBase64(String resp) {
         if (resp == null) {

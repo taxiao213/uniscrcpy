@@ -111,4 +111,44 @@ class BatchDirectOpsTest {
                     .as("HARMONY " + a).isNotEqualTo(expected);
         }
     }
+
+    @Test
+    @DisplayName("iOS 未投屏：daemon press_button 覆盖的动作可用；BACK/RECENTS/旋转 置灰")
+    void supportsIdle_ios() {
+        assertThat(BatchDirectOps.supportsIdle(Platform.IOS, BatchDirectOps.Action.HOME)).isTrue();
+        assertThat(BatchDirectOps.supportsIdle(Platform.IOS, BatchDirectOps.Action.VOLUME_UP)).isTrue();
+        assertThat(BatchDirectOps.supportsIdle(Platform.IOS, BatchDirectOps.Action.VOLUME_DOWN)).isTrue();
+        assertThat(BatchDirectOps.supportsIdle(Platform.IOS, BatchDirectOps.Action.SCREEN_OFF)).isTrue();
+        assertThat(BatchDirectOps.supportsIdle(Platform.IOS, BatchDirectOps.Action.SCREENSHOT)).isTrue();
+        // iPhone 无系统返回/最近任务键（手势仅投屏窗内）；旋转绑定窗口语义
+        assertThat(BatchDirectOps.supportsIdle(Platform.IOS, BatchDirectOps.Action.BACK)).isFalse();
+        assertThat(BatchDirectOps.supportsIdle(Platform.IOS, BatchDirectOps.Action.RECENTS)).isFalse();
+        assertThat(BatchDirectOps.supportsIdle(Platform.IOS, BatchDirectOps.Action.ROTATE_HORIZONTAL)).isFalse();
+    }
+
+    @Test
+    @DisplayName("iOS 动作→press_button 映射锁定 daemon 枚举（home/volume_up/volume_down/lock）")
+    void iosButton_mapping() {
+        assertThat(BatchDirectOps.iosButton(BatchDirectOps.Action.HOME)).isEqualTo("home");
+        assertThat(BatchDirectOps.iosButton(BatchDirectOps.Action.VOLUME_UP)).isEqualTo("volume_up");
+        assertThat(BatchDirectOps.iosButton(BatchDirectOps.Action.VOLUME_DOWN)).isEqualTo("volume_down");
+        // 熄屏 = lock（按一下锁屏键语义，2026-12-01 定稿与投屏窗 keyPower 同源）
+        assertThat(BatchDirectOps.iosButton(BatchDirectOps.Action.SCREEN_OFF)).isEqualTo("lock");
+        assertThat(BatchDirectOps.iosButton(BatchDirectOps.Action.BACK)).isNull();
+        assertThat(BatchDirectOps.iosButton(BatchDirectOps.Action.RECENTS)).isNull();
+    }
+
+    @Test
+    @DisplayName("daemon 应答字段提取：成功 text / 失败 message / 转义还原")
+    void extractField_daemonResponses() {
+        assertThat(BatchDirectOps.extractField(
+                "{\"kind\":\"text\",\"text\":\"已按 volume_up\",\"outcome\":{}}", "text"))
+                .isEqualTo("已按 volume_up");
+        assertThat(BatchDirectOps.extractField(
+                "{\"kind\":\"error\",\"message\":\"手机已锁屏，且没有配置锁屏密码\"}", "message"))
+                .isEqualTo("手机已锁屏，且没有配置锁屏密码");
+        assertThat(BatchDirectOps.extractField("{\"a\":1}", "message")).isEmpty();
+        assertThat(BatchDirectOps.extractField(
+                "{\"kind\":\"text\",\"text\":\"line1\\nline2\"}", "text")).isEqualTo("line1\nline2");
+    }
 }
