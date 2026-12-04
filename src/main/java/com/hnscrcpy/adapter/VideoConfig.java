@@ -23,4 +23,8 @@ public record VideoConfig(int maxSize, int bitRateMbps, int fps, int iFrameInter
     public VideoConfig withFps(int fps) {
         return new VideoConfig(maxSize, bitRateMbps, fps, iFrameIntervalMs, scale);
     }
+
+    public VideoConfig withScale(int scale) {
+        return new VideoConfig(maxSize, bitRateMbps, fps, iFrameIntervalMs, scale);
+    }
 }

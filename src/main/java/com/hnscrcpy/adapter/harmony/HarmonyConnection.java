@@ -42,14 +42,31 @@ public final class HarmonyConnection implements DeviceConnection {
         Path jar = HosScrcpyLocator.locate()
                 .orElseThrow(() -> new AdapterException(HosScrcpyLocator.guidance()));
         Path hdcPath = HdcLocator.locate();
-        this.bridge = HosScrcpyBridge.open(jar, sn, hdcPath.toString(), config);
-        this.stream = new HosScrcpyStream(bridge, sn);
         HdcClient hdc = new HdcClient(hdcPath);
+        // 先查原生分辨率再把 maxSize 映射成 hosScrcpy 的整数 scale 因子（会话打开一次性生效）。
+        // hosScrcpy 无 maxSize API，只有 setScale(int)（设备侧服务参数 -scale N，1=原生）：
+        // scale = ceil(原生长边 / maxSize)——取"不超出所选档位"的最小整数分比（档位近似语义，
+        // 区别于 Android scrcpy 的精确封顶）。2026-12-04 修复：此前 maxSize 从未传给设备，
+        // 分辨率调节对鸿蒙无效（用户实测反馈）。
+        int[] nativeSize = hdc.screenSize(sn).orElse(FALLBACK_SCREEN);
+        int nativeLong = Math.max(nativeSize[0], nativeSize[1]);
+        int scale = 1;
+        if (config.maxSize() > 0 && nativeLong > 0) {
+            scale = Math.max(1, (int) Math.ceil((double) nativeLong / config.maxSize()));
+        }
+        VideoConfig effective = config.scale() == scale ? config : config.withScale(scale);
+        if (scale != 1) {
+            log.info("harmony scale mapped: maxSize={} native={}x{} → scale={}（设备编码约 {}x{}）",
+                    config.maxSize(), nativeSize[0], nativeSize[1], scale,
+                    nativeSize[0] / scale, nativeSize[1] / scale);
+        }
+        this.bridge = HosScrcpyBridge.open(jar, sn, hdcPath.toString(), effective);
+        this.stream = new HosScrcpyStream(bridge, sn);
         this.controller = new DeviceController(bridge, hdc, sn);
         this.textInjector = new TextInjector(
                 new DeviceShell(
                         (cmd, timeout) -> bridge.executeShellCommand(cmd, timeout), hdc, sn), sn);
-        this.screenSize = hdc.screenSize(sn).orElse(FALLBACK_SCREEN);
+        this.screenSize = nativeSize;
         this.serial = sn;
     }
 
