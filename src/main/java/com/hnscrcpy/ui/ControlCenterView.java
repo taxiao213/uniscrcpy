@@ -1077,9 +1077,9 @@ public final class ControlCenterView {
 
         p.getChildren().add(label("● Android 专属", "subhead"));
         p.getChildren().add(paramRow("连接通道", segOf("reverse")));
-
-        p.getChildren().add(label("通用（Android / HarmonyOS / iOS）", "subhead"));
-        // 同设备多开：交互开关，读写 AppConfig，三平台统一生效
+        // 同设备多开：Android 专属能力（iOS daemon 任务独占、鸿蒙设备侧单例——
+        // 2026-12-04 定稿从通用区挪入 Android 专属区；开关读写 AppConfig，
+        // App.openDevice 侧对非 Android 平台一律聚焦现有窗口）
         javafx.scene.control.ToggleButton multiOpenToggle = new javafx.scene.control.ToggleButton();
         multiOpenToggle.getStyleClass().add("chip");
         multiOpenToggle.setSelected(config.multiOpen());
@@ -1089,9 +1089,11 @@ public final class ControlCenterView {
             config.setMultiOpen(on);
             multiOpenToggle.setText(on ? "允许" : "禁止");
             config.save();
-            UiLog.info("同设备多开：" + (on ? "允许（点击已投屏设备开新窗口）" : "禁止（点击已投屏设备仅聚焦现有窗口）"));
+            UiLog.info("同设备多开（Android 专属）：" + (on ? "允许（点击已投屏设备开新窗口）" : "禁止（点击已投屏设备仅聚焦现有窗口）"));
         });
         p.getChildren().add(paramRow("同设备多开", multiOpenToggle));
+
+        p.getChildren().add(label("通用（Android / HarmonyOS / iOS）", "subhead"));
 
         HBox saveRow = new HBox(8);
         Button save = ghostBtn("保存为默认配置", null, "");

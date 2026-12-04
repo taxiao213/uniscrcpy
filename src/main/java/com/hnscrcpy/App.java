@@ -311,8 +311,9 @@ public class App extends Application {
         String serial = device.serial();
         DeviceAdapter adapter = registry.adapterFor(platform);
 
-        // 同设备多开（三平台统一由用户开关决定）：关闭时已有窗口只聚焦，开启时分配新槽位
-        if (!config.multiOpen()) {
+        // 同设备多开：Android 专属（用户开关 + 平台双重门控）。iOS daemon 任务独占、
+        // 鸿蒙设备侧单例——第二会话握手必败，非 Android 平台一律聚焦现有窗口
+        if (!config.multiOpen() || platform != Platform.ANDROID) {
             MirrorWindow existing = findWindow(serial);
             if (existing != null) {
                 existing.requestFocus();
@@ -333,7 +334,7 @@ public class App extends Application {
                 + (slot.isEmpty() ? "" : "（槽位 " + slot + "）"));
     }
 
-    /** 同设备多开槽位（三平台统一；multiOpen=false 时上层已聚焦返回，不会到这里开第二槽）。 */
+    /** 同设备多开槽位（Android 专属；开关关闭或非 Android 平台时上层已聚焦返回，不会到这里开第二槽）。 */
     private String nextSlot(String serial, Platform platform) {
         int n = 1;
         while (mirrorWindows.containsKey(serial + (n == 1 ? "" : "#" + n))) {

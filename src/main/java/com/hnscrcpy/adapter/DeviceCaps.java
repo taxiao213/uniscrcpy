@@ -53,7 +53,7 @@ public record DeviceCaps(
                 true,  KeysLevel.FULL,           // KEY_RECENT_TASKS=2720 已实现
                 true,  TextLevel.FULL,
                 true,  false,                    // clipboardFrom ✅，clipboardTo 未实现
-                false, false, false, true, false,   // multiOpen：鸿蒙支持同设备多开（受用户开关控制）
+                false, false, false, false, false,   // multiOpen：鸿蒙设备侧单例不支持同设备多开（2026-12-04 定稿，多开仅 Android）
                 true,                            // 旋转：hosScrcpy force-landscape/virtual 绑定投屏窗口
                 true                             // 最近任务：KEY_2720 已实现
         );
@@ -98,7 +98,7 @@ public record DeviceCaps(
                 true,  KeysLevel.PARTIAL,
                 true,  TextLevel.FULL,
                 false, false,
-                false, false, false, true, false,   // multiOpen：iOS 原生支持多开（daemon 多客户端，受用户开关控制）
+                false, false, false, false, false,   // multiOpen：iOS daemon 任务独占不支持同设备多开（2026-12-04 定稿，多开仅 Android；流广播器虽支持 N 客户端但第二会话 task open 被拒）
                 false,                           // 旋转：daemon 无 rotation op
                 true                             // 最近任务：固定显示，点击提示功能开发中（用户定稿）
         );
@@ -123,7 +123,7 @@ public record DeviceCaps(
                 true,  KeysLevel.PARTIAL,
                 true,  TextLevel.MIXED,
                 false, false,
-                false, true, true, true, false,    // multiOpen：iOS DeviceKit 支持多开（受用户开关控制）
+                false, true, true, false, false,    // multiOpen：DeviceKit 路线同样不支持（2026-12-04 定稿，多开仅 Android）
                 false,                           // 旋转：DeviceKit/WDA 无旋转通道
                 false                            // 最近任务：同左（静默不支持部分值）
         );
