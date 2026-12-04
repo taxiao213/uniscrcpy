@@ -1,6 +1,6 @@
 # uniscrcpy
 
-> 曾用名 hnscrcpy（1.x 鸿蒙单端起家），2.0 起统一支持 安卓 · iOS · 鸿蒙 NEXT
+> 曾用名 hnscrcpy（鸿蒙单端起家）。uniscrcpy v1.0.0 全新出发：统一支持 安卓 · iOS · 鸿蒙 NEXT 三端投屏远控
 
 安卓 · iOS · 鸿蒙 NEXT 三端统一投屏远控桌面工具 —— 类似 scrcpy 的体验：
 打开即用，无需安装 Java / hdc / 任何环境，即可将设备屏幕实时镜像到
@@ -14,17 +14,17 @@ Windows / macOS / Linux 窗口，并用键鼠远程操作。
 
 ## 软件截图
 
-| 主界面：设备自动发现，双击投屏 | 竖屏投屏 + 侧边悬浮工具栏 |
+| 控制中心主界面：三端设备自动发现 | iOS 投屏（iphone-control 原生通道） |
 |:---:|:---:|
-| <img src="docs/images/001.png" width="380"> | <img src="docs/images/002.png" width="380"> |
+| <img src="assets/images/uniscrcpy.png" width="380"> | <img src="assets/images/uniscrcpy_ios.png" width="380"> |
 
-| 快捷菜单：置顶/截图/旋转/音量/导航键 | 竖屏视频播放：高负载零丢帧 |
+| Android 投屏（scrcpy 协议） | 鸿蒙 NEXT 投屏（hosScrcpy） |
 |:---:|:---:|
-| <img src="docs/images/003.png" width="380"> | <img src="docs/images/004.png" width="380"> |
+| <img src="assets/images/uniscrcpy_android.png" width="380"> | <img src="assets/images/uniscrcpy_hn.png" width="380"> |
 
-| 横屏视频播放：窗口自动跟随旋转 | |
+| 横屏投屏：窗口自动跟随旋转 | 控制中心 · 卡片视图 |
 |:---:|:---:|
-| <img src="docs/images/005.png" width="380"> | |
+| <img src="assets/images/uniscrcpy_horizontal.png" width="380"> | <img src="assets/images/main.png" width="380"> |
 
 ## 功能
 
@@ -65,6 +65,62 @@ Windows / macOS / Linux 窗口，并用键鼠远程操作。
    ```
 
 > 无线模式带宽受 WLAN 限制，高帧率场景建议优先 USB。
+
+## Windows 前置环境（首次 iPhone 控制必读）
+
+Windows 上控制 iPhone 需要两个系统组件，**仅需安装一次**：
+
+| 组件 | 作用 |
+|------|------|
+| **Apple Mobile Device Support**（AMDS x64） | iPhone USB 识别 + `Apple Mobile Device Service` 服务，daemon 通过它发现并连接手机 |
+| **VC++ 2015-2022 x64 运行库** | daemon 可执行文件依赖的 MSVC 运行时（新装系统常缺失） |
+
+本仓库 [`installer/windows/`](installer/windows/) 已内置两者官方原始安装包：
+`AppleMobileDeviceSupport64.msi` · `vc_redist.x64.exe`（SHA256 见 `SHA256SUMS.txt`）。
+
+### 方式一：一键脚本（推荐）
+
+以**管理员身份**打开 PowerShell，进入解压目录的 `installer\windows`，执行：
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\install-prereq.ps1
+```
+
+脚本会校验安装包哈希 → 静默安装 AMDS 与 VC++ 运行库 → 检查服务状态，
+结束后打印手机端后续步骤。
+
+### 方式二：手动安装
+
+依次双击运行（均选默认选项）：
+
+1. `AppleMobileDeviceSupport64.msi`
+2. `vc_redist.x64.exe`
+
+### 方式三：官方源自行下载
+
+- AMDS x64：Apple 官方支持文档 [Mobile Device Support 下载页](https://support.apple.com/zh-cn/ht204081)
+  （Windows 版随 iTunes for Windows / Apple Devices 附带，亦可用 winget：`winget install Apple.AppleMobileDeviceSupport`）
+- VC++ x64：<https://aka.ms/vs/17/release/vc_redist.x64.exe>
+
+### 装完驱动后（手机侧，共三步）
+
+1. 数据线**直插**电脑 USB 口（不要用 hub），iPhone 弹「信任此电脑」→ 信任
+2. iPhone **设置 → 隐私与安全性 → 开发者模式** → 开启并重启（投屏/控制必需）
+3. 若驱动刚装好时手机已插着：**拔下重插一次**，触发服务识别设备
+
+### 验证是否就绪
+
+```powershell
+Get-Service "Apple Mobile Device Service"   # 应为 Running
+```
+
+或直接在 uniscrcpy 控制中心看设备列表是否出现 iPhone。
+
+> ⚠️ **不要**安装微软商店版 Apple Devices/iTunes 后混用——商店版会覆盖经典 AMDS 的
+> 服务目录导致识别异常（上游已知问题），三选一即可。
+> 开发者镜像（DDI）无需手工挂载：daemon 会自动处理，且 DDI 记录在手机上，
+> 换电脑不需要重新挂载。
 
 ## 下载
 
@@ -147,4 +203,4 @@ uniscrcpy 自有代码以 **[Apache License 2.0](LICENSE)** 授权，`Copyright 
 
 | 微信公众号「他晓」 | 客户交流群（扫码进群） | 个人微信 |
 |:---:|:---:|:---:|
-| <img src="docs/images/qrcode_gzh.jpg" width="200"> | <img src="docs/images/qrcode_group.jpg" width="200"> | <img src="docs/images/qrcode_wechat.png" width="200"> |
+| <img src="assets/images/qrcode_gzh.jpg" width="200"> | <img src="assets/images/qrcode_group.jpg" width="200"> | <img src="assets/images/qrcode_wechat.png" width="200"> |
