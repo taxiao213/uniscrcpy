@@ -1,5 +1,25 @@
 # Changelog
 
+## v2.0.0（2026-12-05）
+
+### 变更
+- **项目更名 hnscrcpy → uniscrcpy**：统一支持 安卓 · iOS · 鸿蒙 NEXT 三端投屏远控
+- 全量改名：Java 包 `com.uniscrcpy`、配置目录 `~/.uniscrcpy`、系统属性 `-Duniscrcpy.*`、
+  产物名 `uniscrcpy-<版本>-<平台>`（与 1.x 不兼容不迁移，全新开始）
+- 发布说明改为随 annotated tag message 发布（docs 不再入库）
+
+### 新增（自 1.0.3 起）
+- iOS 三端能力收编：iphone-control 原生通道（免签 HID 触摸 + HEVC 投屏，iOS 27+）
+- **Windows 主机支持**：fork 补丁全链打通（daemon v1.0.0 六平台发布），Windows 端
+  设备枚举/投屏/远控实测
+- 鸿蒙分辨率档位真实生效（maxSize→scale 映射，断开重连应用）
+
+### 修复（自 1.0.3 起）
+- iOS 投屏黑屏（go-ios 急切构造）、HEVC 花屏/丢帧（scaler 风暴 + 参考链 resync + 'K' 催帧）
+- iOS 批量控制接通 daemon 直连（截图/主页/音量/熄屏，未投屏亦可用）
+- daemon 中文应答 UTF-8 乱码
+
+
 ## v1.0.3（2026-10-25）
 
 ### 新增
