@@ -70,14 +70,15 @@
 
 1. **Download** from [Releases](https://github.com/taxiao213/uniscrcpy/releases/latest)
 
-   | Platform | Artifact (portable, with checksum) |
-   |----------|----------|
-   | macOS Apple Silicon | `uniscrcpy-v<ver>-macOS-arm64.tar.gz` + `.sha256` |
-   | macOS Intel | `uniscrcpy-v<ver>-macOS-x86_64.tar.gz` + `.sha256` |
-   | Windows x64 | `uniscrcpy-v<ver>-windows-x64.zip` + `.sha256` |
-   | Linux x86_64 | `uniscrcpy-v<ver>-linux-x64.tar.gz` + `.sha256` |
+   | Platform | Installer | Portable (with checksum) |
+   |----------|-----------|--------------------------|
+   | macOS Apple Silicon | `uniscrcpy-v<ver>-macOS-arm64.dmg` | `uniscrcpy-v<ver>-macOS-arm64.tar.gz` + `.sha256` |
+   | macOS Intel | `uniscrcpy-v<ver>-macOS-x86_64.dmg` | `uniscrcpy-v<ver>-macOS-x86_64.tar.gz` + `.sha256` |
+   | Windows x64 | `uniscrcpy-v<ver>-windows-x64-setup.exe` | `uniscrcpy-v<ver>-windows-x64.zip` + `.sha256` |
+   | Linux x86_64 | `uniscrcpy-v<ver>-linux-x64.deb` | `uniscrcpy-v<ver>-linux-x64.tar.gz` + `.sha256` |
 
-   > Extract and run — archives contain `uniscrcpy(.app)` plus README/LICENSE docs. Verify: `shasum -a 256 -c uniscrcpy-*.sha256`.
+   > **Installers**: drag-and-drop the dmg; run the setup.exe; double-click the deb or `sudo dpkg -i`.
+   > **Portable**: extract and run — the whole folder IS the app (`uniscrcpy(.app)` plus README/LICENSE docs). Verify: `shasum -a 256 -c uniscrcpy-*.sha256`.
    > macOS gatekeeper: right-click → Open. Windows SmartScreen: More info → Run anyway.
 
 2. **Plug in the phone** with a direct USB cable (no hubs)

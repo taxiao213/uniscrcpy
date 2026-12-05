@@ -68,14 +68,15 @@
 
 1. **下载**：[Releases](https://github.com/taxiao213/uniscrcpy/releases/latest) 取对应平台安装包
 
-   | 平台 | 产物（免安装，附校验） |
-   |------|------|
-   | macOS Apple Silicon | `uniscrcpy-v<版本>-macOS-arm64.tar.gz` + `.sha256` |
-   | macOS Intel | `uniscrcpy-v<版本>-macOS-x86_64.tar.gz` + `.sha256` |
-   | Windows x64 | `uniscrcpy-v<版本>-windows-x64.zip` + `.sha256` |
-   | Linux x86_64 | `uniscrcpy-v<版本>-linux-x64.tar.gz` + `.sha256` |
+   | 平台 | 安装包 | 免安装包（附校验） |
+   |------|------|------|
+   | macOS Apple Silicon | `uniscrcpy-v<版本>-macOS-arm64.dmg` | `uniscrcpy-v<版本>-macOS-arm64.tar.gz` + `.sha256` |
+   | macOS Intel | `uniscrcpy-v<版本>-macOS-x86_64.dmg` | `uniscrcpy-v<版本>-macOS-x86_64.tar.gz` + `.sha256` |
+   | Windows x64 | `uniscrcpy-v<版本>-windows-x64-setup.exe` | `uniscrcpy-v<版本>-windows-x64.zip` + `.sha256` |
+   | Linux x86_64 | `uniscrcpy-v<版本>-linux-x64.deb` | `uniscrcpy-v<版本>-linux-x64.tar.gz` + `.sha256` |
 
-   > 解压即用，包内含 `uniscrcpy(.app)` 与 README/LICENSE 等文档；完整性校验 `shasum -a 256 -c uniscrcpy-*.sha256`。
+   > **安装包**：dmg 双击拖入；setup.exe 双击安装；deb 双击或 `sudo dpkg -i`。
+   > **免安装包**：解压即用，包内含 `uniscrcpy(.app)` 与 README/LICENSE 等文档——整个文件夹即应用本体，完整性校验 `shasum -a 256 -c uniscrcpy-*.sha256`。
    > macOS 首次打开提示"未受信任"：右键 → 打开；Windows SmartScreen：更多信息 → 仍要运行。
 
 2. **插手机**：数据线直插电脑 USB 口（勿经 hub）

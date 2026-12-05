@@ -67,12 +67,17 @@ jobs:
       - name: Package (macOS/Linux)
         if: runner.os != 'Windows'
         run: ./scripts/build-package.sh
+        env:
+          INSTALLER: "1" # CI 产出安装包（mac=dmg / linux=deb）+ 免安装 app-image；本地默认只出 app-image
       - name: Package (Windows)
         if: runner.os == 'Windows'
         run: ./scripts/build-package.ps1
-      # 发布产物格式（2026-12-05 定稿，对齐 iphone-control 仓库风格）：免安装包 + SHA256 成对。
-      # tar.gz/zip 顶层目录 uniscrcpy-<tag>-<平台>/，内含 app-image 本体与 README.md、
-      # README.en.md、LICENSE、THIRD-PARTY-NOTICES.md 文档。不再产出 dmg/deb/setup.exe。
+        env:
+          INSTALLER: "1" # jpackage exe 安装包（WiX 3.x runner 已预装）+ 免安装 app-image
+      # 发布产物格式（2026-12-06 定稿）：每平台 安装包 + 免安装包 双产物，均 SHA256 成对。
+      # 安装包：macOS=dmg、Windows=setup.exe（WiX）、Linux=deb，改名 uniscrcpy-<tag>-<平台>.<格式>。
+      # 免安装包：tar.gz/zip 顶层目录 uniscrcpy-<tag>-<平台>/，内含 app-image 本体与
+      # README.md、README.en.md、LICENSE、THIRD-PARTY-NOTICES.md 文档。
       # main 分支构建时 ref_name=main（uniscrcpy-main-*），仅作 CI 验证。
       - name: Stage portable release assets (macOS/Linux)
         if: runner.os != 'Windows'
@@ -89,8 +94,16 @@ jobs:
           tar -czf "$T.tar.gz" -C stage "$T"
           if [ "$(uname)" = "Darwin" ]; then
             shasum -a 256 "$T.tar.gz" > "$T.tar.gz.sha256"
+            # 安装包：dmg（jpackage 输出 uniscrcpy-<ver>.dmg）
+            cp target/dist/*.dmg "$T.dmg"
+            shasum -a 256 "$T.dmg" > "$T.dmg.sha256"
+            mv "$T.dmg" "$T.dmg.sha256" target/release-assets/
           else
             sha256sum "$T.tar.gz" > "$T.tar.gz.sha256"
+            # 安装包：deb（jpackage 输出 uniscrcpy_<ver>-1_amd64.deb）
+            cp target/dist/*.deb "$T.deb"
+            sha256sum "$T.deb" > "$T.deb.sha256"
+            mv "$T.deb" "$T.deb.sha256" target/release-assets/
           fi
           mv "$T.tar.gz" "$T.tar.gz.sha256" target/release-assets/
           ls -la target/release-assets/
@@ -107,6 +120,12 @@ jobs:
           $h = (Get-FileHash "$T.zip" -Algorithm SHA256).Hash
           "$h  $T.zip" | Out-File "$T.zip.sha256" -Encoding ascii
           Copy-Item "$T.zip","$T.zip.sha256" target/release-assets/
+          # 安装包：setup.exe（jpackage 输出 uniscrcpy-<ver>.exe 在 dist 顶层，
+          # app-image 的 uniscrcpy.exe 在 dist/uniscrcpy/ 子目录内，glob 只命中前者）
+          Copy-Item target/dist/*.exe "$T-setup.exe"
+          $hi = (Get-FileHash "$T-setup.exe" -Algorithm SHA256).Hash
+          "$hi  $T-setup.exe" | Out-File "$T-setup.exe.sha256" -Encoding ascii
+          Move-Item "$T-setup.exe","$T-setup.exe.sha256" target/release-assets/
       - uses: actions/upload-artifact@v4
         with:
           name: uniscrcpy-${{ github.ref_name }}-${{ matrix.label }}

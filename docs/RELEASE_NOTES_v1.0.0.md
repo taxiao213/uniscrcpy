@@ -25,15 +25,17 @@ uniscrcpy 是 **安卓 · iOS · 鸿蒙 NEXT** 三端统一的桌面投屏远控
 
 ## 安装
 
-| 平台 | 产物（免安装 + SHA256 成对） | 说明 |
+| 平台 | 安装包 | 免安装包（SHA256 成对） |
 |------|------|------|
-| macOS Apple Silicon | `uniscrcpy-v1.0.0-macOS-arm64.tar.gz` + `.sha256` | 解压得 uniscrcpy.app；首次右键→打开 |
-| macOS Intel | `uniscrcpy-v1.0.0-macOS-x86_64.tar.gz` + `.sha256` | 同上 |
-| Windows x64 | `uniscrcpy-v1.0.0-windows-x64.zip` + `.sha256` | 解压即用；SmartScreen 选"仍要运行" |
-| Linux x86_64 | `uniscrcpy-v1.0.0-linux-x64.tar.gz` + `.sha256` | 解压即用 |
+| macOS Apple Silicon | `uniscrcpy-v1.0.0-macOS-arm64.dmg` | `uniscrcpy-v1.0.0-macOS-arm64.tar.gz` + `.sha256` |
+| macOS Intel | `uniscrcpy-v1.0.0-macOS-x86_64.dmg` | `uniscrcpy-v1.0.0-macOS-x86_64.tar.gz` + `.sha256` |
+| Windows x64 | `uniscrcpy-v1.0.0-windows-x64-setup.exe` | `uniscrcpy-v1.0.0-windows-x64.zip` + `.sha256` |
+| Linux x86_64 | `uniscrcpy-v1.0.0-linux-x64.deb` | `uniscrcpy-v1.0.0-linux-x64.tar.gz` + `.sha256` |
 
-包内均附 README.md / README.en.md / LICENSE / THIRD-PARTY-NOTICES.md；
-校验：`shasum -a 256 -c uniscrcpy-v1.0.0-*.sha256`。
+安装包：dmg 双击拖入；setup.exe 双击安装；deb 双击或 `sudo dpkg -i`。
+免安装包解压得 uniscrcpy(.app)，整个文件夹即应用本体，内附 README.md / README.en.md / LICENSE /
+THIRD-PARTY-NOTICES.md；校验：`shasum -a 256 -c uniscrcpy-v1.0.0-*.sha256`。
+macOS 首次打开右键→打开；Windows SmartScreen 选"仍要运行"。
 
 > 从 hnscrcpy 迁移：两者为独立程序，请先卸载/删除旧版；数据目录 `~/.hnscrcpy`
 > 不会自动迁移（新版本使用 `~/.uniscrcpy`）。
