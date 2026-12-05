@@ -29,6 +29,8 @@ public final class AdbDeviceMonitor implements DeviceEnumerator {
     private final Map<String, DeviceInfo> detailCache = new LinkedHashMap<>();
     private ScheduledExecutorService scheduler;
     private List<String> lastSerials = List.of();
+    /** 上次各设备连接状态（unauthorized→device 串号不变，状态须单独比对否则永远早退）。 */
+    private Map<String, String> lastStates = Map.of();
 
     public AdbDeviceMonitor(AdbClient adb, Listener listener) {
         this.adb = adb;
@@ -85,30 +87,46 @@ public final class AdbDeviceMonitor implements DeviceEnumerator {
 
     private void poll() {
         List<AdbClient.DeviceEntry> entries = adb.listTargetsDetailed();
-        List<String> keys = entries.stream().map(AdbClient.DeviceEntry::serial).toList();
-        if (keys.equals(lastSerials)) {
+        List<String> serials = entries.stream().map(AdbClient.DeviceEntry::serial).toList();
+        Map<String, String> states = new LinkedHashMap<>();
+        for (AdbClient.DeviceEntry e : entries) {
+            states.put(e.serial(), e.state());
+        }
+        if (serials.equals(lastSerials) && states.equals(lastStates)) {
             return;
         }
         for (String sn : lastSerials) {
-            if (!keys.contains(sn)) {
+            if (!serials.contains(sn)) {
                 com.uniscrcpy.diag.DiagnosticRegistry.deviceOffline(sn);
             }
         }
-        for (String sn : keys) {
+        for (String sn : serials) {
             if (!lastSerials.contains(sn)) {
                 com.uniscrcpy.diag.DiagnosticRegistry.deviceOnline(sn, sn);
             }
         }
-        lastSerials = keys;
-        List<DeviceInfo> devices = entries.stream().map(e -> detailCache.computeIfAbsent(e.serial(), sn -> {
-            if ("device".equals(e.state())) {
-                return adb.describe(sn);
+        lastSerials = serials;
+        lastStates = states;
+        List<DeviceInfo> devices = entries.stream().map(e -> {
+            // 缓存仅在"缓存已是 device 态且本轮仍 device 态"时复用；待授权/离线占位
+            // 不可永久缓存（授权后要立刻重取型号——此前 computeIfAbsent 把占位缓存死）
+            DeviceInfo cached = detailCache.get(e.serial());
+            if (cached != null && "device".equals(cached.state()) && "device".equals(e.state())) {
+                return cached;
             }
-            // 未授权/离线：不产生 getprop 流量，给出可读状态
-            String model = "unauthorized".equals(e.state()) ? "（待授权：请在手机上允许 USB 调试）" : "（离线）";
-            return new DeviceInfo(sn, model, "", com.uniscrcpy.adapter.Platform.ANDROID,
-                    e.state(), 0);
-        })).toList();
+            DeviceInfo info;
+            if ("device".equals(e.state())) {
+                info = adb.describe(e.serial());
+            } else {
+                // 未授权/离线：不产生 getprop 流量，给出可读状态
+                String model = "unauthorized".equals(e.state())
+                        ? "（待授权：请在手机上允许 USB 调试）" : "（离线）";
+                info = new DeviceInfo(e.serial(), model, "", com.uniscrcpy.adapter.Platform.ANDROID,
+                        e.state(), 0);
+            }
+            detailCache.put(e.serial(), info);
+            return info;
+        }).toList();
         if (listener != null) {
             listener.onDevicesChanged(devices);
         }
