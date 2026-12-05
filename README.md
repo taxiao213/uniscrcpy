@@ -1,4 +1,8 @@
   <p align="center">
+    <img src="assets/images/uniscrcpy_banner.jpeg" alt="uniscrcpy banner" width="100%">
+  </p>
+
+  <p align="center">
     把 <strong>安卓 · iOS · 鸿蒙 NEXT</strong> 三端手机的实时画面投到桌面并用键鼠反向控制——
     打开即用：JRE 与全部设备侧工具链内置在安装包中，<strong>零环境配置</strong>，
     一台电脑同时驱动多台设备。

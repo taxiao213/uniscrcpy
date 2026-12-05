@@ -1,5 +1,9 @@
 
   <p align="center">
+    <img src="assets/images/uniscrcpy_banner.jpeg" alt="uniscrcpy banner" width="100%">
+  </p>
+
+  <p align="center">
     Mirror and control <strong>Android · iOS · HarmonyOS NEXT</strong> phones from your desktop with
     keyboard &amp; mouse — zero setup: the JRE and every device-side toolchain is bundled in the
     installer, and one computer can drive multiple devices at once.
