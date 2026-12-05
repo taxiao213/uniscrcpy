@@ -161,6 +161,7 @@ public final class BatchDirectOps {
             case RECENTS -> runHdc(hdcUinputCommand(hdc, serial, 2720));
             case VOLUME_UP -> runHdc(hdcUinputCommand(hdc, serial, 16));
             case VOLUME_DOWN -> runHdc(hdcUinputCommand(hdc, serial, 17));
+            case SCREEN_OFF -> runHdc(hdcUinputCommand(hdc, serial, 18));
             default -> DirectResult.fail("不支持的动作");
         };
     }
