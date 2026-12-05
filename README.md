@@ -48,17 +48,17 @@
 
 ## 📸 软件截图
 
-| iOS 投屏（iphone-control 原生通道） | 横屏投屏：窗口自动跟随旋转 |
+| 控制中心：三端设备自动发现 | Android 投屏 + 悬浮工具条 |
 |:---:|:---:|
-| <img src="assets/images/uniscrcpy_ios.png" width="300"> | <img src="assets/images/uniscrcpy_horizontal.png" width="460"> |
+| <img src="assets/images/main.png" width="380"> | <img src="assets/images/uniscrcpy_android.png" width="300"> |
 
-| Android 投屏（scrcpy 协议） | 鸿蒙 NEXT 投屏（hosScrcpy） |
+| iOS 投屏 + 悬浮工具条 | 多设备同时投屏 |
 |:---:|:---:|
-| <img src="assets/images/uniscrcpy_android.png" width="300"> | <img src="assets/images/uniscrcpy_hn.png" width="300"> |
+| <img src="assets/images/uniscrcpy_ios.png" width="300"> | <img src="assets/images/uniscrcpy.png" width="460"> |
 
-| 控制中心 · 卡片视图 | 投屏远控 |
+| 鸿蒙 NEXT 投屏（hosScrcpy） | 横屏投屏：窗口自动跟随旋转 |
 |:---:|:---:|
-| <img src="assets/images/main.png" width="420"> | <img src="assets/images/uniscrcpy.png" width="420"> |
+| <img src="assets/images/uniscrcpy_hn.png" width="300"> | <img src="assets/images/uniscrcpy_horizontal.png" width="460"> |
 
 ## 🚀 快速开始
 
