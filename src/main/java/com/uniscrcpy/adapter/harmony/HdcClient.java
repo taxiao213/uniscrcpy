@@ -159,13 +159,37 @@ public class HdcClient {
         return shell(sn, "param get " + name).trim();
     }
 
+    /** hdc 瞬时错误串（如 [Fail][E000004] 通道建立中）与空值都不算有效参数值。 */
+    private static boolean invalidParam(String v) {
+        return v.isBlank() || v.equals("null") || v.contains("[Fail]");
+    }
+
     /** 填充设备详情（型号 / 系统版本）。 */
     public DeviceInfo describe(String sn) {
         String model = getParam(sn, "const.product.name");
-        if (model.isBlank() || model.equals("null")) {
+        if (invalidParam(model)) {
             model = getParam(sn, "const.product.model");
         }
+        if (invalidParam(model)) {
+            // 设备刚上线时 hdc 报 [Fail][E000004]（communication channel is being
+            // established），属瞬时态：等 2s 重试一次；仍失败则留空，不把错误串当型号
+            try {
+                Thread.sleep(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            model = getParam(sn, "const.product.name");
+            if (invalidParam(model)) {
+                model = getParam(sn, "const.product.model");
+            }
+        }
+        if (invalidParam(model)) {
+            model = "";
+        }
         String os = getParam(sn, "const.product.software.version");
+        if (invalidParam(os)) {
+            os = "";
+        }
         return new DeviceInfo(sn, model, os);
     }
 
