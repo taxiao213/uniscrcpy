@@ -25,11 +25,15 @@ uniscrcpy 是 **安卓 · iOS · 鸿蒙 NEXT** 三端统一的桌面投屏远控
 
 ## 安装
 
-| 平台 | 产物 | 说明 |
+| 平台 | 产物（免安装 + SHA256 成对） | 说明 |
 |------|------|------|
-| macOS | `uniscrcpy-v1.0.0-macOS-arm64.dmg` / `macOS-x86_64.dmg` | 首次打开右键→打开 |
-| Windows | `uniscrcpy-v1.0.0-windows-x64-setup.exe` | SmartScreen 提示选"更多信息→仍要运行" |
-| Linux | `uniscrcpy-v1.0.0-linux-x64.deb` / `.tar.gz` | tar.gz 解压即用 |
+| macOS Apple Silicon | `uniscrcpy-v1.0.0-macOS-arm64.tar.gz` + `.sha256` | 解压得 uniscrcpy.app；首次右键→打开 |
+| macOS Intel | `uniscrcpy-v1.0.0-macOS-x86_64.tar.gz` + `.sha256` | 同上 |
+| Windows x64 | `uniscrcpy-v1.0.0-windows-x64.zip` + `.sha256` | 解压即用；SmartScreen 选"仍要运行" |
+| Linux x86_64 | `uniscrcpy-v1.0.0-linux-x64.tar.gz` + `.sha256` | 解压即用 |
+
+包内均附 README.md / README.en.md / LICENSE / THIRD-PARTY-NOTICES.md；
+校验：`shasum -a 256 -c uniscrcpy-v1.0.0-*.sha256`。
 
 > 从 hnscrcpy 迁移：两者为独立程序，请先卸载/删除旧版；数据目录 `~/.hnscrcpy`
 > 不会自动迁移（新版本使用 `~/.uniscrcpy`）。
