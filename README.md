@@ -56,7 +56,7 @@
 |:---:|:---:|
 | <img src="assets/images/uniscrcpy_android.png" width="300"> | <img src="assets/images/uniscrcpy_hn.png" width="300"> |
 
-| 控制中心 · 卡片视图 | 控制中心 · 列表视图 |
+| 控制中心 · 卡片视图 | 投屏远控 |
 |:---:|:---:|
 | <img src="assets/images/main.png" width="420"> | <img src="assets/images/uniscrcpy.png" width="420"> |
 

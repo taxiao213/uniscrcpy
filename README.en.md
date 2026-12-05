@@ -58,7 +58,7 @@
 |:---:|:---:|
 | <img src="assets/images/uniscrcpy_android.png" width="300"> | <img src="assets/images/uniscrcpy_hn.png" width="300"> |
 
-| Control center · card view | Control center · list view |
+| Control center · card view | mirroring & remote |
 |:---:|:---:|
 | <img src="assets/images/main.png" width="420"> | <img src="assets/images/uniscrcpy.png" width="420"> |
 
