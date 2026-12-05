@@ -50,17 +50,17 @@
 
 ## 📸 Screenshots
 
-| iOS mirroring (iphone-control native channel) | Landscape mirroring: window follows rotation |
+| Control center: all three platforms auto-discovered | Android mirroring + floating toolbar |
 |:---:|:---:|
-| <img src="assets/images/uniscrcpy_ios.png" width="300"> | <img src="assets/images/uniscrcpy_horizontal.png" width="460"> |
+| <img src="assets/images/main.png" width="380"> | <img src="assets/images/uniscrcpy_android.png" width="300"> |
 
-| Android mirroring (scrcpy protocol) | HarmonyOS NEXT mirroring (hosScrcpy) |
+| iOS mirroring + floating toolbar | Multiple devices at once |
 |:---:|:---:|
-| <img src="assets/images/uniscrcpy_android.png" width="300"> | <img src="assets/images/uniscrcpy_hn.png" width="300"> |
+| <img src="assets/images/uniscrcpy_ios.png" width="300"> | <img src="assets/images/uniscrcpy.png" width="460"> |
 
-| Control center · card view | mirroring & remote |
+| HarmonyOS NEXT mirroring (hosScrcpy) | Landscape: window follows rotation |
 |:---:|:---:|
-| <img src="assets/images/main.png" width="420"> | <img src="assets/images/uniscrcpy.png" width="420"> |
+| <img src="assets/images/uniscrcpy_hn.png" width="300"> | <img src="assets/images/uniscrcpy_horizontal.png" width="460"> |
 
 ## 🚀 Quick Start
 
