@@ -117,8 +117,9 @@
 
 ## 🪟 Windows Prerequisites (required for iPhone control on Windows)
 
-Two system components, **installed once** — official original installers are bundled in
-[`installer/windows/`](installer/windows/) (checksums in `SHA256SUMS.txt`):
+Two system components, **installed once** — shipped with every Release (grab
+`uniscrcpy-v<ver>-windows-prereq.tar.gz` from the release assets; it contains everything below). The
+same files also live in the repo at [`installer/windows/`](installer/windows/) (checksums in `SHA256SUMS.txt`):
 
 | Component | Purpose |
 |-----------|---------|

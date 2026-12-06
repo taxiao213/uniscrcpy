@@ -14,8 +14,9 @@ uniscrcpy 是 **安卓 · iOS · 鸿蒙 NEXT** 三端统一的桌面投屏远控
 
 **平台支持**
 - 主机：macOS 12+（Apple Silicon / Intel）、Windows 10/11 x64、Linux x86_64
-- Windows 控制 iPhone 所需前置组件（AMDS + VC++ 运行库）安装包已随仓库
-  `installer/windows/` 分发，一键脚本 `install-prereq.ps1` 装好即用
+- Windows 控制 iPhone 所需前置组件（AMDS + VC++ 运行库）已随 Release 单独打包：
+  `uniscrcpy-v1.0.0-windows-prereq.tar.gz`（内含一键脚本 `install-prereq.ps1` 与校验文件），
+  管理员 PowerShell 运行脚本即装好；仓库 `installer/windows/` 亦存同款
 
 **体验细节**
 - 设备自动发现（USB / 无线调试），双击投屏；多设备同屏工作
@@ -30,6 +31,7 @@ uniscrcpy 是 **安卓 · iOS · 鸿蒙 NEXT** 三端统一的桌面投屏远控
 | macOS Apple Silicon | `uniscrcpy-v1.0.0-macOS-arm64.dmg` | `uniscrcpy-v1.0.0-macOS-arm64.tar.gz` + `.sha256` |
 | macOS Intel | `uniscrcpy-v1.0.0-macOS-x86_64.dmg` | `uniscrcpy-v1.0.0-macOS-x86_64.tar.gz` + `.sha256` |
 | Windows x64 | `uniscrcpy-v1.0.0-windows-x64-setup.exe` | `uniscrcpy-v1.0.0-windows-x64.zip` + `.sha256` |
+| Windows 前置组件（可选） | `uniscrcpy-v1.0.0-windows-prereq.tar.gz` + `.sha256` | AMDS + VC++ 运行库 + 一键脚本 |
 | Linux x86_64 | `uniscrcpy-v1.0.0-linux-x64.deb` | `uniscrcpy-v1.0.0-linux-x64.tar.gz` + `.sha256` |
 
 安装包：dmg 双击拖入；setup.exe 双击安装；deb 双击或 `sudo dpkg -i`。

@@ -114,7 +114,7 @@ macOS / Linux 主机：装好即用。Windows 主机：需一次性前置安装�
 
 ## 🪟 Windows 前置环境（Windows 控制 iPhone 必读）
 
-两个系统组件，**仅装一次**，本仓库 [`installer/windows/`](installer/windows/) 已内置官方原始安装包（SHA256 见 `SHA256SUMS.txt`）：
+两个系统组件，**仅装一次**——已随 Release 打包发布（下载页取 `uniscrcpy-v<版本>-windows-prereq.tar.gz`，内含下方全部文件）；本仓库 [`installer/windows/`](installer/windows/) 亦存同款（SHA256 见 `SHA256SUMS.txt`）：
 
 | 组件 | 作用 |
 |------|------|
