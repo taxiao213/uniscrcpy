@@ -68,7 +68,13 @@ public final class IpcLocator {
         String res = "/iphone-control/" + resourceDir() + "/" + name;
         try (InputStream in = IpcLocator.class.getResourceAsStream(res)) {
             if (in != null) {
-                return extractBundled(res, name);
+                Path bin = extractBundled(res, name);
+                if (Platform.os() == Platform.Os.WINDOWS) {
+                    // wind 是常驻 daemon（回环 TCP 8200）：mac/Linux 常驻由 launchd/systemd
+                    // 承担，Windows 没有任何拉起机制——app 必须自己负责，否则 8200 永远不通
+                    startBundledDaemon(bin);
+                }
+                return bin;
             }
         } catch (IOException e) {
             log.debug("bundled iphone-control extract failed: {}", e.toString());
@@ -88,7 +94,10 @@ public final class IpcLocator {
     }
 
     static String binaryName() {
-        return Platform.os() == Platform.Os.WINDOWS ? "iphone-control.exe" : "iphone-control";
+        // Windows 打包的是常驻 daemon 形态 iphone-control-wind.exe（名字必须对齐
+        // 资源目录里的实际文件，否则 getResourceAsStream 落空 → iOS 发现整体失效）；
+        // mac/Linux 是 CLI+常驻 daemon 同体，名为 iphone-control
+        return Platform.os() == Platform.Os.WINDOWS ? "iphone-control-wind.exe" : "iphone-control";
     }
 
     static Path extractBundled(String resource, String binaryName) throws IOException {
@@ -107,11 +116,59 @@ public final class IpcLocator {
 
     /** 验证 iphone-control 二进制可用（status 命令能正常输出）。 */
     public static boolean verify(Path bin) {
+        if (Platform.os() == Platform.Os.WINDOWS) {
+            // wind 是常驻 daemon：可用性由 8200 端口连通性决定（startBundledDaemon
+            // 已负责拉起），不吃 status CLI 子命令——按 CLI 验证会误杀
+            return Files.isRegularFile(bin);
+        }
         try {
             ProcessRunner.Result r = ProcessRunner.run(
                     List.of(bin.toString(), "status"), 5, TimeUnit.SECONDS);
             return r.ok() && (r.stdout().contains("状态") || r.stdout().contains("daemon") || r.stdout().contains("就绪"));
         } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Windows daemon 端口（与 IpcHttpControl.DEFAULT_BASE_URL 的 8200 一致）。 */
+    private static final int WIND_PORT = 8200;
+
+    /**
+     * 拉起 wind 常驻 daemon 并等待 8200 就绪（已在跑则跳过，幂等）。
+     * 会保留一个 daemon 控制台窗口（与"手动保持窗口运行"的既有用法一致，兼当日志面板）。
+     */
+    private static void startBundledDaemon(Path windExe) {
+        if (daemonPortOpen()) {
+            log.info("wind daemon already listening on {}", WIND_PORT);
+            return;
+        }
+        try {
+            new ProcessBuilder(windExe.toString()).start();
+            log.info("wind daemon launched: {}", windExe);
+        } catch (IOException e) {
+            log.warn("wind daemon launch failed: {}", e.toString());
+            return;
+        }
+        for (int i = 0; i < 20; i++) { // 最多等 10s 端口就绪
+            if (daemonPortOpen()) {
+                log.info("wind daemon ready on {} (waited {}ms)", WIND_PORT, (i + 1) * 500L);
+                return;
+            }
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        log.warn("wind daemon did not open {} in 10s (may still be booting)", WIND_PORT);
+    }
+
+    private static boolean daemonPortOpen() {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", WIND_PORT), 300);
+            return true;
+        } catch (IOException e) {
             return false;
         }
     }
