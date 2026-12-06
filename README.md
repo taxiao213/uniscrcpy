@@ -135,9 +135,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 **验证**：`Get-Service "Apple Mobile Device Service"` 应为 Running；装好后**拔插一次数据线**触发识别。
 
 > ⚠️ 勿混装微软商店版 Apple Devices/iTunes（会覆盖经典 AMDS 目录，上游已知问题）。
-> ℹ️ iPhone 控制还需 iphone-control daemon（wind）运行：当前从
-> [iphone-control Releases](https://github.com/taxiao213/iphone-control/releases) 取
-> `iphone-control-wind-*-windows-x64.zip` 解压后保持窗口运行；后续版本将随安装包分发并自动拉起（见[路线](#-路线)）。
+> ℹ️ iPhone 控制由随包内置的 iphone-control daemon（wind）**自动运行**，无需手动下载或启动。
 
 ## 🖱️ 操作说明
 
@@ -187,6 +185,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 | iPhone 没出现（Windows） | AMDS 服务 Running？→ **拔插一次线** → 手机已「信任」？ |
 | iPhone 提示开发者模式关闭 | 设置 → 隐私与安全性 → 开发者模式，开启并重启 |
 | 安卓/鸿蒙没出现 | USB 调试开了？手机上「允许调试」授权弹框点了吗 |
+| Windows 安装报"另一个版本已安装" | 同版本重装需先在 设置→应用 卸载旧版；升级到更高版本则自动替换 |
 | 投屏黑屏 | 多为手机**锁屏**（系统安全机制）——解锁即恢复 |
 | 卡顿 | 优先 USB；调低码率；无线需同 WLAN |
 | macOS 打不开 | 右键 → 打开（未做付费公证） |
@@ -200,7 +199,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 - [ ] 设备农场（多机分组管理、批量装机、批量截图）
 - [ ] 投屏内嵌 AI Agent（自然语言驱动手机）
-- [ ] Windows 全功能：iphone-control daemon 随包分发、自动拉起、开机自启与设备事件感知，开箱即用
+- [ ] Windows 收尾：daemon 开机自启与设备事件感知（随包分发 + 自动拉起已于 v1.0.0 完成）
 - [ ] 三端能力对齐：iOS 文件传输、三端音频转发、剪贴板双向、远程镜像与镜像流分发
 
 ## ⚠️ 已知限制

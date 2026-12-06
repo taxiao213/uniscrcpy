@@ -139,9 +139,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 **Verify**: `Get-Service "Apple Mobile Device Service"` should be Running; **unplug/replug** the cable afterwards to trigger enumeration.
 
 > ⚠️ Do not mix the Microsoft-Store Apple Devices/iTunes with classic AMDS (known upstream conflict).
-> ℹ️ iPhone control also runs the iphone-control daemon (wind): grab
-> `iphone-control-wind-*-windows-x64.zip` from [iphone-control Releases](https://github.com/taxiao213/iphone-control/releases)
-> and keep it running; a future version will bundle and auto-start it (see [Roadmap](#-roadmap)).
+> ℹ️ iPhone control runs the bundled iphone-control daemon (wind) **automatically** — no manual download or start needed.
 
 ## 🖱️ Usage
 
@@ -203,6 +201,7 @@ no system Back/Recents keys on iPhone).
 | iPhone not detected (Windows) | AMDS service Running? → **unplug/replug** the cable → did you tap "Trust"? |
 | "Developer Mode is disabled" on iPhone | Settings → Privacy & Security → Developer Mode → enable & reboot |
 | Android/Harmony device missing | USB debugging on? approve the "Allow debugging" prompt on the phone |
+| Windows installer says "another version is installed" | Same-version reinstall: uninstall the old one first (Settings → Apps); upgrading to a newer version replaces it automatically |
 | Black screen after phone locks | The lock screen is a secure surface no capture API can read — unlock the phone, mirroring resumes; use Smart Unlock for fixed workstations |
 | Lag / low FPS | Prefer USB; lower the bitrate; keep phone and PC on the same healthy WLAN |
 | macOS "cannot be verified" | Right-click → Open (no paid notarization yet) |
@@ -216,7 +215,7 @@ no system Back/Recents keys on iPhone).
 
 - [ ] Device farm (grouped multi-device management, batch install & screenshots)
 - [ ] In-mirror AI agent (drive phones with natural language)
-- [ ] Full Windows experience: wind daemon bundled & auto-started, boot persistence, device-event aware — out of the box
+- [ ] Windows finishing touches: daemon boot persistence & device-event awareness (bundled + auto-start shipped in v1.0.0)
 - [ ] Three-platform parity: iOS file transfer, audio forwarding on all three, two-way clipboard, remote mirroring & stream relay
 
 ## ⚠️ Known Limitations
