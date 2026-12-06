@@ -68,8 +68,11 @@ class ScrcpyConnectionE2ETest {
 
         int portFromLast(String kind) {
             Pattern pattern = Pattern.compile("tcp:(\\d+)");
-            for (int i = commands.size() - 1; i >= 0; i--) {
-                List<String> cmd = commands.get(i);
+            // 快照迭代：后台连接线程仍在追加，synchronizedList 迭代须持同锁（CI 实测 CME）
+            List<List<String>> snap;
+            synchronized (commands) { snap = new ArrayList<>(commands); }
+            for (int i = snap.size() - 1; i >= 0; i--) {
+                List<String> cmd = snap.get(i);
                 String joined = String.join(" ", cmd);
                 if (joined.contains(" " + kind + " ") || joined.endsWith(" " + kind)) {
                     Matcher m = pattern.matcher(joined);
@@ -83,7 +86,9 @@ class ScrcpyConnectionE2ETest {
 
         int count(String kind) {
             int n = 0;
-            for (List<String> cmd : commands) {
+            List<List<String>> snap;
+            synchronized (commands) { snap = new ArrayList<>(commands); }
+            for (List<String> cmd : snap) {
                 String joined = String.join(" ", cmd);
                 if (joined.contains(" " + kind + " ") && !joined.contains("--remove")) {
                     n++;
