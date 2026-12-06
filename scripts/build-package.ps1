@@ -40,7 +40,15 @@ if ($env:INSTALLER -eq "1") {
   # 做法：从 JDK jmod 提取 stock main.wix → 正则替换 MajorUpgrade 元素 → --resource-dir。
   $RES_DIR = "target/jpackage-resources"
   New-Item -ItemType Directory -Force $RES_DIR | Out-Null
-  $jmod = Join-Path $env:JAVA_HOME "jmods\jdk.jpackage.jmod"
+  # Temurin 发行布局不固定（26.0.2 x64 的 JAVA_HOME 下无 jmods 目录，CI 实测）——递归动态找
+  $jmod = Get-ChildItem $env:JAVA_HOME -Recurse -Filter "jdk.jpackage.jmod" -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName
+  if (-not $jmod) {
+    $jmod = Get-ChildItem (Split-Path $env:JAVA_HOME -Parent) -Recurse -Filter "jdk.jpackage.jmod" -ErrorAction SilentlyContinue |
+              Select-Object -First 1 -ExpandProperty FullName
+  }
+  if (-not $jmod) { throw "jdk.jpackage.jmod not found under/next to $env:JAVA_HOME" }
+  Write-Output "jmod found: $jmod"
   $wixSrc = Join-Path $RES_DIR "main.wix"
   # jmod 是 zip 容器：.NET ZipFile 直取（不用 tar，报错可见）
   Add-Type -AssemblyName System.IO.Compression.FileSystem
