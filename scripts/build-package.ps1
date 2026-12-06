@@ -42,9 +42,16 @@ if ($env:INSTALLER -eq "1") {
   New-Item -ItemType Directory -Force $RES_DIR | Out-Null
   $jmod = Join-Path $env:JAVA_HOME "jmods\jdk.jpackage.jmod"
   $wixSrc = Join-Path $RES_DIR "main.wix"
-  # jmod 是 zip 容器：用 tar（Windows 10+ 自带 bsdtar，支持 zip）抽取模板
-  tar -xf $jmod -C $RES_DIR "classes/jdk/jpackage/internal/resources/main.wix" 2>$null
-  Move-Item (Join-Path $RES_DIR "classes/jdk/jpackage/internal/resources/main.wix") $wixSrc -Force
+  # jmod 是 zip 容器：.NET ZipFile 直取（不用 tar，报错可见）
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip = [System.IO.Compression.ZipFile]::OpenRead($jmod)
+  try {
+    $candidates = $zip.Entries | Where-Object { $_.FullName -match 'main\.wix$' }
+    Write-Output "--- main.wix candidates in jmod: $($candidates.FullName -join ', ')"
+    $entry = $candidates | Select-Object -First 1
+    if (-not $entry) { throw "no main.wix entry inside $jmod" }
+    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $wixSrc, $true)
+  } finally { $zip.Dispose() }
   if (-not (Test-Path $wixSrc)) { throw "main.wix extraction failed from $jmod" }
   (Get-Content $wixSrc -Raw) `
     -replace '<MajorUpgrade\b[^>]*/>',
