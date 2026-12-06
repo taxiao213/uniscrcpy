@@ -35,6 +35,28 @@ jpackage `
 
 # 2) 安装包（仅 INSTALLER=1）
 if ($env:INSTALLER -eq "1") {
+  # ---- MSI 升级策略定制（jpackage --resource-dir 覆盖 stock main.wix）----
+  # 目标：同版本重装不再报 1638（自动卸旧装新）；降级安装弹中文提示先卸载。
+  # 做法：从 JDK jmod 提取 stock main.wix → 正则替换 MajorUpgrade 元素 → --resource-dir。
+  $RES_DIR = "target/jpackage-resources"
+  New-Item -ItemType Directory -Force $RES_DIR | Out-Null
+  $jmod = Join-Path $env:JAVA_HOME "jmods\jdk.jpackage.jmod"
+  $wixSrc = Join-Path $RES_DIR "main.wix"
+  # jmod 是 zip 容器：用 tar（Windows 10+ 自带 bsdtar，支持 zip）抽取模板
+  tar -xf $jmod -C $RES_DIR "classes/jdk/jpackage/internal/resources/main.wix" 2>$null
+  Move-Item (Join-Path $RES_DIR "classes/jdk/jpackage/internal/resources/main.wix") $wixSrc -Force
+  if (-not (Test-Path $wixSrc)) { throw "main.wix extraction failed from $jmod" }
+  (Get-Content $wixSrc -Raw) `
+    -replace '<MajorUpgrade\b[^>]*/>',
+      '<MajorUpgrade AllowDowngrades="no" AllowSameVersionUpgrades="yes" RemoveExistingProducts="afterInstallInitialize" DowngradeErrorMessage="检测到已安装更新版本的 $APP。请先卸载已安装版本（设置-应用 中卸载）后再运行本安装程序。(25000)" />' |
+    Set-Content $wixSrc -Encoding UTF8 -NoNewline
+  Remove-Item (Join-Path $RES_DIR "classes") -Recurse -Force -ErrorAction SilentlyContinue
+  if (-not (Select-String -Path $wixSrc -Pattern 'AllowSameVersionUpgrades="yes"' -Quiet)) {
+    throw "main.wix patch failed: MajorUpgrade element not found/replaced - template layout changed?"
+  }
+  Write-Output "--- patched MajorUpgrade line ---"
+  Select-String -Path $wixSrc -Pattern "MajorUpgrade" | ForEach-Object { Write-Output $_.Line.Trim() }
+
   jpackage `
     --type exe `
     --name $APP `
@@ -47,6 +69,7 @@ if ($env:INSTALLER -eq "1") {
     --win-menu `
     --win-shortcut `
     --icon $ICON `
+    --resource-dir $RES_DIR `
     --dest target/dist
 }
 
