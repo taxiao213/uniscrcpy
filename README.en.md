@@ -46,7 +46,7 @@
 | Home / Volume / Screen-off | ✅ | ✅ | ✅ |
 | Back / Recent apps | ✅ | ➖ gesture-based | ✅ |
 | Typing / CJK input | ✅ | ✅ | ✅ incl. ASCII fast path |
-| Clipboard sync | ✅ | ✅ | ✅ device → host |
+| Clipboard sync | ✅ two-way | ❌ not yet | ✅ device → host |
 | Auto rotation adapt | ✅ | ✅ | ✅ |
 | Multi-device mirroring | ✅ | ✅ | ✅ |
 | Multi-window per device | ✅ | ❌ device-exclusive | ❌ device-exclusive |
