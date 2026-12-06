@@ -130,12 +130,14 @@ public final class IpcLocator {
         }
     }
 
-    /** Windows daemon 端口（与 IpcHttpControl.DEFAULT_BASE_URL 的 8200 一致）。 */
-    private static final int WIND_PORT = 8200;
+    /** Windows daemon 控制端口——与 IpcEndpoint.WINDOWS_DEFAULT（127.0.0.1:27042）锁定同源，
+     *  勿写死 8200（那是 viewer HTTP 兜底口，daemon 不监听）。 */
+    private static final int WIND_PORT = Integer.parseInt(
+            IpcEndpoint.WINDOWS_DEFAULT.substring(IpcEndpoint.WINDOWS_DEFAULT.lastIndexOf(':') + 1));
 
     /**
-     * 拉起 wind 常驻 daemon 并等待 8200 就绪（已在跑则跳过，幂等）。
-     * 会保留一个 daemon 控制台窗口（与"手动保持窗口运行"的既有用法一致，兼当日志面板）。
+     * 拉起 wind 常驻 daemon 并等待控制端口就绪（已在跑则跳过，幂等）。
+     * 输出重定向到日志文件（daemon 常写 stdout，管道不读会填塞子进程）。
      */
     private static void startBundledDaemon(Path windExe) {
         if (daemonPortOpen()) {
@@ -143,13 +145,18 @@ public final class IpcLocator {
             return;
         }
         try {
-            new ProcessBuilder(windExe.toString()).start();
-            log.info("wind daemon launched: {}", windExe);
+            Path out = Path.of(System.getProperty("user.home"), ".uniscrcpy", "logs", "wind-daemon.log");
+            Files.createDirectories(out.getParent());
+            ProcessBuilder pb = new ProcessBuilder(windExe.toString())
+                    .redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.appendTo(out.toFile()));
+            pb.start();
+            log.info("wind daemon launched: {} (out -> {})", windExe, out);
         } catch (IOException e) {
             log.warn("wind daemon launch failed: {}", e.toString());
             return;
         }
-        for (int i = 0; i < 20; i++) { // 最多等 10s 端口就绪
+        for (int i = 0; i < 20; i++) { // 最多等 10s 控制端口就绪
             if (daemonPortOpen()) {
                 log.info("wind daemon ready on {} (waited {}ms)", WIND_PORT, (i + 1) * 500L);
                 return;
