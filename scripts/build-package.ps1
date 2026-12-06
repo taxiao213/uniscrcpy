@@ -35,42 +35,16 @@ jpackage `
 
 # 2) 安装包（仅 INSTALLER=1）
 if ($env:INSTALLER -eq "1") {
-  # ---- MSI 升级策略定制（jpackage --resource-dir 覆盖 stock main.wix）----
-  # 目标：同版本重装不再报 1638（自动卸旧装新）；降级安装弹中文提示先卸载。
-  # 做法：从 JDK jmod 提取 stock main.wix → 正则替换 MajorUpgrade 元素 → --resource-dir。
-  $RES_DIR = "target/jpackage-resources"
-  New-Item -ItemType Directory -Force $RES_DIR | Out-Null
-  # Temurin 发行布局不固定（26.0.2 x64 的 JAVA_HOME 下无 jmods 目录，CI 实测）——递归动态找
-  $jmod = Get-ChildItem $env:JAVA_HOME -Recurse -Filter "jdk.jpackage.jmod" -ErrorAction SilentlyContinue |
-            Select-Object -First 1 -ExpandProperty FullName
-  if (-not $jmod) {
-    $jmod = Get-ChildItem (Split-Path $env:JAVA_HOME -Parent) -Recurse -Filter "jdk.jpackage.jmod" -ErrorAction SilentlyContinue |
-              Select-Object -First 1 -ExpandProperty FullName
-  }
-  if (-not $jmod) { throw "jdk.jpackage.jmod not found under/next to $env:JAVA_HOME" }
-  Write-Output "jmod found: $jmod"
-  $wixSrc = Join-Path $RES_DIR "main.wix"
-  # jmod 是 zip 容器：.NET ZipFile 直取（不用 tar，报错可见）
-  Add-Type -AssemblyName System.IO.Compression.FileSystem
-  $zip = [System.IO.Compression.ZipFile]::OpenRead($jmod)
-  try {
-    $candidates = $zip.Entries | Where-Object { $_.FullName -match 'main\.wix$' }
-    Write-Output "--- main.wix candidates in jmod: $($candidates.FullName -join ', ')"
-    $entry = $candidates | Select-Object -First 1
-    if (-not $entry) { throw "no main.wix entry inside $jmod" }
-    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $wixSrc, $true)
-  } finally { $zip.Dispose() }
-  if (-not (Test-Path $wixSrc)) { throw "main.wix extraction failed from $jmod" }
-  (Get-Content $wixSrc -Raw) `
-    -replace '<MajorUpgrade\b[^>]*/>',
-      '<MajorUpgrade AllowDowngrades="no" AllowSameVersionUpgrades="yes" RemoveExistingProducts="afterInstallInitialize" DowngradeErrorMessage="检测到已安装更新版本的 $APP。请先卸载已安装版本（设置-应用 中卸载）后再运行本安装程序。(25000)" />' |
-    Set-Content $wixSrc -Encoding UTF8 -NoNewline
-  Remove-Item (Join-Path $RES_DIR "classes") -Recurse -Force -ErrorAction SilentlyContinue
-  if (-not (Select-String -Path $wixSrc -Pattern 'AllowSameVersionUpgrades="yes"' -Quiet)) {
-    throw "main.wix patch failed: MajorUpgrade element not found/replaced - template layout changed?"
-  }
-  Write-Output "--- patched MajorUpgrade line ---"
-  Select-String -Path $wixSrc -Pattern "MajorUpgrade" | ForEach-Object { Write-Output $_.Line.Trim() }
+  # ---- MSI 升级策略（2026-12-06 定稿）----
+  # scripts/jpackage-resources/ 入库了定制版 main.wxs + MsiInstallerStrings_en.wxl
+  # （源自 openjdk/jdk master 模板，补丁内容见文件头注释）：
+  #   - 同版本覆盖安装自动卸旧装新（消 msiexec 1638）
+  #   - 降级安装弹中文提示"请先卸载已安装版本"
+  # 模板随 JDK 大版本演进需人工对照上游更新；CI 零联网，不现场取模板
+  # （Temurin 26 Windows JDK 已不带 jmods，现场提取不可行——CI 实测）。
+  $RES_DIR = "scripts/jpackage-resources"
+  Write-Output "--- using vendored jpackage resources: $RES_DIR ---"
+  Get-ChildItem $RES_DIR | ForEach-Object { Write-Output $_.Name }
 
   jpackage `
     --type exe `
