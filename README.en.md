@@ -75,11 +75,16 @@
    | macOS Apple Silicon | `uniscrcpy-v<ver>-macOS-arm64.dmg` | `uniscrcpy-v<ver>-macOS-arm64.tar.gz` + `.sha256` |
    | macOS Intel | `uniscrcpy-v<ver>-macOS-x86_64.dmg` | `uniscrcpy-v<ver>-macOS-x86_64.tar.gz` + `.sha256` |
    | Windows x64 | `uniscrcpy-v<ver>-windows-x64-setup.exe` | `uniscrcpy-v<ver>-windows-x64.zip` + `.sha256` |
+   | Windows prerequisites (optional) | `uniscrcpy-v<ver>-windows-prereq.tar.gz` + `.sha256` | Apple Device Support + VC++ runtime + one-click script |
    | Linux x86_64 | `uniscrcpy-v<ver>-linux-x64.deb` | `uniscrcpy-v<ver>-linux-x64.tar.gz` + `.sha256` |
 
    > **Installers**: drag-and-drop the dmg; run the setup.exe; double-click the deb or `sudo dpkg -i`.
    > **Portable**: extract and run — the whole folder IS the app (`uniscrcpy(.app)` plus README/LICENSE docs). Verify: `shasum -a 256 -c uniscrcpy-*.sha256`.
    > macOS gatekeeper: right-click → Open. Windows SmartScreen: More info → Run anyway.
+   > ⚠️ **Controlling an iPhone from Windows?** Download the `windows-prereq` package, extract it and run
+   > its `install-prereq.ps1` from an **elevated PowerShell** — installs Apple Device Support + VC++ runtime
+   > in one shot (once; see [🪟 Windows Prerequisites](#-windows-prerequisites-required-for-iphone-control-on-windows)).
+   > Android / HarmonyOS devices need no prerequisites — works out of the box.
 
 2. **Plug in the phone** with a direct USB cable (no hubs)
 
