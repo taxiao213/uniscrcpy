@@ -13,8 +13,10 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * adb 定位：ANDROID_ADB 环境变量 → 系统 PATH（adb -v 可执行即认）→
- * 应用内置 resources/tools/&lt;平台&gt;/adb（打包时随包分发，M2 资源暂缺则跳过）。
+ * adb 定位（2026-12-07 定稿：**一律用项目自带的**）：
+ * 已提取副本（~/.uniscrcpy/tools/&lt;platform&gt;/，验证可执行）→ 内置资源提取
+ * （REPLACE_EXISTING 刷新坏副本）→ ANDROID_ADB 环境变量 → 系统 PATH 兜底。
+ * 自带副本经过应用配套测试，PATH/env 上的第三方 adb 不再优先（曾命中无关版本）。
  * 与 HdcLocator 同模式；定位失败抛 IllegalStateException 带引导文案。
  *
  * @Author: taxiao
@@ -42,14 +44,43 @@ public final class AdbLocator {
     }
 
     private static Path doLocate() {
-        // 1. 环境变量
+        // 定位顺序（2026-12-07 用户定稿：**adb 一律用项目自带的**）——自带副本经过应用
+        // 配套测试，PATH/env 上的第三方 adb 可能是无关版本（曾命中 Downloads 里的 3.3.4）；
+        // 显式 ANDROID_ADB 与系统 PATH 仅作无内置资源时的兜底
+        String binary = Platform.os() == Platform.Os.WINDOWS ? "adb.exe" : "adb";
+        String platformDir = Platform.platformDir();
+        Path toolsCopy = Path.of(System.getProperty("user.home"), ".uniscrcpy",
+                "tools", platformDir, binary);
+
+        // 1. 项目自带的已提取副本（~/.uniscrcpy/tools/<platform>/）：首次提取后常驻；
+        // adb server 运行会锁文件（覆盖提取 AccessDenied，michael 机实测），此时优先复用
+        if (Files.isRegularFile(toolsCopy) && verify(toolsCopy)) {
+            log.info("adb from tools dir: {}", toolsCopy);
+            return toolsCopy;
+        }
+
+        // 2. 内置资源提取（REPLACE_EXISTING：坏副本被刷新；文件被锁时本步失败，
+        //    下次启动 adb server 已随应用关闭退出，提取自动恢复）
+        String res = "/adb/" + adbResourceDir() + "/" + binary;
+        try (InputStream in = AdbLocator.class.getResourceAsStream(res)) {
+            if (in != null) {
+                return extractBundled(res, binary);
+            }
+            log.warn("bundled adb resource missing in jar: {}（安装包可能不含本平台工具，"
+                    + "请核对打包 profile）", res);
+        } catch (IOException e) {
+            // warn 级：公司机的 Defender/文件锁/权限问题原因必须可见（debug 排障不可回溯）
+            log.warn("bundled adb extract failed: {}", e.toString());
+        }
+
+        // 3. 显式环境变量兜底
         String env = System.getenv("ANDROID_ADB");
         if (env != null && !env.isBlank() && Files.isExecutable(Path.of(env))) {
             log.info("adb from ANDROID_ADB: {}", env);
             return Path.of(env);
         }
 
-        // 2. 系统 PATH
+        // 4. 系统 PATH 兜底
         if (verify(Path.of("adb"))) {
             try {
                 Path which = Path.of(ProcessRunner.run(List.of("which", "adb"), 5,
@@ -67,22 +98,13 @@ public final class AdbLocator {
             return Path.of("adb");
         }
 
-        // 3. 内置资源（按 OS 分类：mac=universal 双架构共用；释放到 ~/.uniscrcpy/tools/<platformDir>/）
-        String binary = Platform.os() == Platform.Os.WINDOWS ? "adb.exe" : "adb";
-        String res = "/adb/" + adbResourceDir() + "/" + binary;
-        try (InputStream in = AdbLocator.class.getResourceAsStream(res)) {
-            if (in != null) {
-                return extractBundled(res, binary);
-            }
-        } catch (IOException e) {
-            log.debug("bundled adb extract failed: {}", e.toString());
-        }
-
         throw new IllegalStateException("""
                 未找到 adb。请任选其一：
-                1) 安装 Android platform-tools 并确保 `adb` 在 PATH 中；
-                2) 设置环境变量 ANDROID_ADB 指向 adb 可执行文件；
-                3) 将 adb 放置到 ~/.uniscrcpy/tools/adb""");
+                1) 检查 ~/.uniscrcpy/logs/ 里 extract failed 的具体原因
+                   （公司安全软件拦截/文件占用时需放行或关闭占用进程）；
+                2) 设置环境变量 ANDROID_ADB 指向 adb.exe 完整路径；
+                3) 将 adb.exe 与 AdbWinApi.dll、AdbWinUsbApi.dll 放置到
+                   ~/.uniscrcpy/tools/windows-x64/（Windows）或 tools/linux-64、tools/mac""");
     }
 
     /**

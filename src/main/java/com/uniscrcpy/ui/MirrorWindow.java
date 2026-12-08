@@ -175,9 +175,14 @@ public final class MirrorWindow {
         stage.setOnHidden(e -> closeSession());
         registerAccelerators(scene, toolbar);
         stage.show();
+        // Windows 高 DPI 缩放（125%/150%）：JavaFX 逻辑屏高变小（1080p@150% 仅 720），
+        // 初始 920 逻辑高的窗口被系统默认定位顶出屏幕外、标题栏不可见（真机反馈
+        // 2026-12-07）——show 后立即钳回所在屏幕可视区
+        clampIntoVisualBounds(stage);
         rotateAnchorW = stage.getWidth();
         rotateAnchorH = stage.getHeight();
         windowLandscape = false;
+        iosFirstFitDone = false;
 
         Thread starter = new Thread(
                 () -> startSession(device, config, controlEnabled, renderer, view, scene),
@@ -189,6 +194,9 @@ public final class MirrorWindow {
     /** 后台线程：构造会话（hdc/桥初始化）→ 启动流 → 回 FX 线程挂载输入转发。 */
     private void startSession(DeviceInfo device, VideoConfig config, boolean controlEnabled,
                               com.uniscrcpy.core.render.FrameRenderer renderer, ImageView view, Scene scene) {
+        // iOS 多设备（2026-12-07，实例架构）：IosConnection 按 UDID 路由到独立 daemon
+        // 实例（IpcInstances.endpointFor/forDevice），会话互不干扰，无需在窗口层
+        // select/关会话——钉住与释放由 IpcInstances 的 claim 管理内部处理
         MirrorSession s;
         try {
             s = new MirrorSession(adapter.open(device.serial(), config),
@@ -219,17 +227,19 @@ public final class MirrorWindow {
         });
         // 几何驱动（帧比例变化去重回调）：videoRatio 更新 + 首次窗口贴合 + 旋转/转向
         // 时窗口跟随（几何方向与窗口方向不一致才交换——设备方向锁定未转时几何不变，
-        // 窗口/映射都不动，点击不受影响）
+        // 窗口/映射都不动，点击不受影响）；折叠屏同向比例突变（展开/收起）超阈值重贴合
         s.onVideoGeometry(g -> {
             videoRatio = (double) g[0] / g[1];
             if (windowClosed) {
                 return;
             }
             boolean frameLandscape = g[0] > g[1];
-            boolean needFit = !windowFitApplied || frameLandscape != windowLandscape;
+            boolean needFit = needsWindowFit(windowFitApplied, windowLandscape,
+                    frameLandscape, lastFitRatio, videoRatio);
             if (needFit) {
                 windowLandscape = frameLandscape;
                 windowFitApplied = true;
+                lastFitRatio = videoRatio;
                 javafx.application.Platform.runLater(this::fitWindowToRatio);
             }
         });
@@ -264,6 +274,8 @@ public final class MirrorWindow {
                     () -> view.getLayoutBounds().getHeight(),
                     s.controlExecutor(),
                     s::videoGeometry);   // 点击前方向自愈（旋转后渲染停顿期 mapper 停旧值）
+            // Android 帧空间注入：基准自愈同步开启（折叠屏展开/收起后 mapper 基准跟随帧尺寸）
+            forwarder.setGeometryIsBasis(s.mapperFollowsFrame());
             forwarder.attach(view);
             // 触摸点即输入焦点锚点：键盘打字 / ⌘V 粘贴注入到该位置
             forwarder.setTouchListener(s.textInjector()::setAnchor);
@@ -413,6 +425,16 @@ public final class MirrorWindow {
     private volatile double videoRatio = -1;
     /** 首帧后窗口贴合画面比例只做一次（用户自由拖拽不被抢窗口）。 */
     private volatile boolean windowFitApplied;
+    /** iOS 首次「设备尺寸 1:1 直通」是否已执行（每窗一次；布局落定后的二次校正不算）。 */
+    private volatile boolean iosFirstFitDone;
+    /** 最近一次贴合时的画面比例；比例突变（折叠屏展开/收起）超阈值再次贴合。 */
+    private volatile double lastFitRatio = -1;
+    /**
+     * 比例突变重贴合阈值：折叠屏展开/收起是同方向的巨变（如 0.45 → 0.89），
+     * 只靠「方向翻转」判据无法覆盖；超过 0.12 视为显示几何切换触发重贴合。
+     * 用户手动拖拽引起的比例漂移远小于该值，不会被抢窗口。
+     */
+    static final double RATIO_REFIT_DELTA = 0.12;
     /** 中央内容区（画面+工具条），窗口贴合的 chrome 换算基准。 */
     private HBox content;
 
@@ -487,7 +509,77 @@ public final class MirrorWindow {
         return new double[]{w, h};
     }
 
+    /**
+     * 窗口原点钳制（纯函数便于单测）：把窗口左上角 (x, y) 钳进可视区——顶缘/左缘
+     * 不越出（标题栏必须可见），右/下缘越出时整体左移/上移；窗口比可视区还大时
+     * 钉在可视区左上角。返回 [x, y]。
+     *
+     * <p>背景（Windows 真机反馈 2026-12-07）：Windows 显示缩放 125%/150% 下
+     * JavaFX 用逻辑坐标，逻辑屏高变小（1080p@150% 仅 720 逻辑像素），主窗口 780 /
+     * 投屏窗口 920 逻辑高超过屏高，居中/默认定位把 y 算成负值，标题栏恰好整条
+     * 顶出屏幕外；macOS 屏幕逻辑尺寸大不触发。</p>
+     */
+    static double[] clampedOrigin(double x, double y, double w, double h,
+                                  double visX, double visY, double visW, double visH) {
+        double maxX = Math.max(visX, visX + visW - w);
+        double maxY = Math.max(visY, visY + visH - h);
+        return new double[]{
+                Math.min(Math.max(x, visX), maxX),
+                Math.min(Math.max(y, visY), maxY)};
+    }
+
+    /**
+     * FX 线程：把窗口钳回其所在屏幕的可视区（show 后 / 位置或尺寸变化后调用）。
+     * 用窗口实际覆盖的屏幕，不硬编码 primary（多屏/混合 DPI 下 primary 不可靠）；
+     * 窗口完全在屏外查不到所属屏幕时退回 primary。
+     */
+    public static void clampIntoVisualBounds(javafx.stage.Window window) {
+        double w = window.getWidth();
+        double h = window.getHeight();
+        double x = window.getX();
+        double y = window.getY();
+        if (w <= 0 || h <= 0 || Double.isNaN(x) || Double.isNaN(y)) {
+            return;
+        }
+        var screens = javafx.stage.Screen.getScreensForRectangle(x, y, w, h);
+        var vis = (screens.isEmpty() ? javafx.stage.Screen.getPrimary()
+                : screens.get(0)).getVisualBounds();
+        double[] xy = clampedOrigin(x, y, w, h,
+                vis.getMinX(), vis.getMinY(), vis.getWidth(), vis.getHeight());
+        if (xy[0] != x) {
+            window.setX(xy[0]);
+        }
+        if (xy[1] != y) {
+            window.setY(xy[1]);
+        }
+    }
+
     /** 窗口贴合画面比例（几何驱动调用：首次/旋转跟随）：宽取当前与屏幕/比例上限的较小者。 */
+    /** 窗口贴合判定（纯函数，可测）：首帧 / 方向翻转 / 同向比例突变（折叠屏展开收起）。 */
+    static boolean needsWindowFit(boolean fitApplied, boolean windowLandscape,
+                                  boolean frameLandscape, double lastFitRatio, double frameRatio) {
+        if (!fitApplied || frameLandscape != windowLandscape) {
+            return true;
+        }
+        return lastFitRatio > 0 && Math.abs(frameRatio - lastFitRatio) > RATIO_REFIT_DELTA;
+    }
+
+    /**
+     * iOS 首次贴合的阶段尺寸（纯函数，可测）：内容区=设备逻辑尺寸（帧=逻辑×2 精确对应），
+     * 加 chrome 后钳回可视区——超限时内容区等比缩小保持设备比例；内容区下限防御。
+     */
+    static double[] iosFirstFitStageSize(double devW, double devH, double chromeW, double chromeH,
+                                         double availW, double availH) {
+        double cw = Math.max(devW, 120);
+        double ch = Math.max(devH, 240);
+        double maxCW = Math.max(availW - chromeW, 120);
+        double maxCH = Math.max(availH - chromeH, 240);
+        double scale = Math.min(1.0, Math.min(maxCW / cw, maxCH / ch));
+        cw *= scale;
+        ch *= scale;
+        return new double[]{cw + chromeW, ch + chromeH};
+    }
+
     private void fitWindowToRatio() {
         double r = videoRatio;
         if (r <= 0 || windowClosed || content == null) {
@@ -504,6 +596,44 @@ public final class MirrorWindow {
         stage.setMinHeight(land ? 300 : 560);
         // 长边取当前窗口较大维（旋转时体量守恒），按方向铺到长边
         double longSide = Math.max(stage.getWidth(), stage.getHeight());
+        // iOS 首次贴合直通（2026-12-07）：内容区=设备逻辑尺寸 1:1，绕开 longSide→比例
+        // 回算（chrome 测量与布局赛跑：实测内容高读到 630（应 798）→ 窗宽 362（应 440），
+        // 画面 180px 浪费）。布局落定后二次校正 chrome 收敛。
+        var s0 = session;
+        if (!iosFirstFitDone && s0 != null
+                && s0.platform() == com.uniscrcpy.adapter.Platform.IOS) {
+            int[] dev = s0.deviceScreenSize();
+            if (dev != null && dev[0] > 0 && dev[1] > 0) {
+                iosFirstFitDone = true;
+                double devW = land ? Math.max(dev[0], dev[1]) : Math.min(dev[0], dev[1]);
+                double devH = land ? Math.min(dev[0], dev[1]) : Math.max(dev[0], dev[1]);
+                double cw0 = stage.getWidth() - content.getWidth();
+                double ch0 = stage.getHeight() - content.getHeight();
+                double[] s1 = iosFirstFitStageSize(devW, devH, cw0, ch0,
+                        screen.getWidth() - 60, screen.getHeight() - 60);
+                stage.setWidth(s1[0]);
+                stage.setHeight(s1[1]);
+                rotateAnchorW = s1[0];
+                rotateAnchorH = s1[1];
+                log.info("ios first fit: device {}x{} -> stage {}x{}", Math.round(devW),
+                        Math.round(devH), Math.round(s1[0]), Math.round(s1[1]));
+                // 布局落定后校正一次：内容已固定为设备尺寸 → chrome 复测收敛
+                javafx.application.Platform.runLater(() -> {
+                    if (windowClosed || content == null || session == null) {
+                        return;
+                    }
+                    var scr2 = javafx.stage.Screen.getPrimary().getVisualBounds();
+                    double[] s2 = iosFirstFitStageSize(devW, devH,
+                            stage.getWidth() - content.getWidth(),
+                            stage.getHeight() - content.getHeight(),
+                            scr2.getWidth() - 60, scr2.getHeight() - 60);
+                    stage.setWidth(s2[0]);
+                    stage.setHeight(s2[1]);
+                    clampIntoVisualBounds(stage);
+                });
+                return;
+            }
+        }
         double w, h;
         if (land) {
             w = Math.min(Math.max(longSide, 720), availW);
@@ -529,6 +659,8 @@ public final class MirrorWindow {
         rotateAnchorH = h;
         log.info("window fit to video ratio {}: {}x{} ({})",
                 String.format("%.3f", r), Math.round(w), Math.round(h), land ? "landscape" : "portrait");
+        // 尺寸变化后窗口原点仍须在可视区内（贴合变大时右/下缘可能越出）
+        clampIntoVisualBounds(stage);
     }
 
     /** 设备剪贴板推送 → 置宿主系统剪贴板（可直接 ⌘V 粘贴）。实现方线程调用，切 FX。 */

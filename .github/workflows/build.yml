@@ -63,6 +63,13 @@ jobs:
           test -f src/main/resources/iphone-control/linux-64/iphone-control || { echo "missing ipc linux"; exit 1; }
           test -f src/main/resources/iphone-control/windows-x64/iphone-control-wind.exe || { echo "missing wind"; exit 1; }
           test -f src/main/resources/go-ios/mac/ios || { echo "missing go-ios mac"; exit 1; }
+          # iOS DDI 两套装内置（2026-12-07：IpcDdiSeed 播种依赖；平台无关四平台共用，
+          # cryptex=iOS 26+ / personalized=iOS 17-25，缺失会使新 iPhone 首次挂载依赖联网）
+          test -f src/main/resources/ddi/ios-cryptex/BuildManifest.plist || { echo "missing ddi cryptex manifest"; exit 1; }
+          test -f src/main/resources/ddi/ios-cryptex/Image.dmg || { echo "missing ddi cryptex image"; exit 1; }
+          test -f src/main/resources/ddi/ios-cryptex/Image.dmg.trustcache || { echo "missing ddi cryptex trustcache"; exit 1; }
+          test -f src/main/resources/ddi/ios-personalized/BuildManifest.plist || { echo "missing ddi personalized manifest"; exit 1; }
+          test -f src/main/resources/ddi/ios-personalized/Image.dmg || { echo "missing ddi personalized image"; exit 1; }
           echo "ALL BUNDLED BINARIES PRESENT"
       - name: Package (macOS/Linux)
         if: runner.os != 'Windows'

@@ -119,6 +119,12 @@ public final class MirrorSession implements AutoCloseable {
     private final java.util.concurrent.atomic.AtomicBoolean geometryNotified =
             new java.util.concurrent.atomic.AtomicBoolean();
     private volatile double lastNotifiedRatio = -1;
+    /** 上次做基准刷新时的帧尺寸（折叠屏/分辨率切换去重；0=尚未刷新过）。 */
+    private int lastBasisFrameW;
+    private int lastBasisFrameH;
+    /** 已推送到解码器的 displaySize（每帧比对去重；0=尚未推送）。 */
+    private int lastPushedDisplayW;
+    private int lastPushedDisplayH;
 
     private volatile State state = State.IDLE;
 
@@ -196,6 +202,15 @@ public final class MirrorSession implements AutoCloseable {
         renderScheduler.setFrameHook(() -> {
             var f = pump.latestFrame();
             if (f != null) {
+                // 折叠屏/分辨率切换：帧尺寸变化 → 坐标基准刷新 + 平台侧缓存重探
+                // （去重到尺寸真变；首帧也走一次，把 Android 基准同步到帧尺寸）
+                int fw = f.width();
+                int fh = f.height();
+                if (fw != lastBasisFrameW || fh != lastBasisFrameH) {
+                    lastBasisFrameW = fw;
+                    lastBasisFrameH = fh;
+                    refreshGeometryBasis(fw, fh);
+                }
                 boolean landscape = f.width() > f.height();
                 if (landscape != mapper.isHorizontal()) {
                     // 方向变化日志（旋转坐标错乱定位用：确认 mapper 与帧几何同步时机）
@@ -203,6 +218,31 @@ public final class MirrorSession implements AutoCloseable {
                             f.width(), f.height(), landscape ? "landscape" : "portrait");
                 }
                 mapper.setHorizontal(landscape);
+                // 每帧廉价基准校验（iOS/鸿蒙）：平台侧异步重探（鸿蒙 uitest dumpLayout
+                // 尾部防抖 / iOS ctl.sock 重探）落地后 screenSize 变化在此自动生效，
+                // 下一帧起坐标即按新显示几何映射（读 volatile + 两次 int 比较，帧率无负担）
+                if (!connection.mapperFollowsFrame()) {
+                    int[] s = connection.screenSize();
+                    if (s != null && s[0] > 0 && s[1] > 0
+                            && (s[0] != mapper.basisWidth() || s[1] != mapper.basisHeight())) {
+                        mapper.setBasis(s[0], s[1]);
+                        log.info("[{}] mapper basis synced from screenSize: {}x{}", serial,
+                                s[0], s[1]);
+                    }
+                }
+                // displaySize 传播自愈（2026-12-08 iPhone11 黑边根因）：裁切基准此前只经
+                // 构造与「帧尺寸变化」两事件下发——未知态自愈环（3s 节流重探/screenshot
+                // geometry 兜底）拿到正确参数时帧尺寸不变、事件不触发 → 解码器 display
+                // 停 -1 → 对齐边永不裁。每帧比对推送一次（iOS displaySize 非空才生效；
+                // Android/鸿蒙 null 跳过），值不变零成本。
+                int[] dsz = connection.displaySize();
+                if (dsz != null && dsz[0] > 0 && dsz[1] > 0
+                        && (dsz[0] != lastPushedDisplayW || dsz[1] != lastPushedDisplayH)) {
+                    lastPushedDisplayW = dsz[0];
+                    lastPushedDisplayH = dsz[1];
+                    pump.setDisplaySize(dsz[0], dsz[1]);
+                    log.info("[{}] display size synced to decoder: {}x{}", serial, dsz[0], dsz[1]);
+                }
                 lastGeometry = new int[]{f.width(), f.height()};
                 // 控制事件坐标空间跟随当前视频几何（旋转后 server 要求
                 // screenSize == 当前 videoSize，否则注入事件被丢弃）
@@ -246,6 +286,56 @@ public final class MirrorSession implements AutoCloseable {
     /** 最近视频几何 {w,h}（首帧后有值；窗口比例锁定用）。 */
     public int[] videoGeometry() {
         return lastGeometry;
+    }
+
+    /** mapper 基准是否跟随帧尺寸（Android 帧空间注入；InputForwarder 基准自愈开关用）。 */
+    public boolean mapperFollowsFrame() {
+        return connection.mapperFollowsFrame();
+    }
+
+    /** 设备逻辑屏幕尺寸 [宽, 高]（iOS=逻辑点；MirrorWindow 首次贴合按设备尺寸定窗用）。 */
+    public int[] deviceScreenSize() {
+        return connection.screenSize();
+    }
+
+    /**
+     * 帧尺寸变化（折叠屏展开/收起、分辨率切换）→ 坐标基准刷新（渲染线程调用；
+     * 折叠事件低频，允许一次往返延迟）：
+     * <ol>
+     * <li>平台侧缓存重探：iOS screenSize 一次性缓存 → 重探 ctl.sock status；
+     *     鸿蒙重查 SP_daemon -screen（实现方各自挂在 onFrameSizeChanged）。</li>
+     * <li>mapper 基准刷新：Android（mapperFollowsFrame）基准=帧尺寸（注入空间==帧空间，
+     *     与官方 scrcpy 桌面端 view→视频坐标直注同语义）；其他平台基准=
+     *     connection.screenSize() 重查值（鸿蒙静态值时为 no-op）。</li>
+     * <li>displaySize 重推：iOS H265 对齐边裁切随新点距基准自适应（displaySize=逻辑点，
+     *     H265Decoder.alignCrop 按实际编码帧定标——编码倍率设备间不同 @2x/@3x，
+     *     方向交换逻辑已就绪，尺寸变化自动生效）。</li>
+     * </ol>
+     */
+    private void refreshGeometryBasis(int frameWidth, int frameHeight) {
+        try {
+            connection.onFrameSizeChanged(frameWidth, frameHeight);
+        } catch (RuntimeException e) {
+            log.warn("[{}] frame size changed re-probe failed: {}", serial, e.toString());
+        }
+        if (connection.mapperFollowsFrame()) {
+            // 基准必须归一化竖屏姿态（{min,max}）：CoordinateMapper 约定「基准存竖屏、
+            // 方向由 setHorizontal 互换」。旋转后帧是横屏（如 1600x716），若把横屏原始
+            // 尺寸直接存基准，紧接着的 setHorizontal(true) 会二次互换 → 显示尺寸变
+            // 716x1600 与画面脱节 → 旋转后点击全错（MBH-AN10 真机实锤 2026-12-07）
+            mapper.setBasis(Math.min(frameWidth, frameHeight), Math.max(frameWidth, frameHeight));
+        } else {
+            int[] s = connection.screenSize();
+            if (s != null && s[0] > 0 && s[1] > 0) {
+                mapper.setBasis(s[0], s[1]);
+            }
+        }
+        int[] ds = connection.displaySize();
+        if (ds != null && ds[0] > 0 && ds[1] > 0) {
+            pump.setDisplaySize(ds[0], ds[1]);
+        }
+        log.info("[{}] frame size changed: {}x{} → mapper basis refreshed", serial,
+                frameWidth, frameHeight);
     }
 
     /** 注册几何比例变化回调（实现方渲染线程调用；去重至比例值变化）。 */

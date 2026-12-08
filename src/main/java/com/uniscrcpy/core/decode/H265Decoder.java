@@ -60,14 +60,35 @@ public final class H265Decoder implements AutoCloseable {
     private BytePointer paramSetsRef;
 
     private SwsContext sws;
-    /** 真实显示区像素（daemon 编码 16 对齐帧大于显示区时，渲染裁右/底对齐边；-1=不裁）。 */
+    /** 设备逻辑点基准（竖放，如 iPhone 12 mini 414x896；-1=不裁）。裁切目标由
+     *  {@link #alignCrop} 按实际编码帧定标——编码倍率设备间不同（12 mini @2x、
+     *  iPhone18,5 @3x），硬编码 ×2 会把 3x 流裁成 66% 放大画面（2026-12-07 实锤）。 */
     private volatile int displayW = -1;
     private volatile int displayH = -1;
 
-    /** 设置真实显示区像素（如 iPhone 12 mini 828x1792；须在首帧解码前调用）。 */
+    /** 设置逻辑点基准（如 iPhone 12 mini 414x896；须在首帧解码前调用）。 */
     public void setDisplaySize(int w, int h) {
         displayW = w;
         displayH = h;
+    }
+
+    /**
+     * 显示区裁切目标（纯函数，可测）：按实际编码帧对逻辑点基准定标。
+     * 倍率 = round(coded/ref)（对齐 padding 只会抬高比值，round 即真实倍率）；
+     * **两轴倍率一致才裁**——不一致说明基准与流几何失配（折叠过渡帧/陈旧点距缓存），
+     * 宁可保留对齐边也不切真实内容。返回竖放语义 [裁切宽, 裁切高]（调用方随帧方向
+     * 互换）；无法可靠定标返回 null（不裁）。
+     */
+    static int[] alignCrop(int codedW, int codedH, int refW, int refH) {
+        if (refW <= 0 || refH <= 0 || codedW <= 0 || codedH <= 0) {
+            return null;
+        }
+        int scaleW = (int) Math.round((double) codedW / refW);
+        int scaleH = (int) Math.round((double) codedH / refH);
+        if (scaleW < 1 || scaleW != scaleH) {
+            return null;
+        }
+        return new int[]{refW * scaleW, refH * scaleH};
     }
     /** 零拷贝环形原生缓冲：解码直接写入，VideoFrame 持 IntBuffer 视图（同 H264Decoder 教训）。 */
     private static final int RING_SIZE = 4;
@@ -325,19 +346,26 @@ public final class H265Decoder implements AutoCloseable {
     private VideoFrame convert(AVFrame f, int maxOutW, int maxOutH) {
         int w = f.width();
         int h = f.height();
-        // 真实显示区裁切：去掉 16 对齐填充灰边（竖屏 raw 832x1808 → 内容 828x1792）。
-        // **裁切目标须随帧方向自适应**：displayW/H 以竖屏内容传入（828x1792），横屏帧
-        // （raw 1792x832）须交换为 1792x828 再裁——否则硬编码竖屏裁切把横屏宽帧 chop
-        // 成方形（832x828），投屏不跟随旋转（用户实测 2026-12-02 iOS 横屏错乱根因）。
+        // 显示区裁切：去掉编码对齐填充边（右/底、左上锚定——2026-12-07 探针实测）。
+        // **裁切目标须随帧方向自适应**：基准以竖放点距传入（如 390x844），横屏帧
+        // （raw 2576x1184）先交换基准为 844x390 再定标——否则竖屏基准把横屏宽帧 chop
+        // 成方形，投屏不跟随旋转（用户实测 2026-12-02 iOS 横屏错乱根因）。
         int dw = displayW, dh = displayH;
         if (dw > 0 && dh > 0 && (w > h) != (dw > dh)) {
             int t = dw; dw = dh; dh = t;
         }
-        if (dw > 0 && dw < w) {
-            w = dw;
-        }
-        if (dh > 0 && dh < h) {
-            h = dh;
+        // 逻辑点基准 → 按实际编码帧定标裁切（编码倍率设备间不同：12 mini @2x、
+        // iPhone18,5 @3x；硬编码 ×2 把 3x 流裁成 66% 放大画面——2026-12-07 实锤）。
+        // 定标失败（两轴倍率不一致/基准无效）→ 不裁（宁留对齐边不切内容），
+        // 绝不拿裸点值当裁切像素用
+        int[] crop = alignCrop(w, h, dw, dh);
+        if (crop != null) {
+            if (crop[0] < w) {
+                w = crop[0];
+            }
+            if (crop[1] < h) {
+                h = crop[1];
+            }
         }
         int[] out = H264Decoder.fitOut(w, h, maxOutW, maxOutH);
         ensureScaler(w, h, f.format(), out[0], out[1]);

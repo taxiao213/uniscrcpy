@@ -38,6 +38,24 @@ public interface ControlChannel {
 
     void mouseWheelStop(int x, int y);
 
+    /**
+     * 滚轮滚动 ticks 格（带符号：正=滚轮上滚/页面上滚，负=下滚；|ticks| 可为合并值）。
+     * 默认逐格转发 mouseWheelUp/Down——Android scrcpy scroll 事件逐格即时（~0ms/条），
+     * 保持原语义；手势模拟端（鸿蒙 uitest drag / iOS swipe）**必须 override 合并成一格
+     * 大距离受控手势**：同步阻塞命令逐格排队会堆积（滚轮停了还在滚、滚速不跟随、
+     * 每格都慢——Pura X/MBH-AN10 实测 2026-12-07）。
+     */
+    default void mouseWheel(int x, int y, int ticks) {
+        int n = Math.abs(ticks);
+        for (int i = 0; i < n; i++) {
+            if (ticks > 0) {
+                mouseWheelUp(x, y);
+            } else {
+                mouseWheelDown(x, y);
+            }
+        }
+    }
+
     // ---- 语义按键 ----
     void keyHome();
 

@@ -71,6 +71,26 @@ public interface DeviceConnection extends AutoCloseable {
     }
 
     /**
+     * 解码帧尺寸变化通知（折叠屏展开/收起、分辨率切换；MirrorSession.frameHook
+     * 检测到帧尺寸与上次不同时调用一次，渲染线程）。实现方可作废几何缓存并重探
+     * （iOS：screenSize 一次性缓存 → 重探 ctl.sock status；鸿蒙：重查 SP_daemon -screen）。
+     * 阻塞上限应有限（实现内控制超时），折叠事件低频、允许一次往返延迟。
+     */
+    default void onFrameSizeChanged(int videoWidth, int videoHeight) {
+    }
+
+    /**
+     * mapper 基准是否跟随帧尺寸（折叠屏坐标适配 2026-12-07）。
+     * Android（scrcpy）：注入空间 == 编码帧空间（server PositionMapper 按 videoSize
+     * 直映 display），基准=帧尺寸即坐标自洽，与官方 scrcpy 桌面端「view→视频坐标直注」
+     * 同语义；iOS（daemon 逻辑坐标）/鸿蒙（物理坐标）基准取 connection.screenSize()
+     * 重查值。默认 false。
+     */
+    default boolean mapperFollowsFrame() {
+        return false;
+    }
+
+    /**
      * 是否启用自适应降采样（解码输出尺寸跟随视图）。
      * iOS HEVC 流原生 832x1808 软解毫无压力，且 hint 微抖曾导致 sws 逐帧重建
      * （画面抖动，2026-12 修复）——iOS 固定原生输出，返回 false。

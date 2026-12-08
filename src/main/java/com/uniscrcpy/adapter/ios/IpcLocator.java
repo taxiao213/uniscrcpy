@@ -41,16 +41,56 @@ public final class IpcLocator {
         }
     }
 
+    /**
+     * 定位顺序（2026-12-08 对齐「一律用项目自带」定稿，同 AdbLocator）：
+     * 自带（tools 副本 → 内置资源提取）→ IPHONE_CONTROL_BIN → PATH 兜底。
+     * 旧顺序（PATH 优先）实锤事故：本机 ~/.local/bin 残留上游 v0.3.3 → 多设备
+     * instance add 用**老 CLI** 拉起实例 daemon → 该版本对 iPhone17e 准备失败
+     * （remoteAXService 超时）→ status 无屏幕参数 → 应用回退硬编码 414×896 →
+     * 裁切/窗口/基准全错（用户所见黑边，2026-12-08）。fork 二进制=应用配套测试
+     * 版本 + daemon 常驻形态（Windows wind）同源。
+     */
     private static Path doLocate() {
-        // 1. 环境变量
+        String name = binaryName();
+        String platformDir = Platform.platformDir();
+
+        // 1. 已提取的自带副本（~/.uniscrcpy/tools/<platform>/）
+        Path toolsCopy = Path.of(System.getProperty("user.home"), ".uniscrcpy",
+                "tools", platformDir, name);
+        if (Files.isRegularFile(toolsCopy) && (Platform.isWindows() || verify(toolsCopy))) {
+            log.info("iphone-control from tools dir: {}", toolsCopy);
+            if (Platform.os() == Platform.Os.WINDOWS) {
+                startBundledDaemon(toolsCopy);
+            }
+            return toolsCopy;
+        }
+
+        // 2. 内置资源提取（Windows wind 拉起 daemon 并等控制端口就绪）
+        String res = "/iphone-control/" + resourceDir() + "/" + name;
+        try (InputStream in = IpcLocator.class.getResourceAsStream(res)) {
+            if (in != null) {
+                Path bin = extractBundled(res, name);
+                if (Platform.os() == Platform.Os.WINDOWS) {
+                    // wind 是常驻 daemon（回环 TCP 27042）：mac/Linux 常驻由 launchd/systemd
+                    // 承担，Windows 没有任何拉起机制——app 必须自己负责，否则端口永远不通
+                    startBundledDaemon(bin);
+                }
+                return bin;
+            }
+            log.warn("bundled iphone-control resource missing: {}（安装包可能不含本平台工具，"
+                    + "请核对打包 profile）", res);
+        } catch (IOException e) {
+            log.warn("bundled iphone-control extract failed: {}", e.toString());
+        }
+
+        // 3. 显式环境变量兜底（开发者后门）
         String env = System.getenv("IPHONE_CONTROL_BIN");
         if (env != null && !env.isBlank() && Files.isExecutable(Path.of(env))) {
             log.info("iphone-control from IPHONE_CONTROL_BIN: {}", env);
             return Path.of(env);
         }
 
-        // 2. 系统 PATH
-        String name = binaryName();
+        // 4. 系统 PATH 兜底（最后手段——第三方版本可能与 app 配套语义不一致）
         if (verify(Path.of(name))) {
             try {
                 Path which = Path.of(ProcessRunner.run(
@@ -64,27 +104,12 @@ public final class IpcLocator {
             return Path.of(name);
         }
 
-        // 3. 内置资源 → 提取到 ~/.uniscrcpy/tools/<platformDir>/
-        String res = "/iphone-control/" + resourceDir() + "/" + name;
-        try (InputStream in = IpcLocator.class.getResourceAsStream(res)) {
-            if (in != null) {
-                Path bin = extractBundled(res, name);
-                if (Platform.os() == Platform.Os.WINDOWS) {
-                    // wind 是常驻 daemon（回环 TCP 8200）：mac/Linux 常驻由 launchd/systemd
-                    // 承担，Windows 没有任何拉起机制——app 必须自己负责，否则 8200 永远不通
-                    startBundledDaemon(bin);
-                }
-                return bin;
-            }
-        } catch (IOException e) {
-            log.debug("bundled iphone-control extract failed: {}", e.toString());
-        }
-
         throw new IllegalStateException("""
                 未找到 iphone-control。请任选其一：
-                1) 从 https://github.com/Derrors/iphone-control/releases 下载对应平台二进制放入 PATH；
-                2) 设置环境变量 IPHONE_CONTROL_BIN 指向 iphone-control 可执行文件；
-                3) 将 iphone-control 放置到 ~/.uniscrcpy/tools/iphone-control/<平台>/""");
+                1) 检查 ~/.uniscrcpy/logs/ 里 extract failed 的具体原因；
+                2) 从 https://github.com/Derrors/iphone-control/releases 下载对应平台二进制放入 PATH；
+                3) 设置环境变量 IPHONE_CONTROL_BIN 指向 iphone-control 可执行文件；
+                4) 将二进制放置到 ~/.uniscrcpy/tools/<平台>/（与安装包自带同版本推荐）""");
     }
 
     /** 资源目录：与 hdc/adb 完全对齐的架构目录约定（mac-arm64 / mac-x64 / linux-64 / windows-x64）。

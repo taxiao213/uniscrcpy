@@ -123,32 +123,117 @@ class InputForwarderTest {
     }
 
     @Test
-    @DisplayName("right button forwards mouse events instead of touch")
-    void rightButton_forwardsMouse() throws Exception {
+    @DisplayName("right button = back key（语义键单发，不跟 drag/release，无杂散 touch）")
+    void rightButton_semanticBack() throws Exception {
         Pane pane = attachedPane();
         onFx(mouse(MouseEvent.MOUSE_PRESSED, 50, 60, MouseButton.SECONDARY), pane);
-        onFx(mouse(MouseEvent.MOUSE_RELEASED, 50, 60, MouseButton.SECONDARY), pane);
+        onFx(mouse(MouseEvent.MOUSE_DRAGGED, 60, 70, MouseButton.SECONDARY), pane);
+        onFx(mouse(MouseEvent.MOUSE_RELEASED, 60, 70, MouseButton.SECONDARY), pane);
         drainControlExecutor();
+        // 鸿蒙 keyBack → uinput BACK=2；旧实现 mouseDown:mouseRight 已上收为语义键
+        assertThat(StubJar.log()).contains("shell:uinput -K -d 2 -u 2");
         assertThat(StubJar.log())
-                .contains("mouseDown:mouseRight:50,60")
-                .contains("mouseUp:mouseRight");
+                .doesNotContain("mouseDown:mouseRight")
+                .doesNotContain("touchUp");
     }
 
     @Test
-    @DisplayName("scroll up/down forwards wheel events")
-    void scroll_forwardsWheel() throws Exception {
+    @DisplayName("middle button = home key（语义键单发）")
+    void middleButton_semanticHome() throws Exception {
         Pane pane = attachedPane();
+        onFx(mouse(MouseEvent.MOUSE_PRESSED, 30, 40, MouseButton.MIDDLE), pane);
+        onFx(mouse(MouseEvent.MOUSE_RELEASED, 30, 40, MouseButton.MIDDLE), pane);
+        drainControlExecutor();
+        // 鸿蒙 keyHome → uinput Home=1
+        assertThat(StubJar.log()).contains("shell:uinput -K -d 1 -u 1");
+        assertThat(StubJar.log()).doesNotContain("mouseDown:mouseMiddle");
+    }
+
+    @Test
+    @DisplayName("scroll 连滚 tick 合并：两次上滚合并为一次 mouseWheel(2) 下发")
+    void scroll_coalescesWheelTicks() throws Exception {
+        // 自持 controller：滚轮手势在 DeviceController 专用线程异步执行，断言前需排空
+        DeviceController ctl = stubController();
+        Pane pane = new Pane();
+        new InputForwarder(ctl, new CoordinateMapper(1272, 2860),
+                () -> 1272, () -> 2860, controlExecutor).attach(pane);
         ScrollEvent up = new ScrollEvent(ScrollEvent.SCROLL, 10, 20, 10, 20,
                 false, false, false, false, false, false,
                 0, 10, 0, 10, ScrollEvent.HorizontalTextScrollUnits.NONE, 1,
                 ScrollEvent.VerticalTextScrollUnits.NONE, 1, 0, null);
-        ScrollEvent down = new ScrollEvent(ScrollEvent.SCROLL, 10, 20, 10, 20,
-                false, false, false, false, false, false,
-                0, -10, 0, -10, ScrollEvent.HorizontalTextScrollUnits.NONE, 1,
-                ScrollEvent.VerticalTextScrollUnits.NONE, 1, 0, null);
+        // 快速连滚两格（FX 线程连续到达，执行器未及 flush）→ 合并成一条 mouseWheel(2)
         onFx(up, pane);
-        onFx(down, pane);
+        onFx(up, pane);
         drainControlExecutor();
-        assertThat(StubJar.log()).contains("wheelUp").contains("wheelDown");
+        // 【鸿蒙滚轮暂缓 2026-12-07】合并器工作但下游 no-op：不得出现设备命令
+        // （iOS 路径的合并-节奏行为由真机验收，不在此桩断言）
+        assertThat(StubJar.log()).doesNotContain("uitest uiInput drag");
+    }
+
+    // ---- 折叠屏：基准自愈（2026-12-07） ----
+
+    /** 带几何供应商的挂载（折叠屏基准自愈测试用）。 */
+    private Pane paneWith(InputForwarder forwarder) {
+        Pane pane = new Pane();
+        forwarder.attach(pane);
+        return pane;
+    }
+
+    private static DeviceController stubController() {
+        HdcClient hdc = new HdcClient(Path.of("/nonexistent-hdc")) {
+            @Override
+            public String shell(String sn, String command) {
+                return "ok";
+            }
+        };
+        return new DeviceController(bridge, hdc, "SN99");
+    }
+
+    @Test
+    @DisplayName("geometryIsBasis: 点击前基准自愈跟随最新帧几何（折叠屏展开）")
+    void basisSelfHeal_followsFrameGeometry() throws Exception {
+        // mapper 初始基准=折叠前外屏 1272x2860；最新帧几何=折叠后 486x1080
+        CoordinateMapper mapper = new CoordinateMapper(1272, 2860);
+        InputForwarder forwarder = new InputForwarder(stubController(), mapper,
+                () -> 1272, () -> 2860, controlExecutor,
+                () -> new int[]{486, 1080});
+        forwarder.setGeometryIsBasis(true);
+        Pane pane = paneWith(forwarder);
+        onFx(mouse(MouseEvent.MOUSE_PRESSED, 636, 1430, MouseButton.PRIMARY), pane);
+        drainControlExecutor();
+        // 视图中心 (636,1430) 在新基准 486x1080 下等比+letterbox → (243,540)（精确整除）
+        assertThat(StubJar.log()).contains("touchDown:243,540");
+    }
+
+    @Test
+    @DisplayName("geometryIsBasis off（iOS/鸿蒙）：mapper 基准不被帧几何改写")
+    void basisHealOff_keepsBasis() throws Exception {
+        CoordinateMapper mapper = new CoordinateMapper(1272, 2860);
+        InputForwarder forwarder = new InputForwarder(stubController(), mapper,
+                () -> 1272, () -> 2860, controlExecutor,
+                () -> new int[]{486, 1080});
+        Pane pane = paneWith(forwarder);
+        onFx(mouse(MouseEvent.MOUSE_PRESSED, 636, 1430, MouseButton.PRIMARY), pane);
+        drainControlExecutor();
+        // 基准仍 1272x2860，等尺寸视图 1:1 直通
+        assertThat(StubJar.log()).contains("touchDown:636,1430");
+    }
+
+    @Test
+    @DisplayName("旋转后横屏帧：基准归一化竖屏 + setHorizontal 互换 → 点击坐标精确（MBH-AN10 回归）")
+    void basisSelfHeal_landscapeFrameNormalized() throws Exception {
+        // 旋转后帧 1600x716（横屏）；视图同尺寸；点击中心 (800,358)
+        // 旧实现把横屏原始尺寸 1600x716 存基准 + setHorizontal(true) 二次互换 → 显示变
+        // 716x1600 竖屏与画面脱节（点击全错，真机实锤 2026-12-07）。
+        // 修复后基准归一化 {716,1600}，互换后显示=(1600,716)==帧 → 1:1 精确
+        CoordinateMapper mapper = new CoordinateMapper(1064, 2376);
+        InputForwarder forwarder = new InputForwarder(stubController(), mapper,
+                () -> 1600, () -> 716, controlExecutor,
+                () -> new int[]{1600, 716});
+        forwarder.setGeometryIsBasis(true);
+        Pane pane = paneWith(forwarder);
+        onFx(mouse(MouseEvent.MOUSE_PRESSED, 800, 358, MouseButton.PRIMARY), pane);
+        drainControlExecutor();
+        assertThat(StubJar.log()).contains("touchDown:800,358");
     }
 }

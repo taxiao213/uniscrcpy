@@ -29,6 +29,9 @@ public class HdcClient {
     private static final Logger log = LoggerFactory.getLogger(HdcClient.class);
     private static final Pattern SCREEN_SIZE = Pattern.compile("activeMode:\\s*(\\d+)x(\\d+)");
     private static final Pattern REFRESH_RATE = Pattern.compile("refresh[Rr]ate[=:]\\s*(\\d+)");
+    /** uitest dumpLayout 根节点 bounds（JSON 头部 `"bounds":"[0,0][W,H]"`）。 */
+    private static final Pattern UI_DUMP_BOUNDS =
+            Pattern.compile("\"bounds\":\"\\[0,0\\]\\[(\\d+),(\\d+)\\]\"");
 
     /** 命令执行 seam：测试注入脚本化实现。 */
     @FunctionalInterface
@@ -72,6 +75,42 @@ public class HdcClient {
             return Optional.of(new int[]{Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2))});
         }
         return Optional.empty();
+    }
+
+    /**
+     * uitest dumpLayout 根节点 bounds → 归一化竖屏基准 {短边, 长边}。
+     * dumpLayout 与触摸注入使用同一「当前显示方向」坐标空间（横屏实测根节点
+     * [0,0][2860,1272]）——折叠屏展开/收起后它是唯一跟随切换的权威基准源
+     * （SP_daemon -screen 报外屏面板固定模式，不跟随，Pura X 实测 2026-12-07）。
+     */
+    static Optional<int[]> parseUiDumpBounds(String jsonHead) {
+        Matcher m = UI_DUMP_BOUNDS.matcher(jsonHead);
+        if (m.find()) {
+            int w = Integer.parseInt(m.group(1));
+            int h = Integer.parseInt(m.group(2));
+            return Optional.of(new int[]{Math.min(w, h), Math.max(w, h)});
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * uitest dumpLayout 根节点尺寸（折叠屏基准重查源）。dump 落设备临时文件再读头部
+     * （根节点 bounds 在前 ~300 字节）。耗时 ~1s（uitest 快照），仅折叠事件后防抖调用。
+     */
+    public Optional<int[]> uiDumpBounds(String sn) {
+        try {
+            shell(sn, "uitest dumpLayout -p /data/local/tmp/uniscrcpy_uidump.json", 10);
+            String head = shell(sn, "head -c 400 /data/local/tmp/uniscrcpy_uidump.json", 10);
+            Optional<int[]> bounds = parseUiDumpBounds(head);
+            if (bounds.isEmpty()) {
+                log.warn("uitest dumpLayout bounds parse failed for {}: {}", sn,
+                        head.length() > 80 ? head.substring(0, 80) : head);
+            }
+            return bounds;
+        } catch (RuntimeException e) {
+            log.warn("uitest dumpLayout failed for {}: {}", sn, e.toString());
+            return Optional.empty();
+        }
     }
 
     static Optional<Integer> parseRefreshRate(String output) {

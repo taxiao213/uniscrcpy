@@ -44,7 +44,14 @@ public final class IosDeviceEnumerator implements DeviceEnumerator {
     /** iPhone UDID：Apple DeviceIdentifier 格式（8-16，只有 1 个连字符；也兼容标准 UUID 4 连字符格式）。 */
     private static final Pattern UDID_PATTERN = Pattern.compile("[0-9A-F]{8}-[0-9A-F]{16,24}");
     /** 手机行里型号 + iOS 版本：iPhone12,1 iOS 27.2.1 */
-    private static final Pattern MODEL_PATTERN = Pattern.compile("(iPhone[^\\s]+)\\s+(iOS\\s+[0-9.]+)");
+    /**
+     * 型号+版本提取。**必须严格标识符形态 iPhone\\d+,\\d+**——daemon 真实设备行带用户
+     * 设备名与括号（实机 raw 2026-12-08：`→ 正在控制 secneo的iPhone(iPhone12,1 iOS 27.2.1,
+     * UDID) …`），旧 `iPhone[^\\s]+` 会从外层「iPhone(」起贪婪吃进括号 → group(1) 混入
+     * 「iPhone(iPhone12,1」→ 营销名查表 miss、卡片显示带括号原文。严格形态同时杜绝
+     * 「自动选(正在控制…」类提示行误匹配（phantom 行防护双保险）。
+     */
+    private static final Pattern MODEL_PATTERN = Pattern.compile("(iPhone\\d+,[0-9]+)\\s+(iOS\\s+[0-9.]+)");
 
     private final IosAirPlayManager manager;
     private final DeviceEnumerator.Listener listener;
@@ -124,6 +131,13 @@ public final class IosDeviceEnumerator implements DeviceEnumerator {
             if (usbDevices == null) {
                 usbDevices = ipcBin != null ? pollUsb() : List.of();
             }
+            // 多设备（2026-12-07）：≥2 台 iOS 27+ USB 设备在线时，为未登记设备创建
+            // 命名实例（一台设备一个 daemon，各自独立 socket；失败降级默认端点路由）
+            IpcInstances.ipcBin = ipcBin;
+            IpcInstances.ensureForDevices(usbDevices);
+            // 内置 DDI 预置（2026-12-07）：发现 iOS 17+ 设备即按主版本播种对应镜像套装
+            // 到 daemon 默认缓存（完整则跳过）——「准备手机」挂载不再依赖用户联网下载
+            IpcDdiSeed.seedForDevices(usbDevices);
             List<DeviceInfo> airPlayDevices = manager.connectedSenders().stream()
                     .map(remote -> new DeviceInfo(remote, "iPhone (AirPlay)", "",
                             Platform.IOS, "device", 0))
@@ -177,28 +191,38 @@ public final class IosDeviceEnumerator implements DeviceEnumerator {
             } catch (Exception ignored) {
                 // status 拿不到只影响 route 判定，设备列表照常
             }
-            List<DeviceInfo> devices = new ArrayList<>();
-            for (String line : listText.split("\\R")) {
-                Matcher um = UDID_PATTERN.matcher(line);
-                if (!um.find()) {
-                    continue;
-                }
-                String udid = um.group();
-                String model = "iPhone";
-                String version = "";
-                Matcher mm = MODEL_PATTERN.matcher(line);
-                if (mm.find()) {
-                    model = mm.group(1);
-                    version = mm.group(2);
-                }
-                devices.add(new DeviceInfo(udid, model + " (USB)", version,
-                        Platform.IOS, detectRoute(statusText, udid), 0));
-            }
-            return devices;
+            return parseDeviceLines(listText, statusText);
         } catch (Exception e) {
             log.warn("daemon IPC 发现不可用，降级 CLI: {}", e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * daemon list_devices 文本 → 设备列表。**设备行判据 = UDID 与「iPhoneX iOS y」
+     * 型号段同时命中**（fork devices.rs 实锤：只有在线设备行含型号+版本，
+     * `→ 正在控制 <udid> iPhone12,1 iOS 27.2.1`）。仅 UDID 命中的行是提示文案——
+     * 空态「USB 上没有接着设备(选定的是 X)」与表头「接着 N 台,选定了 X:」——
+     * daemon 持久化 selected_udid 后无设备时也会带 UDID（幽灵设备根因，
+     * 真机实测 2026-12-08：手机未插、控制台出现 00008030）。
+     */
+    List<DeviceInfo> parseDeviceLines(String listText, String statusText) {
+        List<DeviceInfo> devices = new ArrayList<>();
+        for (String line : listText.split("\\R")) {
+            Matcher mm = MODEL_PATTERN.matcher(line);
+            if (!mm.find()) {
+                continue;
+            }
+            Matcher um = UDID_PATTERN.matcher(line);
+            if (!um.find()) {
+                continue;
+            }
+            String udid = um.group();
+            // 营销名显示（iPhone18,5→iPhone 17e，表见 IosModelNames；未知标识符原样）
+            devices.add(new DeviceInfo(udid, IosModelNames.displayName(mm.group(1)) + " (USB)",
+                    mm.group(2), Platform.IOS, detectRoute(statusText, udid), 0));
+        }
+        return devices;
     }
 
     /**
@@ -281,7 +305,7 @@ public final class IosDeviceEnumerator implements DeviceEnumerator {
                 version = mm.group(2);
             }
             String route = detectRoute(clean, udid);
-            devices.add(new DeviceInfo(udid, model + " (USB)", version,
+            devices.add(new DeviceInfo(udid, IosModelNames.displayName(model) + " (USB)", version,
                     Platform.IOS, route, 0));
             log.info("iOS USB 发现：{} route={} version={}", model, route, version);
         }

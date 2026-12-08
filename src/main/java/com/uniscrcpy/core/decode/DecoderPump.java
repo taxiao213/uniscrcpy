@@ -76,10 +76,19 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
     private volatile int displayW = -1;
     private volatile int displayH = -1;
 
-    /** 设置真实显示区（H265 解码懒创建时传给解码器；须在首帧前调用）。 */
+    /**
+     * 设置真实显示区（H265 解码懒创建时传给解码器）。**已建解码器同步转发**
+     * （2026-12-08 iPhone11 黑边根因：未知态自愈环在首帧后才拿到参数，旧实现
+     * 只存字段不转发 → 解码器 display 停 -1 → 对齐边永不裁）。convert 内
+     * ensureScaler 按裁切后尺寸变化自动重建缩放器。
+     */
     public void setDisplaySize(int w, int h) {
         displayW = w;
         displayH = h;
+        H265Decoder live = decoderH265;
+        if (live != null) {
+            live.setDisplaySize(w, h);
+        }
     }
     /** 当前流编码：h264（默认）/ h265（daemon screen_stream HEVC）。由首帧通道决定。 */
     private volatile String codec = "h264";

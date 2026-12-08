@@ -69,4 +69,54 @@ class CoordinateMapperTest {
         assertThat(p[0]).isEqualTo(0);
         assertThat(p[1]).isEqualTo(1271);
     }
+
+    // ---- 折叠屏：基准可更新（2026-12-07） ----
+
+    @Test
+    @DisplayName("setBasis: 折叠屏展开（同向比例突变）后映射按新基准计算")
+    void setBasis_refoldsMapping() {
+        CoordinateMapper m = new CoordinateMapper(1080, 2400);
+        // 折叠展开：外屏 0.45 → 内屏近方形 0.72（同向）
+        m.setBasis(1080, 1500);
+        // 新基准等尺寸视图 1:1 直通
+        int[] p = m.toDevice(540, 750, 1080, 1500);
+        assertThat(p).containsExactly(540, 750);
+        // 基准读回
+        assertThat(m.basisWidth()).isEqualTo(1080);
+        assertThat(m.basisHeight()).isEqualTo(1500);
+    }
+
+    @Test
+    @DisplayName("setBasis: 与 setHorizontal 组合（横屏内屏）坐标直通语义不变")
+    void setBasis_withHorizontal() {
+        CoordinateMapper m = new CoordinateMapper(1080, 2400);
+        m.setBasis(1080, 1500);
+        m.setHorizontal(true);
+        // 横屏显示 1500x1080；uitest/帧空间直通语义与旧基准一致
+        int[] q = m.toDevice(50, 100, 1500, 1080);
+        assertThat(q).containsExactly(50, 100);
+    }
+
+    @Test
+    @DisplayName("setBasis: 非法尺寸被忽略（防御）")
+    void setBasis_ignoresInvalid() {
+        CoordinateMapper m = new CoordinateMapper(1080, 2400);
+        m.setBasis(0, 1500);
+        m.setBasis(-1, 100);
+        assertThat(m.basisWidth()).isEqualTo(1080);
+        assertThat(m.basisHeight()).isEqualTo(2400);
+    }
+
+    @Test
+    @DisplayName("旋转语义：基准存竖屏 {min,max} + setHorizontal(true) → 显示尺寸==横屏帧（1:1）")
+    void setBasis_rotationConvention() {
+        // Android 帧空间注入的基准约定：横屏帧 1600x716 必须归一化为 {716,1600} 入基准，
+        // 方向由 setHorizontal 负责互换——若直接存 1600x716 会被二次互换（MBH-AN10 回归）
+        CoordinateMapper m = new CoordinateMapper(1064, 2376);
+        m.setBasis(716, 1600);
+        m.setHorizontal(true);
+        // 显示尺寸 1600x716 == 横屏帧 → 等尺寸视图 1:1 直通
+        int[] p = m.toDevice(800, 358, 1600, 716);
+        assertThat(p).containsExactly(800, 358);
+    }
 }

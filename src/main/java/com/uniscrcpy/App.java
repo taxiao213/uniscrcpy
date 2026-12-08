@@ -161,6 +161,9 @@ public class App extends Application {
         });
         stage.show();
         stage.centerOnScreen();
+        // Windows 高 DPI 缩放（125%/150%）下逻辑屏高小于窗口高（1180×780 固定尺寸），
+        // 居中把 y 算成负值、标题栏整条顶出屏幕外（真机反馈 2026-12-07）——钳回可视区
+        MirrorWindow.clampIntoVisualBounds(stage);
 
         // UI 自查快照（写 target/，便于离屏比对）
         PauseTransition pt = new PauseTransition(Duration.seconds(2));

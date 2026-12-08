@@ -66,11 +66,13 @@ class DeviceControllerTest {
         ctl.mouseDown(DeviceController.MOUSE_RIGHT, 1, 2);
         ctl.mouseMove(DeviceController.MOUSE_RIGHT, 2, 3);
         ctl.mouseUp(DeviceController.MOUSE_RIGHT, 3, 4);
+        // 【鸿蒙滚轮暂缓 2026-12-07】mouseWheel 为 no-op：任何滚轮调用都不得下发设备命令
         ctl.mouseWheelUp(1, 1);
-        ctl.mouseWheelDown(1, 1);
+        ctl.mouseWheel(1, 1, 3);
         ctl.mouseWheelStop(1, 1);
         ctl.setRotationHorizontal();
         ctl.setRotationVertical();
+        ctl.drainWheelForTest();
 
         String log = StubJar.log();
         assertThat(log)
@@ -80,8 +82,20 @@ class DeviceControllerTest {
                 .contains("mouseDown:mouseRight:1,2")
                 .contains("mouseMove:mouseRight")
                 .contains("mouseUp:mouseRight")
-                .contains("wheelUp").contains("wheelDown").contains("wheelStop")
+                // 【鸿蒙滚轮暂缓】no-op：不得出现设备命令
+                .doesNotContain("uitest uiInput drag")
                 .contains("rotH").contains("rotV");
+    }
+
+    @Test
+    @DisplayName("【鸿蒙滚轮暂缓 2026-12-07】合并实现保留但 no-op：不下发任何设备命令")
+    void wheelTicks_mergedDrag() {
+        FakeHdc hdc = new FakeHdc();
+        DeviceController ctl = new DeviceController(bridge, hdc, "SN99");
+        ctl.mouseWheel(100, 500, 3);
+        ctl.drainWheelForTest();
+        assertThat(StubJar.log())
+                .doesNotContain("uitest uiInput drag");
     }
 
     @Test

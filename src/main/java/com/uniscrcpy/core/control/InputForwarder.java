@@ -41,6 +41,20 @@ public final class InputForwarder {
     private boolean pressing;
     private MouseButton pressingButton;
     private long lastMoveMs;
+    /**
+     * 基准自愈开关（Android mapperFollowsFrame=true）：开启时最新帧几何同时用于
+     * 校正 mapper 尺寸基准（折叠屏展开/收起切换显示分辨率——渲染停顿期 frameHook
+     * 不跑，与方向自愈同一窗口期）。iOS/鸿蒙注入用逻辑/物理坐标（≠帧尺寸），保持 false。
+     */
+    private boolean geometryIsBasis;
+    /** 最近一次基准自愈的帧尺寸（去重；0=未自愈过）。 */
+    private int lastHealedW;
+    private int lastHealedH;
+
+    /** 开启基准自愈（帧尺寸即 mapper 基准，Android 专属；见 geometryIsBasis 注释）。 */
+    public void setGeometryIsBasis(boolean geometryIsBasis) {
+        this.geometryIsBasis = geometryIsBasis;
+    }
     /** 触摸监听（TextInjector 回填输入焦点锚点用）；可空。 */
     private java.util.function.BiConsumer<Integer, Integer> touchListener;
     /** 输入活动钩子（看门狗"输入预言机"：有注入却画面不变 → 流真死）；可空。 */
@@ -85,8 +99,20 @@ public final class InputForwarder {
         // 方向自愈：最新帧几何与 mapper 方向不符时先校正（旋转后渲染停顿期 frameHook
         // 不跑，mapper 停旧方向——点击全错的根因）。帧方向=server 实际状态，可信。
         var g = geometrySupplier == null ? null : geometrySupplier.get();
-        if (g != null && g[0] > 0 && (g[0] > g[1]) != mapper.isHorizontal()) {
-            mapper.setHorizontal(g[0] > g[1]);
+        if (g != null && g[0] > 0) {
+            boolean landscape = g[0] > g[1];
+            if (landscape != mapper.isHorizontal()) {
+                mapper.setHorizontal(landscape);
+            }
+            // 基准自愈（Android）：折叠屏/分辨率切换后帧尺寸变了，mapper 基准同步
+            // 跟随（与 frameHook refreshGeometryBasis 同语义；此处覆盖渲染停顿窗口期）。
+            // 基准归一化竖屏 {min,max}——横屏帧原始尺寸直接入基准会被 setHorizontal
+            // 二次互换（旋转后点击全错，MBH-AN10 真机实锤 2026-12-07）
+            if (geometryIsBasis && (g[0] != lastHealedW || g[1] != lastHealedH)) {
+                mapper.setBasis(Math.min(g[0], g[1]), Math.max(g[0], g[1]));
+                lastHealedW = g[0];
+                lastHealedH = g[1];
+            }
         }
         return mapper.toDevice(e.getX(), e.getY(), viewWidth.getAsDouble(), viewHeight.getAsDouble());
     }
@@ -100,6 +126,15 @@ public final class InputForwarder {
         }
         log.debug("mouse {} pressed scene=({},{}) -> device=({},{})",
                 e.getButton(), e.getX(), e.getY(), p[0], p[1]);
+        // 语义键单发（2026-12-07 三端统一，原 Android scrcpy 通道惯例上收共享层）：
+        // 右键=返回、中键=主页——ControlChannel.keyBack/keyHome 三端已实现
+        // （Android KEYCODE_BACK/HOME、鸿蒙 uinput BACK=2/Home=1、iOS 左缘滑动合成
+        // / press_button home），按下即触发，不跟 drag/release
+        if (e.getButton() == MouseButton.SECONDARY || e.getButton() == MouseButton.MIDDLE) {
+            submit(p, e.getButton() == MouseButton.SECONDARY
+                    ? controller::keyBack : controller::keyHome);
+            return;
+        }
         submit(p, () -> {
             if (e.getButton() == MouseButton.PRIMARY) {
                 controller.touchDown(p[0], p[1]);
@@ -112,6 +147,9 @@ public final class InputForwarder {
     private void onDragged(MouseEvent e) {
         if (!pressing) {
             return;
+        }
+        if (pressingButton == MouseButton.SECONDARY || pressingButton == MouseButton.MIDDLE) {
+            return; // 语义键单发，不跟拖拽
         }
         long now = System.currentTimeMillis();
         if (now - lastMoveMs < MOVE_MIN_INTERVAL_MS) {
@@ -133,6 +171,9 @@ public final class InputForwarder {
             return;
         }
         pressing = false;
+        if (pressingButton == MouseButton.SECONDARY || pressingButton == MouseButton.MIDDLE) {
+            return; // 语义键无 down/up 配对，抬起不发事件
+        }
         int[] p = map(e);
         log.debug("mouse {} released scene=({},{}) -> device=({},{})",
                 e.getButton(), e.getX(), e.getY(), p[0], p[1]);
@@ -150,15 +191,52 @@ public final class InputForwarder {
         int[] p = mapper.toDevice(e.getX(), e.getY(), viewWidth.getAsDouble(), viewHeight.getAsDouble());
         double delta = e.getDeltaY();
         log.debug("scroll delta={} scene=({},{}) -> device=({},{})", delta, e.getX(), e.getY(), p[0], p[1]);
-        submit(p, () -> {
-            if (delta > 0) {
-                controller.mouseWheelUp(p[0], p[1]);
-            } else if (delta < 0) {
-                controller.mouseWheelDown(p[0], p[1]);
-            } else {
-                controller.mouseWheelStop(p[0], p[1]);
+        lastWheelX = p[0];
+        lastWheelY = p[1];
+        if (delta == 0) {
+            submit(p, () -> controller.mouseWheelStop(p[0], p[1]));
+            return;
+        }
+        // 滚轮 tick 合并（Android 廉价事件语义的逼近，2026-12-07）：Android scroll 事件
+        // ~0ms/条天然跟手；鸿蒙/iOS 手势模拟同步阻塞 0.3-1.6s，逐格排队会堆积——
+        // 「滚轮停了还在滚」「滚速不跟随」「每格都慢」（Pura X 实测）。快速连滚时
+        // 累加 tick，执行器空闲才 flush 一次合并值；flush 期间新到的 tick 归入下一轮。
+        pendingWheelTicks.addAndGet(delta > 0 ? 1 : -1);
+        if (wheelFlushInFlight.compareAndSet(false, true)) {
+            submit(p, this::flushWheel);
+        }
+    }
+
+    /** 单方向合并上限（超出部分下一轮 flush 承接，保持滚速跟随不跳页）。 */
+    private static final int MAX_WHEEL_MERGE = 4;
+    /** 最近滚轮事件的设备坐标（flush 时取用；多个 tick 落点以最新为准）。 */
+    private volatile int lastWheelX;
+    private volatile int lastWheelY;
+    /** 滚轮 tick 累计器（带符号；flush 取走清零）。 */
+    private final java.util.concurrent.atomic.AtomicInteger pendingWheelTicks =
+            new java.util.concurrent.atomic.AtomicInteger();
+    /** flush 单飞标志：保证任意时刻至多一条滚轮手势在队列/执行中。 */
+    private final java.util.concurrent.atomic.AtomicBoolean wheelFlushInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** 执行器线程：取走累计 tick 一次下发；执行中新到的 tick 由本轮尾部再调度承接。 */
+    private void flushWheel() {
+        try {
+            int ticks = pendingWheelTicks.getAndSet(0);
+            if (ticks != 0) {
+                int merged = Math.max(-MAX_WHEEL_MERGE, Math.min(MAX_WHEEL_MERGE, ticks));
+                controller.mouseWheel(lastWheelX, lastWheelY, merged);
             }
-        });
+        } catch (RuntimeException ex) {
+            log.warn("wheel flush failed: {}", ex.toString());
+        } finally {
+            wheelFlushInFlight.set(false);
+        }
+        // flush 执行期间又来了 tick（快速连滚）→ 续一轮，保滚速跟随
+        if (pendingWheelTicks.get() != 0
+                && wheelFlushInFlight.compareAndSet(false, true)) {
+            controlExecutor.execute(this::flushWheel);
+        }
     }
 
     /** 控制调用串行化提交；异常必须接住——执行器线程的未捕获异常会静默消失。 */

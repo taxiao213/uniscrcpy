@@ -50,7 +50,7 @@ public final class HdcLocator {
         String platformDir = Platform.platformDir();
         Path targetDir = Platform.userHomeDir().resolve("tools").resolve(platformDir);
         Path hdc = targetDir.resolve(Platform.hdcExecutableName());
-        if (Files.isExecutable(hdc)) {
+        if (Files.isExecutable(hdc) && verify(hdc)) {
             log.info("hdc already extracted: {}", hdc);
             return hdc;
         }

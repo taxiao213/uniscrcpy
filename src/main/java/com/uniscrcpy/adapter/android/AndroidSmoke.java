@@ -73,9 +73,10 @@ public final class AndroidSmoke {
 
         var control = connection.control();
         int w = channel.width(), h = channel.height();
-        int[] scr = connection.screenSize(); // 物理分辨率（控制通道入参空间）
-        control.touchDown(scr[0] / 2, scr[1] / 2);
-        control.touchUp(scr[0] / 2, scr[1] / 2);
+        // 触摸注入空间=编码帧空间（mapperFollowsFrame，2026-12-07 折叠屏适配）：
+        // 中心=视频中心（此前物理基准→toVideoCoords 换算链已删）
+        control.touchDown(w / 2, h / 2);
+        control.touchUp(w / 2, h / 2);
         System.out.println("[6] 竖屏触摸注入 PASS（请观察手机屏幕中心是否有触摸反应）");
 
         // ---- 旋转链路真机验证（修复②③回归）：
@@ -105,20 +106,52 @@ public final class AndroidSmoke {
             }
             boolean landscape = pass == 1;
             connection.updateVideoGeometry(landscape, landscape ? h : w, landscape ? w : h);
-            // 物理坐标：横屏时 x∈[0,physH] y∈[0,physW]（CoordinateMapper 同语义）
-            int px = landscape ? scr[1] / 2 : scr[0] / 2;
-            int py = landscape ? scr[0] / 2 : scr[1] / 2;
-            int[] mapped = ScrcpyConnection.toVideoCoords(px, py, landscape,
-                    landscape ? h : w, landscape ? w : h, scr[0], scr[1]);
-            boolean inRange = mapped[0] >= 0 && mapped[0] < (landscape ? h : w)
-                    && mapped[1] >= 0 && mapped[1] < (landscape ? w : h);
-            control.touchDown(px, py);
-            control.touchUp(px, py);
+            // 帧空间中心：旋转后视频尺寸=原始宽高互换（server 旋转改 SPS 分辨率）
+            int cx = landscape ? h / 2 : w / 2;
+            int cy = landscape ? w / 2 : h / 2;
+            boolean inRange = cx >= 0 && cx < (landscape ? h : w)
+                    && cy >= 0 && cy < (landscape ? w : h);
+            control.touchDown(cx, cy);
+            control.touchUp(cx, cy);
             System.out.println("[" + (6 + pass) + "] 旋转" + (landscape ? "横屏" : "回竖屏")
-                    + ": 收帧=" + alive + " 映射(" + mapped[0] + "," + mapped[1]
+                    + ": 收帧=" + alive + " 帧空间中心(" + cx + "," + cy
                     + ") 范围内=" + inRange + (inRange && alive ? " PASS" : " FAIL")
                     + "（请观察手机屏幕中心触摸反应）");
             rotFrames = 0;
+        }
+
+        // ---- 分辨率切换模拟（折叠屏展开/收起同机制，wm size override）：
+        // 显示几何突变 → server 重发参数集（DecoderPump 检测变化重建解码器）→
+        // 客户端基准刷新（MirrorSession.refreshGeometryBasis）。真折叠屏折叠动作
+        // 无法 adb 脚本化，此步等价验证「帧尺寸突变」全链路；PASS=新参数集到达
+        // （config 帧再次出现）且新帧空间中心注入有反应（人工观察）。
+        if (h > w) { // 竖屏设备才模拟（横屏启动少见，跳过）
+            try {
+                adb.shell(sn, "wm size " + w + "x" + (w * 3 / 2), 10);
+                Thread.sleep(3500); // 等 server 重编码 + 首个关键帧
+                int cfgAfter = 0, framesAfter = 0;
+                long dlS = System.currentTimeMillis() + 3000;
+                while (System.currentTimeMillis() < dlS) {
+                    long ptsFlags = in.readLong();
+                    int size = in.readInt();
+                    in.readNBytes(size);
+                    if ((ptsFlags & (1L << 63)) != 0) {
+                        cfgAfter++;
+                    }
+                    framesAfter++;
+                }
+                // 新视频空间中心注入（1080xN 级分辨率 ≤ maxSize 无降采样，编码==override 尺寸）
+                control.touchDown(w / 2, (w * 3 / 2) / 2);
+                control.touchUp(w / 2, (w * 3 / 2) / 2);
+                System.out.println("[6b] 分辨率切换模拟 " + w + "x" + (w * 3 / 2)
+                        + ": 重编码后收帧=" + framesAfter + " config=" + cfgAfter
+                        + ((cfgAfter >= 1 && framesAfter > 10)
+                                ? " PASS（参数集重建，请观察手机屏幕中心触摸反应）"
+                                : " WARN（server 未重编码或流中断——记录现象，不影响其他步骤）"));
+            } finally {
+                adb.shell(sn, "wm size reset", 10);
+                System.out.println("[6b] wm size 已恢复原值");
+            }
         }
 
         // 熄屏投屏真机验证：SET_DISPLAY_POWER(false) → 物理屏灭、虚拟显示继续出帧

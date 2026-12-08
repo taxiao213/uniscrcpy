@@ -66,8 +66,6 @@ public final class ScrcpyConnection implements DeviceConnection {
     private ControlMessageWriter controlWriter;
     private volatile int width;
     private volatile int height;
-    private volatile int physicalW;
-    private volatile int physicalH;
     private volatile boolean videoLandscape;
     private volatile int videoW;
     private volatile int videoH;
@@ -279,11 +277,8 @@ public final class ScrcpyConnection implements DeviceConnection {
         }
         width = info.width();
         height = info.height();
-        int[] phys = adb.screenSize(serial).orElse(new int[]{width, height});
-        physicalW = phys[0];
-        physicalH = phys[1];
         // 控制事件坐标空间初始化为当前视频几何（此后由 MirrorSession.frameHook
-        // 在旋转时刷新；PositionMapper 要求发送 screenSize == 当前 videoSize）
+        // 在旋转/帧尺寸变化时刷新；PositionMapper 要求发送 screenSize == 当前 videoSize）
         videoLandscape = width > height;
         videoW = width;
         videoH = height;
@@ -626,16 +621,13 @@ public final class ScrcpyConnection implements DeviceConnection {
     }
 
     /**
-     * 物理坐标 → 当前视频空间（纯函数，便于单测）：
-     * 竖屏 x∈[0,pw] y∈[0,ph]；横屏（设备旋转 90°）物理坐标轴互换，
-     * x∈[0,ph] y∈[0,pw] → 按当前视频宽高等比缩放。
+     * mapper 基准跟随帧尺寸（折叠屏坐标适配 2026-12-07）：注入空间 == 编码帧空间
+     * （server PositionMapper 按 videoSize 直映 display），基准=帧尺寸即坐标自洽，
+     * 折叠屏展开/收起切换显示分辨率时基准由 MirrorSession.frameHook/点击自愈同步。
      */
-    static int[] toVideoCoords(int x, int y, boolean landscape,
-                               int vw, int vh, int pw, int ph) {
-        if (landscape) {
-            return new int[]{x * vw / ph, y * vh / pw};
-        }
-        return new int[]{x * vw / pw, y * vh / ph};
+    @Override
+    public boolean mapperFollowsFrame() {
+        return true;
     }
 
     /** 帧封装（ScrcpyStream 帧循环调用；config 与帧都送 muxer，Annex B + scrcpy meta）。 */
@@ -660,7 +652,7 @@ public final class ScrcpyConnection implements DeviceConnection {
 
     /**
      * ControlChannel 的 scrcpy 实现：语义动作 → 二进制控制消息。
-     * 坐标为设备物理分辨率坐标，screenWidth/Height 用握手值做归一化基准。
+     * 坐标为当前视频（编码帧）空间坐标（mapperFollowsFrame，折叠屏适配 2026-12-07）。
      * 写操作由 {@link ControlMessageWriter} 内部锁串行化。
      */
     private final class ScrcpyControlChannel implements ControlChannel {
@@ -679,18 +671,13 @@ public final class ScrcpyConnection implements DeviceConnection {
         }
 
         /**
-         * 物理坐标 → 当前视频空间。方向感知：
-         * 竖屏：x∈[0,physW] y∈[0,physH] → x∈[0,vw] y∈[0,vh]
-         * 横屏（设备旋转 90°）：物理坐标轴互换 → x∈[0,physH] y∈[0,physW]
-         * server 端 PositionMapper 要求 screenSize == 当前 videoSize，否则事件被丢弃
-         * （官方 PositionMapper.map 实锤——此前发送物理尺寸导致旋转后所有触摸失效）。
+         * 折叠屏坐标适配（2026-12-07）：mapper 基准跟随帧尺寸（mapperFollowsFrame=true），
+         * mapper 输出即视频（编码）坐标，直接注入；事件 screenSize=videoW/H（==帧尺寸，
+         * adaptiveHint=false 保证输出==编码==server videoSize）。与官方 scrcpy 桌面端
+         * 「view→视频坐标直注」同语义；server 端 PositionMapper 按 videoSize 直映 display。
+         * 旋转用系统级 settings 旋转（见 setRotationHorizontal）——注入与 display
+         * 旋转天然一致，无虚拟旋转的注入丢弃问题。
          */
-        private int[] toVideoCoords(int x, int y) {
-            // 旋转用系统级 settings 旋转（见 setRotationHorizontal）——注入与 display
-            // 旋转天然一致，无虚拟旋转的注入丢弃问题
-            return ScrcpyConnection.toVideoCoords(x, y, videoLandscape,
-                    videoW, videoH, physicalW, physicalH);
-        }
 
         /** adb shell 执行（旋转 settings 写入等；失败仅日志——旋转失败不影响流）。 */
         private void adbShell(String cmd) {
@@ -703,11 +690,8 @@ public final class ScrcpyConnection implements DeviceConnection {
 
         private void tap(int action, int x, int y, int pressure, int buttons) {
             try {
-                // mapper 输出物理坐标 → toVideoCoords 转当前视频（编码）空间；
-                // w/h=videoW/H（编码尺寸，adaptiveHint=false 保证输出==编码==server videoSize）
-                int[] c = toVideoCoords(x, y);
                 writer().writeInjectTouch(action, AndroidKeycodes.POINTER_ID_GENERIC,
-                        c[0], c[1], videoW, videoH, pressure, AndroidKeycodes.BUTTON_PRIMARY, buttons);
+                        x, y, videoW, videoH, pressure, AndroidKeycodes.BUTTON_PRIMARY, buttons);
             } catch (IOException e) {
                 throw new RuntimeException("touch inject failed: " + e.getMessage(), e);
             }
@@ -771,8 +755,8 @@ public final class ScrcpyConnection implements DeviceConnection {
             try {
                 // i16 fixed-point：[-16,16] 全量 → 编码值 = dir * 32767 / 16
                 int v = (int) Math.round((double) dir * 32767 / 16);
-                int[] c = toVideoCoords(x, y);
-                writer().writeInjectScroll(c[0], c[1], videoW, videoH, 0, v, 0);
+                // mapper 基准=帧尺寸（mapperFollowsFrame）：坐标即视频空间，直接注入
+                writer().writeInjectScroll(x, y, videoW, videoH, 0, v, 0);
             } catch (IOException e) {
                 throw new RuntimeException("scroll inject failed: " + e.getMessage(), e);
             }

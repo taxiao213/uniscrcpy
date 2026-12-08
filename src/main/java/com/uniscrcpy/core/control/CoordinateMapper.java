@@ -12,13 +12,36 @@ package com.uniscrcpy.core.control;
 
 public final class CoordinateMapper {
 
-    private final int deviceWidth;
-    private final int deviceHeight;
+    /** 设备显示尺寸基准（可更新：折叠屏展开/收起会切换显示分辨率，2026-12-07）。 */
+    private volatile int deviceWidth;
+    private volatile int deviceHeight;
     private volatile boolean horizontal;
 
     public CoordinateMapper(int deviceWidth, int deviceHeight) {
         this.deviceWidth = deviceWidth;
         this.deviceHeight = deviceHeight;
+    }
+
+    /**
+     * 更新显示尺寸基准（折叠屏展开/收起、分辨率切换）：语义与构造参数一致，
+     * 竖屏基准 + {@link #setHorizontal} 互换。尺寸不变时 no-op（调用方高频去重可选）。
+     */
+    public void setBasis(int width, int height) {
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        this.deviceWidth = width;
+        this.deviceHeight = height;
+    }
+
+    /** 当前基准宽（构造值或最近 setBasis 值；未经 setHorizontal 互换）。 */
+    public int basisWidth() {
+        return deviceWidth;
+    }
+
+    /** 当前基准高（构造值或最近 setBasis 值；未经 setHorizontal 互换）。 */
+    public int basisHeight() {
+        return deviceHeight;
     }
 
     public void setHorizontal(boolean horizontal) {

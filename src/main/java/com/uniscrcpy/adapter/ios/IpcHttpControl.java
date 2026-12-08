@@ -45,9 +45,10 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
     private final String token;
     private final HttpClient http;
 
-    /** iOS 物理分辨率（daemon status 返回的 width × height，坐标转换用）。 */
-    private final int screenWidth;
-    private final int screenHeight;
+    /** iOS 逻辑分辨率 pt（daemon status 返回的 width × height；折叠屏展开/收起后
+     *  refreshScreenSize 更新——折叠切换显示分辨率，缓存值失效）。 */
+    private volatile int screenWidth;
+    private volatile int screenHeight;
 
     /**
      * viewer HTTP :8200 是否就绪。
@@ -66,35 +67,61 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
     /** 触摸是否按下（touchMove 在未按下时到达则忽略）。 */
     private volatile boolean touching;
 
-    /** daemon 控制接口端点（mac/Linux ctl.sock；Windows 回环 TCP——解析见 IpcEndpoint）。 */
-    private static final String ENDPOINT = IpcEndpoint.resolve();
+    /** daemon 控制接口端点：默认实例（枚举等全局操作用；解析见 IpcEndpoint）。 */
+    private static final String DEFAULT_ENDPOINT = IpcEndpoint.resolve();
+
+    /** 本控制通道绑定的 daemon 端点（多设备：每设备一个命名实例 socket，见 IpcInstances）。 */
+    private final String endpoint;
 
     // ---- 构造 ----
 
     public IpcHttpControl(String token) { this(DEFAULT_BASE_URL, token); }
 
-    public IpcHttpControl(String baseUrl, String token) {
+    public IpcHttpControl(String baseUrl, String token) { this(baseUrl, token, DEFAULT_ENDPOINT); }
+
+    /**
+     * 多设备路由构造（2026-12-07）：注册表有该 UDID → 命名实例 socket + 实例 viewer
+     * 端口；无 → 默认端点/端口（单设备行为与改造前逐字一致）。路由表见 {@link IpcInstances}。
+     */
+    public static IpcHttpControl forDevice(String token, String udid) {
+        IpcInstances.Instance inst = IpcInstances.forUdid(udid);
+        if (inst == null) {
+            return new IpcHttpControl(token);
+        }
+        String base = inst.port() > 0 ? "http://127.0.0.1:" + inst.port() : DEFAULT_BASE_URL;
+        log.info("IpcHttpControl forDevice {}: instance {} -> {} ({})", udid, inst.name(), inst.socket(), base);
+        return new IpcHttpControl(base, token, inst.socket());
+    }
+
+    public IpcHttpControl(String baseUrl, String token, String endpoint) {
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         this.token = token;
+        this.endpoint = endpoint;
         this.viewerReady = (token != null) && probeReady(token);
         viewerInstanceReady = this.viewerReady;
         // 端点探测：UDS 查文件 / TCP 直接试连一次（IpcEndpoint.exists 对 TCP 恒真）
-        this.sockReady = IpcEndpoint.exists(ENDPOINT) && testSock();
+        this.sockReady = IpcEndpoint.exists(endpoint) && testSock(endpoint);
+        this.daemonSock = new IosDaemonSock(endpoint);
         this.http = HttpClient.newBuilder()
                 .connectTimeout(REQ_TIMEOUT)
                 .build();
-        // 从 daemon status 抓屏幕尺寸；失败时用 iPhone 12 mini 默认值
+        // 从 daemon status 抓屏幕尺寸。**探测失败=0（未知），不再回退 414×896**
+        // （旧「iPhone 12 mini 默认值」实锤事故：daemon 准备失败窗口注入假参数 →
+        // 裁切定标/窗口/点击基准全错，iPhone17e 黑边 2026-12-08）。未知对各消费端
+        // 均安全：displaySize→null 不裁（只留对齐细边）、mapper 基准防御跳过、
+        // 窗口 first-fit 回退继承尺寸；IosConnection 侧 3s 节流自动重探自愈。
         int[] sz = fetchScreenSize();
-        this.screenWidth = sz[0] > 0 ? sz[0] : 414;
-        this.screenHeight = sz[1] > 0 ? sz[1] : 896;
-        log.info("IpcHttpControl: sockReady={} viewerReady={}, screen={}×{}",
-                sockReady, viewerReady, screenWidth, screenHeight);
+        this.screenWidth = sz[0] > 0 ? sz[0] : 0;
+        this.screenHeight = sz[1] > 0 ? sz[1] : 0;
+        log.info("IpcHttpControl: sockReady={} viewerReady={}, screen={}×{}{}, endpoint={}",
+                sockReady, viewerReady, screenWidth, screenHeight,
+                screenWidth > 0 ? "" : "（未知，稍后自动重探）", endpoint);
     }
 
     /** 试连 ctl.sock 发一个 status 请求（不抛异常 = 可用）。 */
-    private static boolean testSock() {
+    private static boolean testSock(String endpoint) {
         try {
-            String resp = ctlSockSend("{\"op\":\"status\"}\n");
+            String resp = ctlSockSend(endpoint, "{\"op\":\"status\"}\n");
             return resp != null && resp.contains("kind");
         } catch (Exception e) {
             return false;
@@ -150,14 +177,14 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
 
     /**
      * 探测 iphone-control daemon + viewer 是否就绪。
-     * 验证路径：HTTP :8200/api/status 返回 JSON 且 route=native（iOS 27+ 原生控制）。
-     * 返回 true 时 IpcHttpControl 可安全构造。
+     * 验证路径：HTTP viewer /api/status 返回 JSON 且 route=native（iOS 27+ 原生控制）。
+     * 实例方法：用本通道 baseUrl（多设备实例各有端口，见 IpcInstances）。
      */
-    public static boolean probeReady(String token) {
+    private boolean probeReady(String token) {
         try {
             HttpClient c = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
             HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(DEFAULT_BASE_URL + "/api/status"))
+                    .uri(URI.create(baseUrl + "/api/status"))
                     .header("Authorization", "Bearer " + token)
                     .header("Accept", "application/json")
                     .timeout(Duration.ofSeconds(5))
@@ -174,6 +201,22 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
 
     /** 返回 iOS 原生点坐标（pt）；UI 层 CoordinateMapper 会把窗口坐标换算到这里。 */
     public int[] screenSize() { return new int[]{screenWidth, screenHeight}; }
+
+    /**
+     * 强制重探屏幕尺寸（ctl.sock status 优先、HTTP 兜底）并更新缓存。
+     * 折叠屏展开/收起切换显示分辨率后由 IosConnection.onFrameSizeChanged 调用；
+     * IosConnection.screenSize → MirrorSession.refreshGeometryBasis 刷新 mapper
+     * 基准联动生效。返回新尺寸；重探失败返回旧缓存（不抛异常）。
+     */
+    public int[] refreshScreenSize() {
+        int[] sz = fetchScreenSize();
+        if (sz[0] > 0 && sz[1] > 0) {
+            screenWidth = sz[0];
+            screenHeight = sz[1];
+            log.info("screen size refreshed: {}x{}", sz[0], sz[1]);
+        }
+        return new int[]{screenWidth, screenHeight};
+    }
 
     /** 设备原生截屏（daemon screenshot op）：JPEG 字节（原生分辨率）；失败返回 null。
      *  响应格式：{"kind":"image","jpeg_base64":"..."}（实测 ~50K 字符）。 */
@@ -224,10 +267,34 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
     }
 
     private int[] fetchScreenSize() {
-        // 优先 ctl.sock status（daemon 常驻而 viewer HTTP :8200 未启时 HTTP 拒连——
-        // 2026-12-01 真机实锤：拒连导致 screen={0,0}，displaySize 裁切链路断）
+        int[] sz = fetchScreenSizeViaStatus();
+        if (sz[0] > 0 && sz[1] > 0) {
+            return sz;
+        }
+        // **screenshot geometry 兜底（2026-12-08 真机实锤通道）**：status 的宽高经
+        // remoteAXService（读界面）——手机无障碍服务挂死窗口（daemon「准备手机失败」
+        // 持续重试）宽高=None，而 screenshot op 的 geometry 来自 CoreDevice **媒体服务**
+        // （响应 caption 自证「经 CoreDevice」），不依赖 AX，挂死期照常给 390x844。
+        // 没有这层兜底，裁切只能停在未知态（对齐灰边外露）直到手机侧恢复。
         try {
-            String sockResp = ctlSockSend("{\"op\":\"status\"}\n");
+            String resp = ctlSockSend(endpoint, "{\"op\":\"screenshot\"}\n");
+            int[] geo = parseGeometrySize(resp);
+            if (geo[0] > 0 && geo[1] > 0) {
+                log.info("screen size via screenshot geometry（媒体通道，不依赖读界面）: {}x{}",
+                        geo[0], geo[1]);
+                return geo;
+            }
+        } catch (Exception e) {
+            log.debug("screenshot geometry probe failed: {}", e.toString());
+        }
+        return new int[]{0, 0};
+    }
+
+    /** status 双通道（ctl.sock 优先、HTTP 兜底——实例 socket 必须走 this.endpoint，
+     *  曾误用静态 DEFAULT_ENDPOINT 拿成别的手机参数，2026-12-08 污染事故注释见 git）。 */
+    private int[] fetchScreenSizeViaStatus() {
+        try {
+            String sockResp = ctlSockSend(endpoint, "{\"op\":\"status\"}\n");
             int[] viaSock = parseWidthHeight(sockResp);
             if (viaSock[0] > 0) {
                 log.debug("screen size via ctl.sock: {}x{}", viaSock[0], viaSock[1]);
@@ -244,12 +311,27 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
                     .timeout(REQ_TIMEOUT).GET().build();
             HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) return new int[]{0, 0};
-            String body = resp.body();
-            return parseWidthHeight(body);
+            return parseWidthHeight(resp.body());
         } catch (Exception e) {
-            log.debug("fetchScreenSize failed: {}", e.toString());
+            log.debug("fetchScreenSize(status) failed: {}", e.toString());
             return new int[]{0, 0};
         }
+    }
+
+    /**
+     * screenshot op 响应 → geometry 逻辑尺寸 {w,h}（点，与 status 同语义）。
+     * **只认 "geometry" 段内**的 width/height（base64 段极长且不应误吞；caption 无键）。
+     * 找不到/非法返回 {0,0}。
+     */
+    static int[] parseGeometrySize(String resp) {
+        if (resp == null) {
+            return new int[]{0, 0};
+        }
+        int g = resp.indexOf("\"geometry\"");
+        if (g < 0) {
+            return new int[]{0, 0};
+        }
+        return parseWidthHeight(resp.substring(g));
     }
 
     /** 从 JSON 提取 "width"/"height"（status 与 /api/status 同结构；找不到返回 {0,0}）。 */
@@ -293,7 +375,8 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
      * @param action viewer 风格 action：tap / swipe / long_press / button / type
      */
     /** 持久 ctl.sock 控制连接（对齐 Android 直写模式：入队快返回，内部串行发送 + move 合并）。 */
-    private final IosDaemonSock daemonSock = new IosDaemonSock(ENDPOINT);
+    /** daemon 控制接口持久连接（触摸/按键直传队列；本通道绑定端点，构造器赋值）。 */
+    private final IosDaemonSock daemonSock;
 
     /** 队列诊断快照（自测/日志观测积压用）。 */
     String stats() {
@@ -406,9 +489,19 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
         };
     }
 
-    /** ctl.sock 是否可连（video() 路由用：sock 可用 → DaemonVideoStream 优先）。 */
+    /** ctl.sock 是否可连（video() 路由用：sock 可用 → DaemonVideoStream 优先）。默认实例端点。 */
     public static boolean sockAvailable() {
-        return IpcEndpoint.exists(ENDPOINT) && testSock();
+        return sockAvailable(DEFAULT_ENDPOINT);
+    }
+
+    /** 同上，按指定端点（多设备：各设备实例 socket 各自探测）。 */
+    public static boolean sockAvailable(String endpoint) {
+        return IpcEndpoint.exists(endpoint) && testSock(endpoint);
+    }
+
+    /** 默认实例端点发送（设备枚举等全局操作用）。 */
+    static String ctlSockSend(String jsonLine) throws Exception {
+        return ctlSockSend(DEFAULT_ENDPOINT, jsonLine);
     }
 
     /**
@@ -416,8 +509,8 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
      * 传输经 IpcEndpoint：mac/Linux 走 UDS，Windows 走回环 TCP（协议逐字节一致）。
      * 协议：每行一个 JSON 请求，daemon 回一行 JSON。
      */
-    static String ctlSockSend(String jsonLine) throws Exception {
-        try (SocketChannel ch = IpcEndpoint.open(ENDPOINT)) {
+    static String ctlSockSend(String endpoint, String jsonLine) throws Exception {
+        try (SocketChannel ch = IpcEndpoint.open(endpoint)) {
             ch.write(StandardCharsets.UTF_8.encode(jsonLine.endsWith("\n") ? jsonLine : jsonLine + "\n"));
             // 读到行尾（daemon 每请求回一行 JSON）。收原始字节后整体 UTF-8 解码——
             // 逐字节 (char)(b&0xFF) 拼串曾把 daemon 中文应答（"已按 volume_up"等）
@@ -521,29 +614,99 @@ public final class IpcHttpControl implements ControlChannel, TextChannel {
         send("touch", "up", x, y);
     }
 
-    // ---- 滚轮：touch 三阶段分步模拟（比一步 swipe 更跟手）----
+    // ---- 滚轮：单条慢速 swipe（daemon 侧时序），tick 由 InputForwarder 合并后到达 ----
 
     @Override
     public void mouseWheelUp(int x, int y) {
-        wheelSwipe(x, y, true);
+        mouseWheel(x, y, 1);
     }
 
     @Override
     public void mouseWheelDown(int x, int y) {
-        wheelSwipe(x, y, false);
+        mouseWheel(x, y, -1);
     }
 
     @Override public void mouseWheelStop(int x, int y) { /* iOS 无惯性 stop 控制 */ }
 
-    /** 一次滚轮 ≈ 上滑/下滑 120 逻辑点，分 4 步 move 让列表滚动更自然。 */
-    private void wheelSwipe(int x, int y, boolean up) {
-        int total = 120 * (up ? -1 : 1);
-        int steps = 4;
-        send("touch", "down", x, y);
-        for (int i = 1; i <= steps; i++) {
-            send("touch", "move", x, y + total * i / steps);
+    /** 滚轮一格的触屏等价 swipe 距离（逻辑点）。 */
+    private static final int WHEEL_DISTANCE = 120;
+    /** swipe 目标速度（pt/s）：慢速释放压低 iOS 惯性甩动。 */
+    private static final double WHEEL_VELOCITY_PTS_PER_SEC = 240.0;
+    /** 单飞合并上限（一格 120pt，3 格 360pt）。 */
+    private static final int WHEEL_MAX_MERGE = 3;
+
+    /**
+     * 【iOS 滚轮暂缓 2026-12-08，用户决定】iOS 无原生滚动事件通道（daemon op 仅
+     * 触摸/swipe 手势），手势模拟三版均有硬伤：① touch 分步 6 op——move 间隔 30pt
+     * 低于 IosDaemonSock 合并阈值 40pt 被合成 tap，不滚；② 单条 swipe——释放速度
+     * 触发 iOS 惯性甩动，停不下；③ swipe+节奏器节流（下方保留实现）——连续性与
+     * 跟手仍达不到 Android INJECT_SCROLL 事件语义体验。**停用为 no-op**，实现保留
+     * 待标定（候选：短距+尾段减速 touch 序列实测调参）。与鸿蒙滚轮同款处置
+     * （harmony/DeviceController.mouseWheel）；三端现状：仅 Android 滚轮可用。
+     * 节奏器派发实现（drainWheel/wheelPacer，保留待重开）：
+     *   lastWheelX = x; lastWheelY = y;
+     *   wheelPendingTicks.addAndGet(ticks);
+     *   if (wheelPaceRunning.compareAndSet(false, true)) wheelPacer().execute(this::drainWheel);
+     */
+    @Override
+    public void mouseWheel(int x, int y, int ticks) {
+        log.debug("ios wheel disabled (2026-12-08 暂缓): {} ticks at {},{}", ticks, x, y);
+    }
+
+    private volatile java.util.concurrent.ExecutorService wheelPacer;
+    private final java.util.concurrent.atomic.AtomicInteger wheelPendingTicks =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicBoolean wheelPaceRunning =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private volatile int lastWheelX;
+    private volatile int lastWheelY;
+
+    private java.util.concurrent.ExecutorService wheelPacer() {
+        java.util.concurrent.ExecutorService ex = wheelPacer;
+        if (ex == null) {
+            synchronized (this) {
+                if (wheelPacer == null) {
+                    wheelPacer = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                        Thread t = new Thread(r, "ios-wheel-pacer");
+                        t.setDaemon(true);
+                        return t;
+                    });
+                }
+                ex = wheelPacer;
+            }
         }
-        send("touch", "up", x, y + total);
+        return ex;
+    }
+
+    private void drainWheel() {
+        try {
+            while (true) {
+                int ticks = wheelPendingTicks.getAndSet(0);
+                if (ticks == 0) {
+                    return;
+                }
+                int merged = Math.max(-WHEEL_MAX_MERGE, Math.min(WHEEL_MAX_MERGE, ticks));
+                int residue = ticks - merged;
+                int distance = WHEEL_DISTANCE * Math.abs(merged);
+                int total = ticks > 0 ? distance : -distance;
+                double seconds = Math.max(0.3, distance / WHEEL_VELOCITY_PTS_PER_SEC);
+                send("swipe", lastWheelX, lastWheelY, lastWheelX, lastWheelY + total, seconds);
+                if (residue != 0) {
+                    wheelPendingTicks.addAndGet(residue);
+                }
+                // 节流：睡到手势大致执行完再取下一批（daemon 串行消费，速率匹配）
+                Thread.sleep((long) (seconds * 1000));
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException e) {
+            log.warn("ios wheel drain failed: {}", e.toString());
+        } finally {
+            wheelPaceRunning.set(false);
+        }
+        if (wheelPendingTicks.get() != 0 && wheelPaceRunning.compareAndSet(false, true)) {
+            wheelPacer().execute(this::drainWheel);
+        }
     }
 
     // ---- 语义按键 ----

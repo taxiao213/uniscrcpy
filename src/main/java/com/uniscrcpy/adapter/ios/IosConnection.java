@@ -133,16 +133,31 @@ final class IosConnection implements DeviceConnection {
             // 全部直连 daemon——viewer（HTTP :8200）只是 sock 不可用时的兜底通道，
             // 不再自动启（曾每次投屏弹 Terminal 窗口执行 iphone-control viewer）。
             String token = viewerToken();
-            // 探测双通道：CLI status（daemonReady，PATH 敏感）|| ctl.sock 实测可连
-            // （sockAvailable，最可靠——sock 由 daemon 创建，可连即原生通道可用）。
+            // 多设备路由（2026-12-07）：注册表有该 UDID → 命名实例 socket；无 → 默认
+            // 实例（单设备注册表为空，行为与改造前逐字一致）。实例由枚举器在
+            // ≥2 台 iOS 设备在线时自动登记（IpcInstances.ensureForDevices）。
+            String endpoint = IpcInstances.endpointFor(remote);
+            ipcEndpoint = endpoint;
+            // 探测双通道：ctl.sock 实测可连（最可靠——sock 由 daemon 创建，可连即原生
+            // 通道可用）|| CLI status（daemonReady，PATH 敏感，兜底）。
             // 2026-12-01 真机实锤：仅 CLI 探测时裸命令名找不到（PATH 无 ~/.local/bin）
             // → 误判 ViewOnly（侧边栏只剩截图），而 ctl.sock 视频流实际正常
-            boolean daemonReady = IpcHttpControl.daemonReady() || IpcHttpControl.sockAvailable();
+            boolean daemonReady = IpcHttpControl.sockAvailable(endpoint) || IpcHttpControl.daemonReady();
             if (daemonReady) {
                 probeResult = "ipc";
-                log.info("iOS iphone-control daemon 就绪");
+                log.info("iOS iphone-control daemon 就绪（endpoint={}）", endpoint);
 
-                IpcHttpControl ipc = new IpcHttpControl(token);
+                // 默认 daemon 钉住（2026-12-08 黑屏根治）：无实例的路由由默认 daemon
+                // 负责，其 PinCurrent 会停留在上次选中/缓存的设备——那台被拔掉后 daemon
+                // 对任何请求都报「手机未连接」，新设备的投屏无限重连黑屏（本机实测：
+                // 11 拔掉、17e 投屏黑屏）。会话启动前 select 钉住目标设备（尽力而为，
+                // 失败不阻断——流若可用照连）。实例路由不动：钉住/释放由 IpcInstances
+                // claim 管理（instance add 语义），外部 select 会与它打架。
+                if (IpcInstances.forUdid(remote) == null) {
+                    pinDefaultDaemon(remote);
+                }
+
+                IpcHttpControl ipc = IpcHttpControl.forDevice(token, remote);
                 int[] sz = ipc.screenSize();
                 caps = DeviceCaps.iosNativeControl();
                 control = ipc;
@@ -208,9 +223,11 @@ final class IosConnection implements DeviceConnection {
         String pr = this.probeResult;
         // ① 最优：iphone-control daemon 实时 HEVC 流（ctl.sock screen_stream，30fps+，全 USB）
         //    上一轮用 go-ios screenshotr（调试截图接口）只有 2fps，是选错了工具。
-        if ("ipc".equals(pr) && IpcHttpControl.sockAvailable()) {
-            log.info("iOS video: DaemonVideoStream (ctl.sock screen_stream HEVC 30fps+)");
-            return new DaemonVideoStream(remote);
+        //    端点=caps() 时按 UDID 路由的实例 socket（多设备，2026-12-07）
+        String endpoint = ipcEndpoint != null ? ipcEndpoint : IpcInstances.endpointFor(remote);
+        if ("ipc".equals(pr) && IpcHttpControl.sockAvailable(endpoint)) {
+            log.info("iOS video: DaemonVideoStream (ctl.sock screen_stream HEVC 30fps+, endpoint={})", endpoint);
+            return new DaemonVideoStream(remote, endpoint);
         }
         // ② 兜底：go-ios screenshotr MJPEG（2fps 物理上限，daemon 不可用时才用）
         if ("ipc".equals(pr) || "devicekit".equals(pr)) {
@@ -307,14 +324,70 @@ final class IosConnection implements DeviceConnection {
         // mapper 基准，横屏探测时 setHorizontal(true) 会二次互换→坐标错乱。归一化后
         // 横竖屏均由 frameHook 的 horizontal 驱动互换，坐标一致（用户实测 2026-12-02）。
         if (screenSize == null || screenSize[0] <= 0 || screenSize[1] <= 0) {
+            // 未知态自愈：daemon「准备手机」有延迟成功窗口（实例 daemon 冷备/AX 服务
+            // 慢起），3s 节流后台重探——消费点=MirrorSession 每帧基准校验/displaySize，
+            // 探到即下一帧全链收敛（2026-12-08 iPhone17e 黑边自愈环）
+            scheduleUnknownProbe();
             return screenSize;
         }
         return new int[]{Math.min(screenSize[0], screenSize[1]),
                 Math.max(screenSize[0], screenSize[1])};
     }
 
-    /** 真实显示区像素（logical ×2 @2x）：daemon screen_stream 编码 16 对齐帧
-     *  （实测 832x1808）大于显示区（828x1792），右/底对齐边需在渲染时裁掉。 */
+    /**
+     * 默认 daemon select 钉住目标设备（CLI 走应用自带二进制，与 daemon 版本同源）。
+     * 尽力而为：失败仅日志——daemon 恰好已控制目标设备时 select 幂等无害；
+     * 15s 超时上限（daemon 切换会重启控制通道，秒级）。
+     */
+    private void pinDefaultDaemon(String udid) {
+        try {
+            var bin = IpcLocator.locate();
+            var r = com.uniscrcpy.util.ProcessRunner.run(
+                    java.util.List.of(bin.toString(), "select", udid), 15,
+                    java.util.concurrent.TimeUnit.SECONDS);
+            log.info("daemon pin {}: ok={} {}", udid, r.ok(),
+                    r.output().isBlank() ? "" : r.output().trim().split("\\R")[0]);
+        } catch (RuntimeException e) {
+            log.warn("daemon pin {} failed: {}", udid, e.toString());
+        }
+    }
+
+    /** 未知态节流重探的最小间隔（ms）。 */
+    private static final long UNKNOWN_PROBE_INTERVAL_MS = 3000;
+    private volatile long lastUnknownProbeMs;
+    private final java.util.concurrent.atomic.AtomicBoolean unknownProbeInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** 后台单飞重探屏幕参数（不占渲染/控制线程）；成功即更新 screenSize。 */
+    private void scheduleUnknownProbe() {
+        long now = System.currentTimeMillis();
+        if (now - lastUnknownProbeMs < UNKNOWN_PROBE_INTERVAL_MS
+                || !unknownProbeInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        lastUnknownProbeMs = now;
+        Thread t = new Thread(() -> {
+            try {
+                if (control instanceof IpcHttpControl ipc) {
+                    int[] sz = ipc.refreshScreenSize();
+                    if (sz != null && sz[0] > 0 && sz[1] > 0) {
+                        screenSize = sz;
+                        log.info("iOS screen size self-heal probe: {}x{}", sz[0], sz[1]);
+                    }
+                }
+            } catch (RuntimeException e) {
+                log.debug("unknown-state screen probe failed: {}", e.toString());
+            } finally {
+                unknownProbeInFlight.set(false);
+            }
+        }, "ios-screen-reprobe-" + remote);
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** 设备逻辑点尺寸（竖放基准）：H265 解码器按实际编码帧自动定标裁切对齐边
+     *  （编码倍率设备间不同——12 mini @2x=832x1808、iPhone18,5 @3x=1184x2576，
+     *  探针 2026-12-07 实测；旧硬编码 ×2 把 3x 流裁成 66% 放大画面）。 */
     @Override
     public int[] displaySize() {
         caps();
@@ -322,13 +395,48 @@ final class IosConnection implements DeviceConnection {
         if (sz == null || sz[0] <= 0 || sz[1] <= 0) {
             return null;
         }
-        return new int[]{sz[0] * 2, sz[1] * 2};
+        return new int[]{sz[0], sz[1]};
     }
 
     /** 设备原生截屏（daemon screenshot op，原生分辨率 JPEG）。 */
     @Override
     public byte[] nativeScreenshotJpeg() {
         return control instanceof IpcHttpControl ipc ? ipc.screenshotJpeg() : null;
+    }
+
+    /** 上次触发重探的 raw 帧尺寸（去重；-1=尚未触发过）。 */
+    private volatile int lastProbeFrameW = -1;
+    /** caps() 时按 UDID 路由出的 daemon 端点（多设备实例 socket；video() 复用，见 IpcInstances）。 */
+    private volatile String ipcEndpoint;
+    private volatile int lastProbeFrameH = -1;
+
+    /**
+     * 折叠屏适配（2026-12-07）：raw 帧尺寸变化 → screenSize 一次性缓存作废 + 重探。
+     * 仅 ipc 路径（daemon 屏幕流）；旋转不改帧尺寸（恒竖屏帧 + rotation 元数据，
+     * 2026-12-02 实锤），不会误触发。displaySize/mapper 基准全部派生自 screenSize，
+     * MirrorSession.refreshGeometryBasis 在本调用后重读 screenSize/displaySize 联动生效
+     * （H265 16 对齐裁切随新显示区自适应，convert 方向交换逻辑已就绪）。
+     */
+    @Override
+    public void onFrameSizeChanged(int videoWidth, int videoHeight) {
+        if (!"ipc".equals(probeResult)) {
+            return; // viewonly 无控制面；DeviceKit 路线折叠行为未知，维持缓存
+        }
+        if (videoWidth == lastProbeFrameW && videoHeight == lastProbeFrameH) {
+            return; // 同尺寸去重（frameHook 帧级调用，仅真实变化探一次）
+        }
+        lastProbeFrameW = videoWidth;
+        lastProbeFrameH = videoHeight;
+        if (control instanceof IpcHttpControl ipc) {
+            try {
+                int[] sz = ipc.refreshScreenSize();
+                if (sz[0] > 0 && sz[1] > 0) {
+                    screenSize = sz;
+                }
+            } catch (RuntimeException e) {
+                log.warn("iOS screenSize re-probe failed: {}", e.toString());
+            }
+        }
     }
 
     @Override
