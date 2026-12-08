@@ -241,6 +241,7 @@ public final class Mp4Muxer {
             }
             counterMode = false;
             frameIdx = 0;
+            ptsBaseUs = -1;   // 分段后新文件时间轴各自归零
             segments.add(currentPath);
             log.info("recording segment opened: {}", currentPath);
         } catch (IOException e) {
@@ -267,6 +268,14 @@ public final class Mp4Muxer {
         return base.getFileName();
     }
 
+    /**
+     * 录屏时间轴 rebase 基准（-1=未设；openStream 分段时重置）。**必须 rebase**：
+     * scrcpy 的帧 pts 是设备开机单调时钟微秒（实测 Pixel 4a 录 12s 文件 mvhd=1895s
+     * ——正是开机偏移；播放器时间轴起点=开机时刻，进度条直接跳到最后，2026-12-09）。
+     * 首样本 pts 作基准、全体减基准（官方 scrcpy 录屏同语义）；分段后各自归零。
+     */
+    private long ptsBaseUs = -1;
+
     private void writeFrame(byte[] avccData, long ptsAndFlags, List<H264AnnexB.Nalu> rest) {
         if (ctx == null) {
             return;
@@ -280,6 +289,11 @@ public final class Mp4Muxer {
                 log.info("server 无 pts，录屏时间轴退化为 {}fps 计数器", fps);
                 counterMode = true;
                 ptsUs = 0;
+            } else {
+                if (ptsBaseUs < 0) {
+                    ptsBaseUs = ptsUs;
+                }
+                ptsUs = Math.max(0, ptsUs - ptsBaseUs);
             }
         }
         frameIdx++;

@@ -114,6 +114,10 @@ public final class ScrcpyConnection implements DeviceConnection {
         }
         args.add("video_bit_rate=" + (config.bitRateMbps() * 1_000_000L));
         args.add("max_fps=" + config.fps());
+        // 强制 IDR 周期 ≤2s（录屏 IDR 门控的前提，2026-12-09）：编码器默认 GOP 大
+        // （Pixel 4a 实测流开后 12s+ 无关键帧），门控等待不可控；官方 scrcpy 录屏
+        // 从流开录不存在此问题，我们中途启动必须自己保证 IDR 会再来。
+        args.add("video_codec_options=i-frame-interval=2");
         args.add("audio=" + audioEnabled);
         if (audioEnabled) {
             // scrcpy 3.x 默认音频编码为 opus，客户端只有 AAC 解码器
@@ -571,16 +575,17 @@ public final class ScrcpyConnection implements DeviceConnection {
             Path file = dir.resolve("record-" + tag + "-" + ts + ".mp4");
             recordingMuxer = Mp4Muxer.open(file, () -> new int[]{videoW, videoH},
                     config.fps());
-            // **立即喂入流内最近的 config 包**（真机 bug 修复 2026-12-08：「未录取到
-            // 画面」）：scrcpy 的 SPS/PPS 只在开流时发一次，requestKeyframe 催出的
-            // IDR 是否携带参数集依设备而异（MBH-AN10 实测不携带）——中途启动录制
-            // 若不喂历史 config，muxer 永远等参数集就绪。帧循环已缓存最新 config
-            // （见 lastConfigPacket 记录点），秒开秒录，零设备依赖。
-            byte[] cfg = lastConfigPacket;
-            if (cfg != null) {
-                recordingMuxer.writePacket(cfg, lastConfigPtsAndFlags);
-            }
-            log.info("recording started: {}", file);
+            // **IDR 门控**（官方 scrcpy 录屏语义；两阶段真机修复 2026-12-09）：
+            // 阶段1「未录取到画面」= SPS/PPS 仅开流发一次、muxer 干等参数集 → 缓存
+            // config 解决；阶段2 Pixel 4a 报「文件无法播放」=立即开录从 GOP 中段 P 帧
+            // 写起，全文件无 IDR，播放器无法同步（实时流嗅探铁证：12s/173 包 config=1
+            // key=1，该编码器 GOP 巨大且 IDR 不带参数）。正确语义：启动后丢弃 IDR 之前
+            // 的 P 帧（recordingWaitKey，writeRecording 内放行），等首个关键帧包再开写；
+            // 参数集用缓存 config 喂 avcC。首个 IDR 的等待由 server 启动参数
+            // video_codec_options=i-frame-interval=2 封顶（scrcpy 无 IDR 请求消息，
+            // 不能主动催，只能控制 GOP——serverCommand 注释含实测依据）。
+            recordingWaitKey = true;
+            log.info("recording started (awaiting IDR): {}", file);
             return true;
         } catch (IOException | RuntimeException e) {
             log.warn("recording start failed: {}", e.toString());
@@ -650,6 +655,9 @@ public final class ScrcpyConnection implements DeviceConnection {
     /** scrcpy 帧 meta 的 config 标志位（与 ScrcpyStream.PACKET_FLAG_CONFIG 同源）。 */
     private static final long PACKET_FLAG_CONFIG = 1L << 63;
 
+    /** 录屏启动后等待首个 IDR（true=丢弃 P 帧门控中），IDR 到达放行。 */
+    private volatile boolean recordingWaitKey;
+
     /** 帧封装（ScrcpyStream 帧循环调用；config 与帧都送 muxer，Annex B + scrcpy meta）。 */
     void writeRecording(byte[] annexB, long ptsAndFlags) {
         if ((ptsAndFlags & PACKET_FLAG_CONFIG) != 0) {
@@ -658,12 +666,27 @@ public final class ScrcpyConnection implements DeviceConnection {
             lastConfigPacket = annexB.clone();
         }
         Mp4Muxer muxer = recordingMuxer;
-        if (muxer != null) {
-            try {
-                muxer.writePacket(annexB, ptsAndFlags);
-            } catch (RuntimeException e) {
-                log.warn("recording write failed: {}", e.toString());
+        if (muxer == null) {
+            return;
+        }
+        try {
+            if (recordingWaitKey) {
+                // IDR 门控（startRecording 注释含完整两阶段根因）：录屏启动后的
+                // GOP 中段 P 帧全部丢弃——文件必须以关键帧开头，播放器才能同步
+                if ((ptsAndFlags & Mp4Muxer.FLAG_KEY_FRAME) == 0) {
+                    return;
+                }
+                recordingWaitKey = false;
+                // 先喂缓存的参数集（开流写 avcC），再写本 IDR。设备 IDR 自带 inband
+                // 参数时此处双喂同内容，sameParams 判断吸收，无副作用
+                byte[] cfg = lastConfigPacket;
+                if (cfg != null) {
+                    muxer.writePacket(cfg, lastConfigPtsAndFlags);
+                }
             }
+            muxer.writePacket(annexB, ptsAndFlags);
+        } catch (RuntimeException e) {
+            log.warn("recording write failed: {}", e.toString());
         }
     }
 

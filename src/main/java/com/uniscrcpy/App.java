@@ -227,6 +227,16 @@ public class App extends Application {
                 }
             }
             merged.addAll(devices);
+            // 设备下线联动关窗（2026-12-09 用户要求）：USB 拔掉/无线断开后枚举列表
+            // 消失是权威信号——该设备的投屏会话与窗口主动关闭（closeSessionsOf 覆盖
+            // 多开槽位 serial#N；closeSession 自带关窗），不留僵尸重连窗口。
+            // 瞬态 offline（设备重启）同样触发：此刻流已死，关窗语义正确。
+            List<DeviceInfo> previous = lastDevices;
+            for (DeviceInfo d : previous) {
+                if (merged.stream().noneMatch(m -> m.serial().equals(d.serial()))) {
+                    closeSessionsOf(d.serial());
+                }
+            }
             lastDevices = merged;
             controlCenter.setDevices(merged);
             // 仅当 CLI 显式指定 --serial 时自动投屏；普通使用一律由用户双击设备发起
@@ -351,6 +361,12 @@ public class App extends Application {
         window.open(device, controlCenter.videoConfig(), !noControl, sessions, adapter, slot);
         UiLog.info("发起投屏[" + platform.displayName() + "]: " + serial
                 + (slot.isEmpty() ? "" : "（槽位 " + slot + "）"));
+        if (platform == Platform.IOS) {
+            // iOS 平台限制：自动锁定设置不对外部工具开放（无 API，fork daemon 亦无
+            // sleep 类 op）——息屏会暂停 screen_stream，只能引导用户手动设置
+            UiLog.info("iOS 提示：手机若自动息屏，投屏会暂停。可在 iPhone 上设置→"
+                    + "显示与亮度→自动锁定→改为「永不」，长时间投屏更稳");
+        }
     }
 
     /** 同设备多开槽位（Android 专属；开关关闭或非 Android 平台时上层已聚焦返回，不会到这里开第二槽）。 */
@@ -479,6 +495,13 @@ public class App extends Application {
     }
 
     public static void main(String[] args) {
+        // macOS 新版（26.x Tahoe）CoreText 与 JavaFX 21 系统字形栅格化不兼容：中文渲染
+        // 错乱（同一界面半好半坏、乱出 Latin 重音字形——渲染层错位而非编码损坏，
+        // 用户 mac 26.6.2 实测 2026-12-09）。prism.text=t2k 走内置栅格化，JavaFX 对
+        // 此类系统字体管线漂移的官方处方（macOS 10.16 Mojave JDK-8226663 同解）。
+        // 必须在 JavaFX toolkit 初始化前设置——放 main 首行覆盖 Launcher/jpackage/
+        // exec:java 全部入口；必须在任何日志输出前（日志会初始化 AWT 文本栈）。
+        System.setProperty("prism.text", "t2k");
         try {
             cliOptions = CliOptions.parse(args);
         } catch (IllegalArgumentException e) {

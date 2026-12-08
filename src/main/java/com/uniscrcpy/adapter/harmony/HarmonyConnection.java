@@ -74,6 +74,20 @@ public final class HarmonyConnection implements DeviceConnection {
                         (cmd, timeout) -> bridge.executeShellCommand(cmd, timeout), hdc, sn), sn);
         this.screenSize = nativeSize;
         this.serial = sn;
+        // 投屏不息屏（2026-12-09 用户指定命令；Android 侧等价物=stay_awake 已有）：
+        // 会话建立即把休眠超时拉到 24h。**无恢复 API**（设备原超时值查询未验证），
+        // 会话结束不还原——用户可在手机 设置→显示和亮度→休眠 自行改回；
+        // 命令幂等，重复投屏不叠加。失败仅 warn（投屏不受影响，息屏风险由用户自担）。
+        holdDeviceAwake(hdc, sn);
+    }
+
+    private static void holdDeviceAwake(HdcClient hdc, String sn) {
+        try {
+            hdc.shell(sn, "power-shell timeout -o 86400000", 10);
+            log.info("harmony wake-lock applied (sleep timeout=24h) for {}", sn);
+        } catch (RuntimeException e) {
+            log.warn("harmony wake-lock failed (screen may sleep during mirroring): {}", e.toString());
+        }
     }
 
     @Override
