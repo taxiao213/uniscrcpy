@@ -85,8 +85,14 @@ public final class AdbDeviceMonitor implements DeviceEnumerator {
         }
     }
 
-    private void poll() {
-        List<AdbClient.DeviceEntry> entries = adb.listTargetsDetailed();
+    void poll() {
+        // 状态过滤（2026-12-08 用户定稿）：**offline 不进设备列表**——无线断开残留、
+        // 半开连接、adb 抽风瞬间态都表现为 offline（`ip:port offline` 长期挂在
+        // adb devices，实测 192.168.31.129:40677），是纯噪音；断开后其消失也依赖
+        // 本过滤立即生效。device 正常显示、unauthorized 保留（授权动作有引导价值）。
+        List<AdbClient.DeviceEntry> entries = adb.listTargetsDetailed().stream()
+                .filter(e -> !"offline".equals(e.state()))
+                .toList();
         List<String> serials = entries.stream().map(AdbClient.DeviceEntry::serial).toList();
         Map<String, String> states = new LinkedHashMap<>();
         for (AdbClient.DeviceEntry e : entries) {

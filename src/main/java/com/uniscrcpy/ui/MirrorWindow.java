@@ -857,6 +857,11 @@ public final class MirrorWindow {
      * 触发——否则 App 的 serial→窗口映射残留，同设备再也无法重开。
      */
     public void closeSession() {
+        if (windowClosed) {
+            // 重入去重（2026-12-08）：标题栏 ✕ 路径会 onCloseRequest→closeSession→
+            // 系统 hide→setOnHidden→closeSession 双触发，清理只认第一次入口
+            return;
+        }
         windowClosed = true;
         MirrorSession s = session;
         session = null;
@@ -871,6 +876,11 @@ public final class MirrorWindow {
         if (onClosed != null) {
             onClosed.run();
         }
+        // **窗口随之关闭**（bug 修复 2026-12-08：设备卡片「结束投屏会话」/批量「全部断开」
+        // 直接调本方法时只清会话没人关窗，留下无会话残窗）。hide 对所有入口幂等安全：
+        // 标题栏 ✕ 路径窗口已先由系统关闭（hide no-op）；本路径的 hide 触发 OnHidden
+        // 链再入本方法，被上方入口守卫吸收
+        javafx.application.Platform.runLater(stage::hide);
     }
 
     /** 注册会话清理完成回调（App 据此维护 serial→窗口映射）。 */

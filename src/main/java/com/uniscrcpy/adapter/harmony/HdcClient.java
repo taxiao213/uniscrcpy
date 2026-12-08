@@ -151,9 +151,27 @@ public class HdcClient {
     public TconnResult tconn(String addr) {
         ProcessRunner.Result r = runner.run(List.of(hdc.toString(), "tconn", addr), 15);
         String out = r.output().trim();
-        String message = out.isEmpty() ? (r.ok() ? "已发起连接" : "连接失败") : out;
+        boolean ok = acceptConnOutput(r.ok(), out);
+        String message = out.isEmpty() ? (ok ? "已发起连接" : "连接失败") : out;
         log.info("tconn {}: {}", addr, message);
-        return new TconnResult(r.ok(), message);
+        return new TconnResult(ok, message);
+    }
+
+    /**
+     * hdc tconn 家族结果判定——**退出码不可信**：真机实锤 `tconn 错误IP` 输出
+     * `[Fail]Connect failed` 但**退出码=0**（hdc 3.2.0c），旧实现按 r.ok() 判
+     * → 错误 IP 也「连接成功」（用户实测 2026-12-08）。成功输出=`Connect OK`；
+     * 重复连接同一地址=`[Info]Target is connected`（目标已连上，按成功）；
+     * 其余（空/未知版本措辞）退回退出码。
+     */
+    private static boolean acceptConnOutput(boolean exitOk, String out) {
+        if (out.contains("[Fail]")) {
+            return false;
+        }
+        if (out.contains("Connect OK") || out.contains("Target is connected")) {
+            return true;
+        }
+        return exitOk;
     }
 
     /**
@@ -164,9 +182,11 @@ public class HdcClient {
         ProcessRunner.Result r = runner.run(
                 List.of(hdc.toString(), "tconn", addr, "-remove"), 15);
         String out = r.output().trim();
-        String message = out.isEmpty() ? (r.ok() ? "已断开" : "断开失败") : out;
+        // 同 tconn：[Fail] 措辞优先于退出码（hdc 失败也返回 0，见 acceptConnOutput 注释）
+        boolean ok = acceptConnOutput(r.ok(), out);
+        String message = out.isEmpty() ? (ok ? "已断开" : "断开失败") : out;
         log.info("tconn {} -remove: {}", addr, message);
-        return new TconnResult(r.ok(), message);
+        return new TconnResult(ok, message);
     }
 
     public boolean fport(String sn, int localPort, String remote) {

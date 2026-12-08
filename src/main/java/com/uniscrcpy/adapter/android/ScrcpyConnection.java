@@ -368,6 +368,9 @@ public final class ScrcpyConnection implements DeviceConnection {
 
     void closeVideoChannel() {
         videoChannelOpen = false;
+        // 换流即弃旧 config（重开 server 参数集可能不同——旋转后尤其；新流开流
+        // 自带 config 重新填充缓存）：防录屏喂入与当前 IDR 不匹配的陈旧参数
+        lastConfigPacket = null;
         if (audioChannel != null) {
             audioChannel.stop();
             audioChannel = null;
@@ -566,9 +569,17 @@ public final class ScrcpyConnection implements DeviceConnection {
             // 文件名带 serial：多设备同秒批量录屏互不覆盖（与截图同教训）
             String tag = serial.replaceAll("[^A-Za-z0-9._-]", "-");
             Path file = dir.resolve("record-" + tag + "-" + ts + ".mp4");
-            // 参数集就绪才落盘打开文件；中途启动的包由 muxer 缓冲（requestIDR 保证很快到达）
             recordingMuxer = Mp4Muxer.open(file, () -> new int[]{videoW, videoH},
                     config.fps());
+            // **立即喂入流内最近的 config 包**（真机 bug 修复 2026-12-08：「未录取到
+            // 画面」）：scrcpy 的 SPS/PPS 只在开流时发一次，requestKeyframe 催出的
+            // IDR 是否携带参数集依设备而异（MBH-AN10 实测不携带）——中途启动录制
+            // 若不喂历史 config，muxer 永远等参数集就绪。帧循环已缓存最新 config
+            // （见 lastConfigPacket 记录点），秒开秒录，零设备依赖。
+            byte[] cfg = lastConfigPacket;
+            if (cfg != null) {
+                recordingMuxer.writePacket(cfg, lastConfigPtsAndFlags);
+            }
             log.info("recording started: {}", file);
             return true;
         } catch (IOException | RuntimeException e) {
@@ -630,8 +641,22 @@ public final class ScrcpyConnection implements DeviceConnection {
         return true;
     }
 
+    /**
+     * 流内最近一次 config 包（SPS/PPS，帧循环更新；换流清空）——录屏中途启动立即
+     * 喂入 muxer（「未录取到画面」修复，startRecording 注释含完整根因）。
+     */
+    private volatile byte[] lastConfigPacket;
+    private volatile long lastConfigPtsAndFlags;
+    /** scrcpy 帧 meta 的 config 标志位（与 ScrcpyStream.PACKET_FLAG_CONFIG 同源）。 */
+    private static final long PACKET_FLAG_CONFIG = 1L << 63;
+
     /** 帧封装（ScrcpyStream 帧循环调用；config 与帧都送 muxer，Annex B + scrcpy meta）。 */
     void writeRecording(byte[] annexB, long ptsAndFlags) {
+        if ((ptsAndFlags & PACKET_FLAG_CONFIG) != 0) {
+            // config 仅开流一次（催帧 IDR 依设备可能不带参数）——缓存供后启动的录屏
+            lastConfigPtsAndFlags = ptsAndFlags;
+            lastConfigPacket = annexB.clone();
+        }
         Mp4Muxer muxer = recordingMuxer;
         if (muxer != null) {
             try {

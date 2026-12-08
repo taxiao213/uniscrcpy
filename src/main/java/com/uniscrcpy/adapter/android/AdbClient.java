@@ -125,11 +125,40 @@ public class AdbClient {
     public record ConnectResult(boolean ok, String message) {
     }
 
-    /** adb connect IP:端口。成功（含 already connected）返回 ok。 */
+    /**
+     * adb connect IP:端口。措辞判成功后**必须以 devices 出现该目标为最终证据**：
+     * `already connected` 陷阱（真机实锤 2026-12-08）——历史失败尝试会让 adb 表残留
+     * 记录，之后对**错误 IP** connect 永远立即返回 already connected + exit 0 而通道
+     * 根本没建立；devices 里目标不存在是唯一可靠识破手段。3 次×1s 容忍真实成功
+     * 瞬间的枚举滞后（connectWireless 由后台线程调用，可阻塞）。
+     */
     public ConnectResult connect(String addr) {
         ProcessRunner.Result r = runner.run(List.of(adb.toString(), "connect", addr), 15);
-        return parseConnect(r.ok() ? r.stdout() : r.stderr() + r.stdout());
+        ConnectResult parsed = parseConnect(r.ok() ? r.stdout() : r.stderr() + r.stdout());
+        if (!parsed.ok()) {
+            return parsed;
+        }
+        for (int i = 0; i < connectVerifyTries; i++) {
+            if (listTargets().contains(addr)) {
+                return parsed;
+            }
+            if (i + 1 < connectVerifyTries) {
+                try {
+                    Thread.sleep(CONNECT_VERIFY_INTERVAL_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        return new ConnectResult(false, "目标通道未建立（" + addr + "）：connect 措辞称成功"
+                + "但设备未上线——多为 adb 残留记录；请核对手机无线调试页的地址与端口"
+                + "（手机重启后端口会变），确认后重试");
     }
+
+    /** connect 措辞判成功后向 devices 核验的次数/间隔（测试可缩短）。 */
+    int connectVerifyTries = 3;
+    static final long CONNECT_VERIFY_INTERVAL_MS = 1000;
 
     /** 解析 connect 输出；包可见便于单测。 */
     static ConnectResult parseConnect(String output) {

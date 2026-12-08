@@ -275,7 +275,18 @@ public class App extends Application {
         if (result == null) {
             config.setLastWirelessAddr(addr);
             config.save();
-            UiLog.info("无线连接成功[" + platform.displayName() + "]: " + addr);
+            if (platform == Platform.HARMONY) {
+                // hdc tconn 语义=发起：手机息屏/无线调试配对未确认时通道不会就绪，
+                // 而 hdc list targets 不列未就绪设备——「提示成功但设备不出现」的真相。
+                // 文案不承诺成功，给就绪路径（真机实测 2026-12-08；就绪后设备自动出现，
+                // 断开即消失——枚举/展示沿用 hdc 原生可见性，不做离线态特判）
+                UiLog.info("已发起无线连接[" + platform.displayName() + "]: " + addr
+                        + "——设备就绪后自动出现在列表：请保持手机亮屏，并在手机上"
+                        + "确认无线调试配对弹窗；长时间未出现请重新输入地址连接"
+                        + "（手机重启后端口会变）");
+            } else {
+                UiLog.info("无线连接成功[" + platform.displayName() + "]: " + addr);
+            }
         } else {
             UiLog.warn("无线连接失败[" + platform.displayName() + "]: " + addr + " - " + result);
         }
@@ -284,6 +295,11 @@ public class App extends Application {
 
     /** 无线断开回调：按所选平台路由。成功返回 null。 */
     private String disconnectWireless(String addr, Platform platform) {
+        // 断开联动会话与窗口（2026-12-09 用户要求）：WiFi 设备「断开」/「断开无线连接」
+        // 掐的是通道本身——若该设备有投屏会话，不断会话会成僵尸（看门狗对着已不可达
+        // 的通道反复重连 + 残窗）。先关会话（MirrorWindow.closeSession 自带关窗与重入
+        // 守卫，2026-12-08 修复）再断通道：反序会留看门狗抢重连的竞态窗口。
+        closeSessionsOf(addr);
         String result;
         if (platform == Platform.ANDROID) {
             result = androidMonitor != null ? androidMonitor.disconnectWireless(addr) : "adb 未就绪";

@@ -61,4 +61,40 @@ class AdbClientParseTest {
         assertThat(r.ok()).isFalse();
         assertThat(r.message()).contains("cannot connect");
     }
+
+    /**
+     * already connected 陷阱回归（真机实锤 2026-12-08）：adb 残留记录使错误 IP 的
+     * connect 永远立即返回 already connected + exit 0，通道未建立——措辞判成功必须
+     * 被 devices 核验拆穿。
+     */
+    @Test
+    void connectPhantomRecordCaughtByDevicesVerify() {
+        AdbClient client = new AdbClient(java.nio.file.Path.of("/adb"), (cmd, timeout) -> {
+            if (cmd.contains("connect")) {
+                return new com.uniscrcpy.util.ProcessRunner.Result(
+                        0, "already connected to 172.16.17.39:44575", "", false, 0);
+            }
+            // devices：目标不在线（错误 IP 的残留记录不会出现在 devices）
+            return new com.uniscrcpy.util.ProcessRunner.Result(
+                    0, "List of devices attached\n\n", "", false, 0);
+        });
+        client.connectVerifyTries = 1;
+        AdbClient.ConnectResult r = client.connect("172.16.17.39:44575");
+        assertThat(r.ok()).isFalse();
+        assertThat(r.message()).contains("通道未建立");
+    }
+
+    @Test
+    void connectVerifiedOnlineIsOk() {
+        AdbClient client = new AdbClient(java.nio.file.Path.of("/adb"), (cmd, timeout) -> {
+            if (cmd.contains("connect")) {
+                return new com.uniscrcpy.util.ProcessRunner.Result(
+                        0, "connected to 192.168.31.7:33027", "", false, 0);
+            }
+            return new com.uniscrcpy.util.ProcessRunner.Result(
+                    0, "List of devices attached\n192.168.31.7:33027\tdevice\n", "", false, 0);
+        });
+        client.connectVerifyTries = 1;
+        assertThat(client.connect("192.168.31.7:33027").ok()).isTrue();
+    }
 }

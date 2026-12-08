@@ -126,6 +126,29 @@ class HdcClientTest {
         assertThat(r.message()).contains("connect failed");
     }
 
+    /**
+     * 真机实形（hdc 3.2.0c，2026-12-08）：错误 IP 输出 `[Fail]Connect failed` 但
+     * **退出码=0**——旧实现只看 r.ok() → 错误 IP 也「连接成功」（用户实测 bug）。
+     */
+    @Test
+    @DisplayName("tconn [Fail] 输出必须判失败，尽管退出码=0")
+    void tconn_failOutputWinsOverExitCode() {
+        HdcClient hdc = new HdcClient(Path.of("/opt/hdc"), (cmd, t) ->
+                new ProcessRunner.Result(0, "[Fail]Connect failed", "", false, 10));
+        HdcClient.TconnResult r = hdc.tconn("172.16.17.39:44575");
+        assertThat(r.ok()).isFalse();
+        assertThat(r.message()).isEqualTo("[Fail]Connect failed");
+    }
+
+    @Test
+    @DisplayName("tconn 重复连接（Target is connected）按成功——目标已在 hdc 表连接")
+    void tconn_repeatConnectedIsOk() {
+        HdcClient hdc = new HdcClient(Path.of("/opt/hdc"), (cmd, t) ->
+                new ProcessRunner.Result(0, "[Info]Target is connected, repeat operation",
+                        "", false, 10));
+        assertThat(hdc.tconn("192.168.31.129:44575").ok()).isTrue();
+    }
+
     @Test
     @DisplayName("tdisconnect runs tconn <addr> -remove")
     void tdisconnect_buildsCommand() {
