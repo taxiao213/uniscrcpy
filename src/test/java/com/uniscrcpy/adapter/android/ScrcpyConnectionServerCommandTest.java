@@ -18,9 +18,10 @@ class ScrcpyConnectionServerCommandTest {
                 "CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process / com.genymobile.scrcpy.Server 3.3.4");
         assertThat(parts).contains("log_level=info", "max_size=720", "video_bit_rate=20000000",
                 "max_fps=60", "audio=false", "scid=0a1b2c3d", "stay_awake=true",
-                // 录屏 IDR 门控前提：强制关键帧周期（真机实测默认 GOP 中途启动录屏等不到 IDR）
-                "video_codec_options=i-frame-interval=2",
                 "clipboard_autosync=true");
+        // GOP 周期参数禁用（2026-12-13 OPPO/MTK 真机）：i-frame-interval=2 使 MTK 编码器
+        // 出全黑帧；录屏 IDR 等待改由 TYPE_RESET_VIDEO 重建编码器实现（见 startRecording）
+        assertThat(parts).doesNotContain("video_codec_options=i-frame-interval=2");
         assertThat(parts).doesNotContain("tunnel_forward=true");
     }
 

@@ -114,10 +114,9 @@ public final class ScrcpyConnection implements DeviceConnection {
         }
         args.add("video_bit_rate=" + (config.bitRateMbps() * 1_000_000L));
         args.add("max_fps=" + config.fps());
-        // 强制 IDR 周期 ≤2s（录屏 IDR 门控的前提，2026-12-09）：编码器默认 GOP 大
-        // （Pixel 4a 实测流开后 12s+ 无关键帧），门控等待不可控；官方 scrcpy 录屏
-        // 从流开录不存在此问题，我们中途启动必须自己保证 IDR 会再来。
-        args.add("video_codec_options=i-frame-interval=2");
+        // GOP 周期参数禁用（2026-12-13 OPPO/MTK 真机）：video_codec_options=
+        // i-frame-interval=2 使 MTK 编码器输出全黑帧；录屏 IDR 等待改由
+        // TYPE_RESET_VIDEO 重建编码器实现（startRecording，官方 scrcpy 3.3.4 消息）。
         args.add("audio=" + audioEnabled);
         if (audioEnabled) {
             // scrcpy 3.x 默认音频编码为 opus，客户端只有 AAC 解码器
@@ -581,10 +580,17 @@ public final class ScrcpyConnection implements DeviceConnection {
             // 写起，全文件无 IDR，播放器无法同步（实时流嗅探铁证：12s/173 包 config=1
             // key=1，该编码器 GOP 巨大且 IDR 不带参数）。正确语义：启动后丢弃 IDR 之前
             // 的 P 帧（recordingWaitKey，writeRecording 内放行），等首个关键帧包再开写；
-            // 参数集用缓存 config 喂 avcC。首个 IDR 的等待由 server 启动参数
-            // video_codec_options=i-frame-interval=2 封顶（scrcpy 无 IDR 请求消息，
-            // 不能主动催，只能控制 GOP——serverCommand 注释含实测依据）。
+            // 参数集用缓存 config 喂 avcC。IDR 催发用官方 TYPE_RESET_VIDEO（2026-12-13
+            // 官方源码核实，scrcpy 3.3.4 起支持）：server 重建编码器 → 立刻重发
+            // config+IDR，门控秒级放行（此前的 i-frame-interval 参数会让 OPPO/MTK
+            // 编码器出全黑帧，已废弃）。
             recordingWaitKey = true;
+            try {
+                writer().writeResetVideo();
+                log.info("reset video sent (awaiting IDR for recording)");
+            } catch (IOException e) {
+                log.warn("reset video failed: {}", e.toString());
+            }
             log.info("recording started (awaiting IDR): {}", file);
             return true;
         } catch (IOException | RuntimeException e) {

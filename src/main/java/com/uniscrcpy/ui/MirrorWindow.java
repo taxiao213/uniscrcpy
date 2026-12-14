@@ -233,6 +233,42 @@ public final class MirrorWindow {
             if (windowClosed) {
                 return;
             }
+            // Android 渲染视口（2026-12-15 OPPO PKB110 黑边定案）：编码器把帧尺寸
+            // 对齐到 8 的倍数（1080x2374 → 488x1080），比例差 0.7% → 设备端居中适配
+            // 把 ~7px 黑条编进帧内（桌面取证：帧顶 3 行 #000002、帧底 4 行 #010100，
+            // 与投屏窗所见黑边一致；server 无 video_size 参数可精确指定，官方 dex
+            // 核实）。视口只渲染内容矩形 → 画面纯净；贴合改用内容比例（=屏幕比例），
+            // 渲染尺寸与视频内容全链路一致。
+            int[] scr = s.deviceScreenSize();
+            if (s.platform() == com.uniscrcpy.adapter.Platform.ANDROID
+                    && scr != null && scr[0] > 0 && scr[1] > 0) {
+                double sw = scr[0];
+                double sh = scr[1];
+                if ((g[0] > g[1]) != (scr[0] > scr[1])) {
+                    double t = sw;
+                    sw = sh;
+                    sh = t;
+                }
+                double cs = Math.min(g[0] / sw, g[1] / sh);
+                double cw = Math.max(sw * cs, 1);
+                double ch = Math.max(sh * cs, 1);
+                // 通用性保险（兼容任意设备）：黑条只可能是编码对齐产物（≤1% 量级）；
+                // 若裁切超 3%，说明屏幕尺寸假设不可靠（如 wm size 探测失败回退假值、
+                // 副屏异尺寸）→ 放弃视口整帧渲染（=旧行为），绝不错切真实内容。
+                boolean trustworthy = cw >= g[0] * 0.97 && ch >= g[1] * 0.97;
+                javafx.geometry.Rectangle2D vp = new javafx.geometry.Rectangle2D(
+                        (g[0] - cw) / 2, (g[1] - ch) / 2, cw, ch);
+                double contentRatio = cw / ch;
+                javafx.application.Platform.runLater(() -> {
+                    if (windowClosed) {
+                        return;
+                    }
+                    view.setViewport(trustworthy ? vp : null);
+                });
+                if (trustworthy) {
+                    videoRatio = contentRatio;
+                }
+            }
             boolean frameLandscape = g[0] > g[1];
             boolean needFit = needsWindowFit(windowFitApplied, windowLandscape,
                     frameLandscape, lastFitRatio, videoRatio);
@@ -635,19 +671,36 @@ public final class MirrorWindow {
             }
         }
         double w, h;
+        // Android 缩放尺寸修正（2026-12-14，OPPO PKB110 黑边定案）：旧式把画面比例套在
+        // 「整个内容区」上，但画面卡片比内容区窄一个工具条列(64+18)与左右留白(24)、
+        // 矮一个上下留白(48)——卡片比例永远≠画面比例，contain 居中必在卡片内留下上下
+        // 黑边。修正：比例约束加在「画面卡片盒」上（盒比例≡画面比例 → 画面恰好铺满
+        // 卡片，卡片外观/留白/圆角/投影全部维持原样）。iOS/鸿蒙沿用旧式（禁改区）。
+        boolean boxFit = session != null
+                && session.platform() == com.uniscrcpy.adapter.Platform.ANDROID;
+        double extraW = boxFit ? 64 + 18 + 24 : 0;   // 工具条列+列间距+卡片左右留白
+        double extraH = boxFit ? 20 + 28 : 0;        // 卡片上下留白
         if (land) {
-            w = Math.min(Math.max(longSide, 720), availW);
-            h = (w - chromeW) / r + chromeH;
+            double cw = Math.min(Math.max(longSide, 720), availW) - chromeW - extraW;
+            double ch = cw / r + extraH;
+            h = ch + extraH + chromeH;
+            w = cw + extraW + chromeW;
             if (h > availH) {
-                h = availH;
-                w = (h - chromeH) * r + chromeW;
+                ch = availH - chromeH - extraH;
+                cw = ch * r + extraW;
+                h = ch + extraH + chromeH;
+                w = cw + extraW + chromeW;
             }
         } else {
-            h = Math.min(Math.max(longSide, 760), availH);
-            w = (h - chromeH) * r + chromeW;
+            double ch = Math.min(Math.max(longSide, 760), availH) - chromeH - extraH;
+            double cw = ch * r + extraW;
+            w = cw + extraW + chromeW;
+            h = ch + extraH + chromeH;
             if (w > availW) {
-                w = availW;
-                h = (w - chromeW) / r + chromeH;
+                cw = availW - chromeW - extraW;
+                ch = cw / r + extraH;
+                w = cw + extraW + chromeW;
+                h = ch + extraH + chromeH;
             }
         }
         w = Math.max(w, stage.getMinWidth());

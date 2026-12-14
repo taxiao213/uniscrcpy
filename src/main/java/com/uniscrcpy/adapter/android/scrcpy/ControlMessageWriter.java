@@ -99,6 +99,13 @@ public final class ControlMessageWriter {
         out.flush();
     }
 
+    /** 重置 video 编码器（TYPE_RESET_VIDEO=17）：server 重建编码器并重发 config+IDR——
+     *  录屏启动时触发，使录屏文件以关键帧开头（中断的 GOP 无法作为文件起点）。 */
+    public synchronized void writeResetVideo() throws IOException {
+        out.writeByte(ScrcpyProtocol.TYPE_RESET_VIDEO);
+        out.flush();
+    }
+
     /** type(u8) sequence(i64) paste(u8) len(i32) UTF-8。 */
     public synchronized void writeSetClipboard(long sequence, boolean paste, String text)
             throws IOException {

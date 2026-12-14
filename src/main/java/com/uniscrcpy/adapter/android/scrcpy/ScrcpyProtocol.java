@@ -25,6 +25,8 @@ public final class ScrcpyProtocol {
     public static final int TYPE_SET_CLIPBOARD = 9;
     public static final int TYPE_SET_DISPLAY_POWER = 10;
     public static final int TYPE_ROTATE_DEVICE = 11;
+    /** 重置 video 编码器（scrcpy 3.0+）：server 重建编码器并重新发送 config+IDR。 */
+    public static final int TYPE_RESET_VIDEO = 17;
 
     // ---- 设备 → 客户端消息 ----
     public static final int DEVICE_MSG_TYPE_CLIPBOARD = 0;
