@@ -494,14 +494,40 @@ public class App extends Application {
         }
     }
 
+    /**
+     * macOS 26 (Tahoe) 判定：os.name 含 Mac 且内核版本 ≥25（Java os.version 在 mac
+     * 上返回 Darwin 内核版本：macOS 26.x=Darwin 25.x，27.x=26/27）。纯函数便于单测。
+     */
+    static boolean isMacKernel25OrNewer(String osName, String osVersion) {
+        if (osName == null || !osName.contains("Mac") || osVersion == null) {
+            return false;
+        }
+        int dot = osVersion.indexOf('.');
+        String major = dot > 0 ? osVersion.substring(0, dot) : osVersion;
+        try {
+            return Integer.parseInt(major.trim()) >= 25;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
     public static void main(String[] args) {
-        // macOS 新版（26.x Tahoe）CoreText 与 JavaFX 21 系统字形栅格化不兼容：中文渲染
-        // 错乱（同一界面半好半坏、乱出 Latin 重音字形——渲染层错位而非编码损坏，
-        // 用户 mac 26.6.2 实测 2026-12-09）。prism.text=t2k 走内置栅格化，JavaFX 对
-        // 此类系统字体管线漂移的官方处方（macOS 10.16 Mojave JDK-8226663 同解）。
-        // 必须在 JavaFX toolkit 初始化前设置——放 main 首行覆盖 Launcher/jpackage/
-        // exec:java 全部入口；必须在任何日志输出前（日志会初始化 AWT 文本栈）。
+        // macOS 26.x Tahoe 中文乱码修复（2026-12-09 首诊 t2k → 客户 26.6.2 复现，
+        // 2026-12-15 定案）：截图指纹=同一界面「半好半坏」且乱成 Latin 重音字母——
+        // 缺字会是豆腐块，换字母是 **Metal 管线字形图集(glyph atlas)缓存错位**。
+        // t2k 只换字体光栅化器、图集上传路径不变，因此治不了（但保留：对 Mojave
+        // 系 CoreText 漂移 JDK-8226663 仍有效，无害）。定案处方：macOS 26+（内核
+        // Darwin 25+）强制软件渲染管线 prism.order=sw，整体绕开 Metal 字形缓存；
+        // lcdtext=false 顺带消除子像素缓存变体。所有设置必须在 JavaFX toolkit
+        // 初始化前——放 main 首行覆盖 Launcher/jpackage/exec:java 全部入口，且必须
+        // 在任何日志输出前（日志会初始化 AWT 文本栈）。
         System.setProperty("prism.text", "t2k");
+        if (isMacKernel25OrNewer(System.getProperty("os.name", ""),
+                System.getProperty("os.version", ""))) {
+            System.setProperty("prism.order", "sw");
+            System.setProperty("prism.lcdtext", "false");
+            System.err.println("[uniscrcpy] macOS 26+ detected: prism.order=sw (Metal glyph-cache workaround)");
+        }
         try {
             cliOptions = CliOptions.parse(args);
         } catch (IllegalArgumentException e) {
