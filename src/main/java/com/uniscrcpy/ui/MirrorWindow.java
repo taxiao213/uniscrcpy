@@ -3,6 +3,7 @@ package com.uniscrcpy.ui;
 import com.uniscrcpy.adapter.DeviceAdapter;
 import com.uniscrcpy.core.control.InputForwarder;
 import com.uniscrcpy.device.DeviceInfo;
+import com.uniscrcpy.util.I18n;
 import com.uniscrcpy.core.session.MirrorSession;
 import com.uniscrcpy.core.session.SessionManager;
 import com.uniscrcpy.adapter.VideoConfig;
@@ -26,6 +27,8 @@ import javafx.stage.Stage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import static com.uniscrcpy.util.I18n.t;
+
 /**
  * 投屏窗口：深色背景 + 圆角阴影画面（居中）+ 右侧悬浮竖排工具条 + 底部细状态栏。
  * 样式对标 DevEco Testing 远控面板；快捷键见 README（⌘ 在 Windows/Linux 为 Ctrl）。
@@ -46,7 +49,11 @@ public final class MirrorWindow {
     private static final double SCREEN_RADIUS = 32;
 
     private final Stage stage = new Stage();
-    private final Label statusBar = new Label("初始化…");
+    private final Label statusBar = new Label(t("mw.init"));
+    /** 最近一次「键控」状态栏消息（切语言立即重译；会话原始消息无键，保持原样）。 */
+    private String lastStatusKey;
+    private Object[] lastStatusArgs = new Object[0];
+    private java.util.function.Consumer<I18n.Lang> langListener;
     private volatile MirrorSession session;
     private volatile boolean windowClosed;
     private DeviceInfo device;
@@ -174,6 +181,14 @@ public final class MirrorWindow {
         stage.setOnCloseRequest(e -> closeSession());
         stage.setOnHidden(e -> closeSession());
         registerAccelerators(scene, toolbar);
+        // 语言跟随控制中心：只刷状态栏/工具条文字层，不触碰视频管线（零花屏风险）
+        langListener = lang -> {
+            if (lastStatusKey != null && !windowClosed) {
+                statusBar.setText(t(lastStatusKey, lastStatusArgs));
+            }
+        };
+        I18n.addListener(langListener);
+        status("mw.init");
         stage.show();
         // Windows 高 DPI 缩放（125%/150%）：JavaFX 逻辑屏高变小（1080p@150% 仅 720），
         // 初始 920 逻辑高的窗口被系统默认定位顶出屏幕外、标题栏不可见（真机反馈
@@ -191,6 +206,13 @@ public final class MirrorWindow {
         starter.start();
     }
 
+    /** 状态栏键控消息统一入口（FX 线程调用）：记录 key+args，切语言立即重译。 */
+    private void status(String key, Object... args) {
+        lastStatusKey = key;
+        lastStatusArgs = args;
+        statusBar.setText(t(key, args));
+    }
+
     /** 后台线程：构造会话（hdc/桥初始化）→ 启动流 → 回 FX 线程挂载输入转发。 */
     private void startSession(DeviceInfo device, VideoConfig config, boolean controlEnabled,
                               com.uniscrcpy.core.render.FrameRenderer renderer, ImageView view, Scene scene) {
@@ -200,11 +222,14 @@ public final class MirrorWindow {
         MirrorSession s;
         try {
             s = new MirrorSession(adapter.open(device.serial(), config),
-                    msg -> javafx.application.Platform.runLater(() -> statusBar.setText(msg)),
+                    msg -> javafx.application.Platform.runLater(() -> {
+                        lastStatusKey = null; // 会话原始消息（core 层）无键可重译
+                        statusBar.setText(msg);
+                    }),
                     renderer);
         } catch (RuntimeException e) {
             log.error("session init failed", e);
-            javafx.application.Platform.runLater(() -> statusBar.setText("启动失败: " + e.getMessage()));
+            javafx.application.Platform.runLater(() -> status("mw.startFail", e.getMessage()));
             return;
         }
         if (windowClosed) {
@@ -284,7 +309,7 @@ public final class MirrorWindow {
         } catch (RuntimeException e) {
             log.error("session start failed", e);
             session = null;
-            javafx.application.Platform.runLater(() -> statusBar.setText("启动失败: " + e.getMessage()));
+            javafx.application.Platform.runLater(() -> status("mw.startFail", e.getMessage()));
             return;
         }
         if (windowClosed) {
@@ -379,8 +404,8 @@ public final class MirrorWindow {
     private void onPower() {
         run(() -> session.controller().keyPower());
         if (device.platform() == com.uniscrcpy.adapter.Platform.IOS) {
-            statusBar.setText("已发送锁屏；iOS 限制：锁屏后需在手机上点按唤醒，画面将随锁屏暂停");
-            com.uniscrcpy.ui.UiLog.info("[" + device.serial() + "] iOS 锁屏已发送（唤醒需手机端操作）");
+            status("mw.iosLock");
+            com.uniscrcpy.ui.UiLog.info(t("log.mw.iosLockSent", device.serial()));
         }
     }
 
@@ -388,15 +413,15 @@ public final class MirrorWindow {
     private void onBack() {
         run(() -> session.controller().keyBack());
         if (device.platform() == com.uniscrcpy.adapter.Platform.IOS) {
-            statusBar.setText("已发送左缘滑动返回");
+            status("mw.swipeBack");
         }
     }
 
     /** iOS 最近任务：用户定稿点击提示「功能开发中」（HID 底缘手势区过滤，通道开发中）。 */
     private void onRecent() {
         if (device.platform() == com.uniscrcpy.adapter.Platform.IOS) {
-            statusBar.setText("最近任务：功能开发中，可先在手机上从底部上滑操作");
-            com.uniscrcpy.ui.UiLog.info("[" + device.serial() + "] iOS 最近任务点击（功能开发中）");
+            status("mw.recentsWip");
+            com.uniscrcpy.ui.UiLog.info(t("log.mw.recentsClick", device.serial()));
             return;
         }
         run(() -> session.controller().keyRecentTasks());
@@ -406,16 +431,15 @@ public final class MirrorWindow {
     private void onToggleScreenOff() {
         MirrorSession s = session;
         if (s == null) {
-            statusBar.setText("设备连接中，稍候再试");
+            status("mw.connecting");
             return;
         }
         boolean target = !screenOff;
         run(() -> s.controller().setDisplayPower(target));
         screenOff = target;
-        statusBar.setText(target ? "已熄屏投屏（画面继续，触摸/按键仍有效）"
-                : "已恢复亮屏");
-        com.uniscrcpy.ui.UiLog.info("[" + device.serial() + "] "
-                + (target ? "熄屏投屏开启" : "熄屏投屏关闭"));
+        status(target ? "mw.screenOffOn" : "mw.screenOn");
+        com.uniscrcpy.ui.UiLog.info(t(target ? "log.mw.screenOffOn" : "log.mw.screenOffOff",
+                device.serial()));
         toolbar.refreshToggles();
     }
 
@@ -477,7 +501,7 @@ public final class MirrorWindow {
     private void onRotate() {
         MirrorSession s = session;
         if (s == null) {
-            statusBar.setText("设备连接中，稍候再试");
+            status("mw.connecting");
             return;
         }
         MirrorSession sessionRef = s;
@@ -496,7 +520,7 @@ public final class MirrorWindow {
                 sessionRef.controller().setRotationHorizontal();
             }
         });
-        statusBar.setText("旋转请求已发送…");
+        status("mw.rotateSent");
         // 3s 后检查帧几何是否跟随：未跟随 = 设备方向锁定（旋转未生效，画面与点击均不受影响）。
         // 独立线程检查——不占 controlExecutor（单线程池，sleep 会阻塞后续所有控制 op）
         Thread checker = new Thread(() -> {
@@ -511,10 +535,10 @@ public final class MirrorWindow {
                 }
                 boolean nowLandscape = videoRatio > 1;
                 if (rotateExpectLandscape != nowLandscape) {
-                    statusBar.setText("设备方向锁定中，旋转未生效（画面保持原方向）");
-                    com.uniscrcpy.ui.UiLog.info("[" + device.serial() + "] 旋转未生效（设备方向锁定）");
+                    status("mw.rotateLocked");
+                    com.uniscrcpy.ui.UiLog.info(t("log.mw.rotateNoEffect", device.serial()));
                 } else {
-                    statusBar.setText("已旋转");
+                    status("mw.rotated");
                 }
             });
         }, "rotate-check");
@@ -725,10 +749,10 @@ public final class MirrorWindow {
             var content = new javafx.scene.input.ClipboardContent();
             content.putString(text);
             javafx.scene.input.Clipboard.getSystemClipboard().setContent(content);
-            statusBar.setText("已同步设备剪贴板（" + text.length()
-                    + " 字符），可直接 ⌘V 粘贴");
-            com.uniscrcpy.ui.UiLog.info("[" + device.serial() + "] 设备剪贴板已同步到电脑（"
-                    + text.length() + " 字符）");
+            // 数字以字符串传入：MessageFormat 的 {0} 对 Integer 做千分位分组（1,234）
+            status("mw.clipSync", String.valueOf(text.length()));
+            com.uniscrcpy.ui.UiLog.info(t("log.mw.clipSync", device.serial(),
+                    String.valueOf(text.length())));
         });
     }
 
@@ -739,11 +763,11 @@ public final class MirrorWindow {
         var cb = javafx.scene.input.Clipboard.getSystemClipboard();
         String text = cb == null ? null : cb.getString();
         if (text == null || text.isEmpty()) {
-            statusBar.setText("剪贴板没有可粘贴的文本");
+            status("mw.clipEmpty");
             return;
         }
         session.textInjector().injectNow(text);
-        statusBar.setText("已发送 " + text.length() + " 个字符到设备输入框（最后点击处）");
+        status("mw.textSent", String.valueOf(text.length()));
     }
 
     /** 中文/长文本输入对话框：真实 TextArea 完整支持输入法与粘贴，回车整段注入。
@@ -754,20 +778,20 @@ public final class MirrorWindow {
         }
         javafx.stage.Stage dialog = new javafx.stage.Stage();
         dialog.initOwner(stage);
-        dialog.setTitle("输入文本到手机");
+        dialog.setTitle(t("mw.textTitle"));
 
         var area = new javafx.scene.control.TextArea();
-        area.setPromptText("输入文本（完整支持中文输入法 / ⌘V 粘贴）\n回车发送 · Shift+回车换行");
+        area.setPromptText(t("mw.textPrompt"));
         area.setWrapText(true);
         area.setPrefRowCount(4);
         area.setStyle("-fx-text-fill: #000000; -fx-font-size: 13px; -fx-font-family: \"PingFang SC\";");
 
-        var hint = new Label("发送后文本将注入手机当前输入框（最后点击处）");
+        var hint = new Label(t("mw.textHint"));
         hint.setTextFill(Color.web("#515154"));
         hint.setStyle("-fx-font-size: 11px;");
         hint.setPadding(new Insets(4, 0, 0, 0));
 
-        var send = new javafx.scene.control.Button("发送到手机");
+        var send = new javafx.scene.control.Button(t("mw.textSend"));
         send.setDefaultButton(true);
         send.getStyleClass().addAll("btn", "btn-primary");
         send.setStyle("-fx-background-color: #0A84FF; -fx-text-fill: #ffffff;"
@@ -783,7 +807,7 @@ public final class MirrorWindow {
                 return;
             }
             session.textInjector().injectNow(text);
-            statusBar.setText("已发送 " + text.length() + " 个字符到设备输入框（最后点击处）");
+            status("mw.textSent", text.length());
             area.clear();
             area.requestFocus();
         });
@@ -808,7 +832,7 @@ public final class MirrorWindow {
         alwaysOnTop = !alwaysOnTop;
         stage.setAlwaysOnTop(alwaysOnTop);
         // 状态栏提示是即时的（会被每秒 FPS 统计覆盖）；持久状态见菜单「窗口置顶」的 ✓ 标记
-        statusBar.setText(alwaysOnTop ? "窗口已置顶：始终显示在其他窗口上方" : "已取消置顶");
+        status(alwaysOnTop ? "mw.pinned" : "mw.unpinned");
     }
 
     private void onScreenshot() {
@@ -816,22 +840,26 @@ public final class MirrorWindow {
             return;
         }
         session.controlExecutor().execute(() -> {
-            String msg;
+            boolean ok;
+            String detail;
             try {
-                var path = session.saveScreenshot();
-                msg = "截图已保存: " + path;
+                detail = String.valueOf(session.saveScreenshot());
+                ok = true;
             } catch (Exception ex) {
-                msg = "截图失败: " + ex.getMessage();
+                detail = ex.getMessage();
+                ok = false;
             }
-            String finalMsg = msg;
-            javafx.application.Platform.runLater(() -> statusBar.setText(finalMsg));
+            boolean finalOk = ok;
+            String finalDetail = detail;
+            javafx.application.Platform.runLater(() ->
+                    status(finalOk ? "mw.shotSaved" : "mw.shotFail", finalDetail));
         });
     }
 
     private void onAbout() {
         // displayName 已包含序列号，不再重复拼接；内容/样式走共享 AboutDialog
         // （视频源实现细节行已删，2026-12-05 用户定稿）
-        String deviceText = device != null ? device.displayName() : "未连接";
+        String deviceText = device != null ? device.displayName() : t("mw.notConnected");
         AboutDialog.showWithDevice(stage, deviceText);
     }
 
@@ -916,6 +944,13 @@ public final class MirrorWindow {
             return;
         }
         windowClosed = true;
+        if (langListener != null) {
+            I18n.removeListener(langListener); // 语言监听随窗口销毁，防跨窗口泄漏
+        }
+        SideToolbar tb = toolbar;
+        if (tb != null) {
+            tb.dispose();
+        }
         MirrorSession s = session;
         session = null;
         if (s != null) {

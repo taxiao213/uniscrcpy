@@ -4,6 +4,7 @@ import com.uniscrcpy.adapter.BatchDirectOps;
 import com.uniscrcpy.adapter.DeviceCaps;
 import com.uniscrcpy.adapter.Platform;
 import com.uniscrcpy.adapter.VideoConfig;
+import com.uniscrcpy.util.I18n;
 import com.uniscrcpy.core.session.MirrorSession;
 import com.uniscrcpy.core.session.SessionManager;
 import com.uniscrcpy.device.DeviceInfo;
@@ -47,6 +48,8 @@ import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
+import static com.uniscrcpy.util.I18n.t;
+
 /**
  * 控制中心主窗口视图（设计稿 design/ui-mockup-v1.html v4 的 JavaFX 实现）：
  * 设备卡片按平台分组（卡片/紧凑列表双视图、分组折叠、平台筛选、搜索）+
@@ -75,23 +78,26 @@ public final class ControlCenterView {
     private static final double CARD_WIDTH = 320;
     private static final double CARD_HEIGHT = 152;
 
-    /** 无线地址校验（自 MainView 移植，纯静态便于单测）。 */
+    /**
+     * 无线地址校验（自 MainView 移植，纯静态便于单测）。
+     * 返回 i18n 资源键（调用方 t() 翻译），null=合法。
+     */
     public static String validateAddr(String addr) {
         if (addr == null || addr.isBlank()) {
-            return "请输入 IP:端口";
+            return "cc.addrEmpty";
         }
         int idx = addr.lastIndexOf(':');
         if (idx <= 0 || idx == addr.length() - 1) {
-            return "格式应为 IP:端口";
+            return "cc.addrFormat";
         }
         String host = addr.substring(0, idx);
         String port = addr.substring(idx + 1);
         if (host.isBlank() || host.contains(" ") || !host.matches("[A-Za-z0-9.\\-]+")) {
-            return "主机名不合法";
+            return "cc.addrHostBad";
         }
         if (!port.matches("\\d{1,5}") || Integer.parseInt(port) < 1
                 || Integer.parseInt(port) > 65535) {
-            return "端口应为 1-65535";
+            return "cc.addrPortBad";
         }
         return null;
     }
@@ -124,6 +130,13 @@ public final class ControlCenterView {
     private final ToggleGroup chipGroup = new ToggleGroup();
     private final ToggleGroup viewGroup = new ToggleGroup();
     private final ToggleGroup platGroup = new ToggleGroup();
+    private final ToggleGroup langGroup = new ToggleGroup();
+    /** 一次性构建的静态文案刷新钩子（切换语言时全部重执行；动态区走 refreshDevices 等既有重建路径）。 */
+    private final List<Runnable> langHooks = new ArrayList<>();
+    /** 工具状态缓存（setToolStatus 记入；切语言时重渲染状态栏与 tooltip）。 */
+    private boolean toolAdb, toolHdc, toolServer;
+    private boolean toolStatusSet;
+    private javafx.scene.control.ToggleButton multiOpenToggle;
     private final ComboBox<String> resolutionBox = new ComboBox<>();
     private final Slider bitRateSlider = new Slider(2, 40, 30);
     private final Label bitRateValue = new Label("30 Mbps");
@@ -183,6 +196,74 @@ public final class ControlCenterView {
         return root;
     }
 
+    // ================= 多语言（中英切换） =================
+
+    private void onLang(Runnable r) {
+        langHooks.add(r);
+    }
+
+    /** 按 key 创建 Label（切语言自动刷新）。动态内容处仍走 label(t(key, args), …)。 */
+    private Label labelKey(String key, String... classes) {
+        Label l = label(t(key), classes);
+        onLang(() -> l.setText(t(key)));
+        return l;
+    }
+
+    private Tooltip tipOf(String key, Object... args) {
+        Tooltip tp = new Tooltip(t(key, args));
+        onLang(() -> tp.setText(t(key, args)));
+        return tp;
+    }
+
+    private Button primaryBtnKey(String key, String icon) {
+        Button b = primaryBtn(t(key), icon);
+        onLang(() -> b.setText(t(key)));
+        return b;
+    }
+
+    private Button ghostBtnKey(String key, String icon, String extraClass) {
+        Button b = ghostBtn(t(key), icon, extraClass);
+        onLang(() -> b.setText(t(key)));
+        return b;
+    }
+
+    private ToggleButton segToggleKey(String icon, String key, ToggleGroup tg, boolean selected) {
+        ToggleButton b = segToggle(icon, t(key), tg, selected);
+        onLang(() -> b.setText(t(key)));
+        return b;
+    }
+
+    /** 面板头（标题 + 右侧 hint 均按 key 绑定，null=无 hint）。 */
+    private VBox panelKey(String icon, String titleKey, String hintKey) {
+        return panel(icon, labelKey(titleKey, "panel-title"),
+                hintKey == null ? null : labelKey(hintKey, "panel-hint"));
+    }
+
+    private HBox paramRowKey(String nameKey, Node control) {
+        HBox row = new HBox(10);
+        row.setAlignment(Pos.CENTER_LEFT);
+        Label l = labelKey(nameKey, "muted");
+        Region grow = new Region();
+        HBox.setHgrow(grow, Priority.ALWAYS);
+        row.getChildren().addAll(l, grow, control);
+        return row;
+    }
+
+    /** 语言切换（右上角分段）：全局生效——静态文案走刷新钩子，动态区强制重建。 */
+    private void switchLanguage(I18n.Lang lang) {
+        if (lang == I18n.lang()) {
+            return;
+        }
+        I18n.setLang(lang);
+        config.setLanguage(lang);
+        config.save();
+        for (Runnable hook : langHooks) {
+            hook.run();
+        }
+        listSnapshot = ""; // 设备卡片区绕过快照去重，立即按新文案重建
+        refreshDevices();
+    }
+
     // ================= 骨架 =================
 
     private void build() {
@@ -229,15 +310,21 @@ public final class ControlCenterView {
         search.setAlignment(Pos.CENTER_LEFT);
         search.setPrefWidth(220);
         search.getChildren().add(Icons.icon("search", 14, WEB_TXT3));
-        searchField.setPromptText("搜索设备 / 序列号 / IP");
+        searchField.setPromptText(t("cc.searchPrompt"));
+        onLang(() -> searchField.setPromptText(t("cc.searchPrompt")));
         search.getChildren().add(searchField);
         searchField.textProperty().addListener((o, ov, nv) -> refreshDevices());
         box.getChildren().add(search);
 
-        String[][] chips = {{"all", "全部"}, {"android", "Android"},
+        String[][] chips = {{"all", "cc.chipAll"}, {"android", "Android"},
                 {"harmony", "HarmonyOS"}, {"ios", "iOS"}};
         for (int i = 0; i < chips.length; i++) {
-            ToggleButton c = new ToggleButton(chips[i][1]);
+            ToggleButton c = new ToggleButton(chips[i][1].startsWith("cc.")
+                    ? t(chips[i][1]) : chips[i][1]);
+            if (chips[i][1].startsWith("cc.")) {
+                final String ck = chips[i][1];
+                onLang(() -> c.setText(t(ck)));
+            }
             c.getStyleClass().add("chip");
             c.setToggleGroup(chipGroup);
             c.setSelected(i == 0);
@@ -251,14 +338,38 @@ public final class ControlCenterView {
 
         Region grow = new Region();
         HBox.setHgrow(grow, Priority.ALWAYS);
-        Button wireless = ghostBtn("无线连接", "wifi", "accent");
+        Button wireless = ghostBtnKey("cc.btnWireless", "wifi", "accent");
         wireless.setOnAction(e -> wirelessField.requestFocus());
-        Button refresh = ghostBtn("刷新设备", "refresh", "");
-        refresh.setOnAction(e -> UiLog.info("手动刷新：各平台轮询每 2s 自动进行，无需手动"));
-        Button batch = primaryBtn("一键批量投屏", "monitor");
+        Button refresh = ghostBtnKey("cc.btnRefresh", "refresh", "");
+        refresh.setOnAction(e -> UiLog.info(t("log.cc.manualRefresh")));
+        Button batch = primaryBtnKey("cc.btnBatchMirror", "monitor");
         batch.setOnAction(e -> openAllIdleDevices());
-        box.getChildren().addAll(grow, wireless, refresh, batch);
+        box.getChildren().addAll(grow, wireless, refresh, batch, buildLangSwitch());
         return box;
+    }
+
+    /**
+     * 右上角语言切换（中 / EN 分段，复用现有 seg 样式，2026-12-16 用户需求——
+     * 控制中心唯一允许的界面增量，其余一律不改）。语言持久化在 AppConfig，
+     * 投屏窗口经 I18n 监听器立即跟随。
+     */
+    private HBox buildLangSwitch() {
+        HBox seg = new HBox();
+        seg.getStyleClass().add("seg");
+        // 与左侧 .btn 按钮等高（5 内边距+12px 字+1 边框 ≈ 28px 总高=2 轨道+24 段落）、
+        // 文字垂直居中：仅此分段内联覆盖，不动共享 css（卡片/列表等分段不受影响）
+        seg.setStyle("-fx-alignment: center;");
+        for (I18n.Lang lang : I18n.Lang.values()) {
+            ToggleButton b = new ToggleButton(lang == I18n.Lang.ZH ? "中" : "EN");
+            b.setContentDisplay(javafx.scene.control.ContentDisplay.CENTER);
+            b.setStyle("-fx-padding: 4 10 4 10; -fx-font-size: 12px;");
+            b.setToggleGroup(langGroup);
+            b.setSelected(lang == I18n.lang());
+            b.setOnAction(e -> switchLanguage(lang));
+            seg.getChildren().add(b);
+        }
+        applySegEnds(seg);
+        return seg;
     }
 
     /** 一键批量投屏：对每台空闲设备发起会话（跨平台）。 */
@@ -270,8 +381,7 @@ public final class ControlCenterView {
                 opened++;
             }
         }
-        UiLog.info(opened > 0 ? "批量投屏：已对 " + opened + " 台空闲设备发起会话"
-                : "没有空闲设备（全部投屏中或列表为空）");
+        UiLog.info(opened > 0 ? t("log.cc.batchOpened", opened) : t("log.cc.noIdle"));
     }
 
     // ================= 设备区 =================
@@ -282,15 +392,15 @@ public final class ControlCenterView {
         box.setAlignment(Pos.CENTER_LEFT);
         devCounts.getStyleClass().add("muted");
         box.getChildren().add(devCounts);
-        Label stat = label("分组可折叠 · 支持卡片/列表双视图", "faint");
+        Label stat = labelKey("cc.listHint", "faint");
         Region grow = new Region();
         HBox.setHgrow(grow, Priority.ALWAYS);
         HBox right = new HBox(stat);
         right.setAlignment(Pos.CENTER_RIGHT);
         HBox.setHgrow(right, Priority.ALWAYS);
 
-        ToggleButton cards = segToggle("recents", "卡片", viewGroup, true);
-        ToggleButton list = segToggle("list", "列表", viewGroup, false);
+        ToggleButton cards = segToggleKey("recents", "cc.viewCards", viewGroup, true);
+        ToggleButton list = segToggleKey("list", "cc.viewList", viewGroup, false);
         cards.setOnAction(e -> {
             listMode = false;
             refreshDevices();
@@ -371,7 +481,7 @@ public final class ControlCenterView {
             byPlatform.computeIfAbsent(d.platform(), k -> new ArrayList<>()).add(d);
             live += sessions.countBy(d.platform(), d.serial());
         }
-        devCounts.setText("在线 " + devices.size() + " · 投屏中 " + live);
+        devCounts.setText(t("cc.onlineMirroring", devices.size(), live));
 
         addGroup(Platform.HARMONY, byPlatform.getOrDefault(Platform.HARMONY, List.of()),
                 "HarmonyOS NEXT");
@@ -461,7 +571,7 @@ public final class ControlCenterView {
         chevCell.setMaxSize(16, 16);
         Pane dot = coloredDot(platformColor(platform));
         head.getChildren().addAll(chevCell, dot, label(title, "muted", "group-title"),
-                label("· " + count + " 台在线", "faint"));
+                label(t("cc.groupOnline", count), "faint"));
         head.setPadding(new Insets(2, 0, 2, 0));
         head.setCursor(javafx.scene.Cursor.HAND);
         return head;
@@ -501,17 +611,18 @@ public final class ControlCenterView {
             guide.setPadding(new Insets(14, 16, 14, 16));
             guide.getStyleClass().addAll("card", "dashed");
 
-            // 主通道（USB CoreDevice，推荐）——三行简明文案（用户定稿 2026-12-04）
+            // 主通道（USB CoreDevice，推荐）——三行简明文案（用户定稿 2026-12-04；
+            // 英文版用 iOS 真机实际菜单名，卡片随 refreshDevices 重建取当前语言）
             VBox main = new VBox(4,
-                    label("① 插 USB 线 → iPhone 点「信任这台电脑」", "dev-sub"),
-                    label("② iPhone 设置 → 隐私与安全性 → 开启开发者模式", "dev-sub"),
-                    label("③ 自动投屏远控 iOS 27+ 零签名", "dev-sub"));
+                    label(t("cc.iosGuide1"), "dev-sub"),
+                    label(t("cc.iosGuide2"), "dev-sub"),
+                    label(t("cc.iosGuide3"), "dev-sub"));
             // 精简卡片（2026-12-04 用户定稿）：只留标题 + ①②③ 三步，
             // 删除「推荐：USB CoreDevice 通道」「— 或 —」「备用：WiFi AirPlay」三行
             guide.getChildren().addAll(
                     Icons.icon("apple", 22, WEB_IOS),
                     new VBox(4,
-                            label("iOS 适配器 · 已就绪", "dev-name"),
+                            label(t("cc.iosReady"), "dev-name"),
                             main));
             cardBox.getChildren().add(guide);
         }
@@ -574,10 +685,10 @@ public final class ControlCenterView {
         meta.setAlignment(Pos.CENTER_LEFT);
         Label state;
         if (d.unauthorized()) {
-            state = label("未授权", "badge", "badge-warn");
-            state.setTooltip(new Tooltip("请在手机上允许 USB 调试授权弹窗"));
+            state = label(t("cc.badgeUnauthorized"), "badge", "badge-warn");
+            state.setTooltip(new Tooltip(t("cc.tipAllowUsb")));
         } else {
-            state = label(live ? "投屏中 ×" + liveCount : "已连接 · 空闲",
+            state = label(live ? t("cc.badgeLive", liveCount) : t("cc.badgeIdle"),
                     "badge", live ? "badge-live" : "badge-idle");
             if (live) {
                 // 脉冲动画由 App 层统一挂（这里不加，保持视图无状态）
@@ -585,55 +696,55 @@ public final class ControlCenterView {
         }
         meta.getChildren().add(state);
         if (noVideoVerdicts.contains(d.serial())) {
-            Label noVideo = label("黑屏 · 设备无画面", "tag", "tag-warn");
-            noVideo.setTooltip(new Tooltip("上次实测：会话已建立但设备侧不出帧（合成器未交付画面），"
-                    + "应用侧无法修复。断开重连/重插设备会自动重测。"));
+            Label noVideo = label(t("cc.tagNoVideo"), "tag", "tag-warn");
+            noVideo.setTooltip(new Tooltip(t("cc.tipNoVideo")));
             meta.getChildren().add(noVideo);
         }
         DeviceCaps caps = capsFor(d);
         if (d.unauthorized()) {
-            meta.getChildren().add(label("请允许 USB 调试", "tag", "tag-warn"));
+            meta.getChildren().add(label(t("cc.tagAllowUsb"), "tag", "tag-warn"));
         } else {
             if (caps.audio()) {
-                meta.getChildren().add(label("音频 AAC", "tag"));
+                meta.getChildren().add(label(t("cc.tagAudio"), "tag"));
             } else if (d.platform() == Platform.ANDROID && d.sdkInt() > 0) {
                 // 系统级限制：Android 10 及以下无音频捕获 API，如实标注
-                meta.getChildren().add(label("音频需 Android 11+", "tag", "tag-warn"));
+                meta.getChildren().add(label(t("cc.tagAudioNeed11"), "tag", "tag-warn"));
             }
             if (!caps.multiOpen()) {
-                meta.getChildren().add(label("同设备单会话", "tag"));
+                meta.getChildren().add(label(t("cc.tagSingleSession"), "tag"));
             }
         }
 
         HBox ops = new HBox(8);
         ops.setAlignment(Pos.CENTER_LEFT);
         if (d.unauthorized()) {
-            Button p = primaryBtn("待授权", null);
+            Button p = primaryBtn(t("cc.btnAwaitAuth"), null);
             p.setDisable(true);
-            p.setTooltip(new Tooltip("在手机上允许 USB 调试授权后自动恢复"));
+            p.setTooltip(new Tooltip(t("cc.tipAwaitAuth")));
             ops.getChildren().add(p);
         } else if (live && caps.multiOpen()) {
-            Button p = primaryBtn("再开一窗", "plus");
-            p.setTooltip(new Tooltip("同一设备可开多个窗口（独立端口 + scid）"));
+            Button p = primaryBtn(t("cc.btnNewWindow"), "plus");
+            p.setTooltip(new Tooltip(t("cc.tipNewWindow")));
             p.setOnAction(e -> onDeviceSelected.accept(d));
             ops.getChildren().add(p);
         } else if (!live) {
             boolean noVideo = noVideoVerdicts.contains(d.serial());
-            Button p = primaryBtn(noVideo ? "重试投屏" : "投屏", "monitor");
+            Button p = primaryBtn(noVideo ? t("cc.btnRetryMirror") : t("cc.btnMirror"),
+                    "monitor");
             if (noVideo) {
-                p.setTooltip(new Tooltip("上次实测：设备侧无画面输出（设备缺陷，非应用问题）。点击重新探测。"));
+                p.setTooltip(new Tooltip(t("cc.tipRetryNoVideo")));
             }
             p.setOnAction(e -> onDeviceSelected.accept(d));
             ops.getChildren().add(p);
         }
         if (live && !d.unauthorized()) {
-            Button focus = ghostBtn("聚焦", "pin", "");
+            Button focus = ghostBtn(t("cc.btnFocus"), "pin", "");
             focus.setOnAction(e -> onFocusSessions.accept(d.serial()));
             ops.getChildren().add(focus);
         }
         if (wireless && !d.unauthorized()) {
-            Button disconnect = ghostBtn("断开", "x", "");
-            disconnect.setTooltip(new Tooltip("断开无线连接（设备将从列表移除）"));
+            Button disconnect = ghostBtn(t("cc.btnDisconnect"), "x", "");
+            disconnect.setTooltip(new Tooltip(t("cc.tipDisconnect")));
             disconnect.setOnAction(e -> disconnectWireless.apply(d.serial(), d.platform()));
             ops.getChildren().add(disconnect);
         }
@@ -655,49 +766,49 @@ public final class ControlCenterView {
         MirrorSession session = live ? sessions.get(d.platform(), d.serial()) : null;
         if (live && session != null && session.caps().record()) {
             boolean recording = session.isRecording();
-            MenuItem rec = menuItem("rec", recording ? "停止录屏" : "开始录屏（MP4）");
+            MenuItem rec = menuItem("rec", t(recording ? "cc.menuRecStop" : "cc.menuRecStart"));
             rec.setOnAction(e -> {
                 if (recording) {
                     java.nio.file.Path f = session.stopRecording();
                     if (f == null) {
-                        UiLog.warn("录屏完成[" + d.serial() + "]: 未录到画面（无视频流参数集）");
+                        UiLog.warn(t("log.cc.recDoneEmpty", d.serial()));
                     } else {
-                        UiLog.info("录屏完成[" + d.serial() + "]: " + f);
+                        UiLog.info(t("log.cc.recDone", d.serial(), f));
                     }
                 } else if (session.startRecording()) {
-                    UiLog.info("录屏开始[" + d.serial() + "]");
+                    UiLog.info(t("log.cc.recStart", d.serial()));
                 } else {
-                    UiLog.warn("录屏启动失败[" + d.serial() + "]");
+                    UiLog.warn(t("log.cc.recFail", d.serial()));
                 }
             });
             menu.getItems().add(rec);
         }
         if (live) {
-            MenuItem focus = menuItem("pin", "聚焦窗口");
+            MenuItem focus = menuItem("pin", t("cc.menuFocus"));
             focus.setOnAction(e -> onFocusSessions.accept(d.serial()));
-            MenuItem close = menuItem("x", "结束投屏会话");
+            MenuItem close = menuItem("x", t("cc.menuEndSession"));
             close.setOnAction(e -> onCloseSessions.accept(d.serial()));
             menu.getItems().addAll(focus, close);
         }
         if (d.platform() == Platform.ANDROID && !d.unauthorized()) {
-            MenuItem push = menuItem("file", "推送文件…");
+            MenuItem push = menuItem("file", t("cc.menuPushFile"));
             push.setOnAction(e -> onPushFile.accept(d));
-            MenuItem apk = menuItem("install", "安装 APK…");
+            MenuItem apk = menuItem("install", t("cc.menuInstallApk"));
             apk.setOnAction(e -> onInstallApk.accept(d));
             menu.getItems().addAll(push, apk);
         }
         if (d.platform() == Platform.ANDROID && !d.unauthorized() && !wireless) {
-            MenuItem usbWifi = menuItem("wifi", "USB 转无线（取 IP + tcpip 5555）");
+            MenuItem usbWifi = menuItem("wifi", t("cc.menuUsbToWireless"));
             usbWifi.setOnAction(e -> onUsbToWireless.accept(d));
             menu.getItems().add(usbWifi);
         }
         if (wireless) {
-            MenuItem disc = menuItem("wifi", "断开无线连接");
+            MenuItem disc = menuItem("wifi", t("cc.menuDiscWireless"));
             disc.setOnAction(e -> disconnectWireless.apply(d.serial(), d.platform()));
             menu.getItems().add(disc);
         }
         if (menu.getItems().isEmpty()) {
-            MenuItem none = new MenuItem("（该设备暂无可用操作）");
+            MenuItem none = new MenuItem(t("cc.menuNone"));
             none.setDisable(true);
             menu.getItems().add(none);
         }
@@ -713,7 +824,7 @@ public final class ControlCenterView {
         select.setGraphic(Icons.icon("check", 13, selectedSerials.contains(d.serial())
                 ? WEB_ACCENT : WEB_TXT2));
         select.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
-        select.setTooltip(new Tooltip("加入批量控制勾选"));
+        select.setTooltip(new Tooltip(t("cc.tipBatchCheck")));
         select.setSelected(selectedSerials.contains(d.serial()));
         if (shape != null && selectedSerials.contains(d.serial())) {
             shape.getStyleClass().add("selected");
@@ -739,7 +850,7 @@ public final class ControlCenterView {
 
     /** 更多操作按钮（弹窗展开期挂起整树重建，防止弹窗被定时刷新收走）。 */
     private Button moreButton(DeviceInfo d, boolean live, boolean wireless) {
-        Button more = iconBtn("more", "更多操作");
+        Button more = iconBtn("more", t("cc.tipMore"));
         more.setOnAction(e -> {
             ContextMenu menu = deviceMenu(d, live, wireless);
             openDeviceMenu = menu;
@@ -809,7 +920,7 @@ public final class ControlCenterView {
         TextField addr = copyableText(d.serial(), "addr");
         addr.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(addr, Priority.ALWAYS);
-        Label state = label(live ? "投屏中 ×" + liveCount : "已连接 · 空闲",
+        Label state = label(live ? t("cc.badgeLive", liveCount) : t("cc.badgeIdle"),
                 "badge", live ? "badge-live" : "badge-idle");
         row.getChildren().addAll(coloredDot(platformColor(d.platform())), name, addr,
                 label(linkType(d), "faint"), state);
@@ -817,32 +928,33 @@ public final class ControlCenterView {
         HBox ops = new HBox(6);
         ops.setAlignment(Pos.CENTER_RIGHT);
         if (d.unauthorized()) {
-            Button p = primaryBtn("待授权", null);
+            Button p = primaryBtn(t("cc.btnAwaitAuth"), null);
             p.setDisable(true);
-            p.setTooltip(new Tooltip("在手机上允许 USB 调试授权后自动恢复"));
+            p.setTooltip(new Tooltip(t("cc.tipAwaitAuth")));
             ops.getChildren().add(p);
         } else if (live && capsFor(d).multiOpen()) {
-            Button p = primaryBtn("再开一窗", "plus");
-            p.setTooltip(new Tooltip("同一设备可开多个窗口（独立端口 + scid）"));
+            Button p = primaryBtn(t("cc.btnNewWindow"), "plus");
+            p.setTooltip(new Tooltip(t("cc.tipNewWindow")));
             p.setOnAction(e -> onDeviceSelected.accept(d));
             ops.getChildren().add(p);
         } else if (!live) {
             boolean noVideo = noVideoVerdicts.contains(d.serial());
-            Button p = primaryBtn(noVideo ? "重试投屏" : "投屏", "monitor");
+            Button p = primaryBtn(noVideo ? t("cc.btnRetryMirror") : t("cc.btnMirror"),
+                    "monitor");
             if (noVideo) {
-                p.setTooltip(new Tooltip("上次实测：设备侧无画面输出（设备缺陷，非应用问题）。点击重新探测。"));
+                p.setTooltip(new Tooltip(t("cc.tipRetryNoVideo")));
             }
             p.setOnAction(e -> onDeviceSelected.accept(d));
             ops.getChildren().add(p);
         }
         if (live && !d.unauthorized()) {
-            Button focus = ghostBtn("聚焦", "pin", "");
+            Button focus = ghostBtn(t("cc.btnFocus"), "pin", "");
             focus.setOnAction(e -> onFocusSessions.accept(d.serial()));
             ops.getChildren().add(focus);
         }
         if (wireless && !d.unauthorized()) {
-            Button disc = ghostBtn("断开", "x", "");
-            disc.setTooltip(new Tooltip("断开无线连接（设备将从列表移除）"));
+            Button disc = ghostBtn(t("cc.btnDisconnect"), "x", "");
+            disc.setTooltip(new Tooltip(t("cc.tipDisconnect")));
             disc.setOnAction(e -> disconnectWireless.apply(d.serial(), d.platform()));
             ops.getChildren().add(disc);
         }
@@ -861,30 +973,20 @@ public final class ControlCenterView {
         return side;
     }
 
-    private VBox panel(String icon, String title, String right) {
+    private VBox panel(String icon, Label title, Label hint) {
         VBox p = new VBox(9);
         p.getStyleClass().add("panel");
         p.setPadding(new Insets(12, 14, 12, 14));
         HBox head = new HBox(7);
         head.setAlignment(Pos.CENTER_LEFT);
-        head.getChildren().addAll(Icons.icon(icon, 14, WEB_ACCENT), label(title, "panel-title"));
-        if (right != null) {
+        head.getChildren().addAll(Icons.icon(icon, 14, WEB_ACCENT), title);
+        if (hint != null) {
             Region grow = new Region();
             HBox.setHgrow(grow, Priority.ALWAYS);
-            head.getChildren().addAll(grow, label(right, "panel-hint"));
+            head.getChildren().addAll(grow, hint);
         }
         p.getChildren().add(head);
         return p;
-    }
-
-    private HBox paramRow(String name, Node control) {
-        HBox row = new HBox(10);
-        row.setAlignment(Pos.CENTER_LEFT);
-        Label l = label(name, "muted");
-        Region grow = new Region();
-        HBox.setHgrow(grow, Priority.ALWAYS);
-        row.getChildren().addAll(l, grow, control);
-        return row;
     }
 
     private Button primaryBtn(String text, String icon) {
@@ -962,7 +1064,7 @@ public final class ControlCenterView {
     // ---- 无线连接面板 ----
 
     private VBox wirelessPanel() {
-        VBox p = panel("wifi", "连接设备", "USB 插线自动发现");
+        VBox p = panelKey("wifi", "cc.panelConnect", "cc.panelConnectHint");
         GridPane g = new GridPane(10, 8);
         ColumnConstraints cc = new ColumnConstraints();
         cc.setHgrow(Priority.ALWAYS);
@@ -976,20 +1078,21 @@ public final class ControlCenterView {
             ToggleButton b = segToggle(null, plats[i][1], platGroup, i == 0);
             if ("IOS".equals(plats[i][0])) {
                 b.setDisable(true);
-                b.setTooltip(new Tooltip("iOS 无需手动输入 IP：插 USB + 开发者模式后自动走 CoreDevice（go-ios 投屏 + iphone-control 原生远控）；备用 WiFi AirPlay 屏幕镜像只读投屏"));
+                b.setTooltip(tipOf("cc.tipIosPlat"));
             }
             platButtons.put(Platform.valueOf(plats[i][0]), b);
             platSeg.getChildren().add(b);
         }
         applySegEnds(platSeg);
-        g.add(label("设备平台", "muted"), 0, 0);
+        g.add(labelKey("cc.labelPlatform", "muted"), 0, 0);
         g.add(platSeg, 1, 0);
 
         wirelessField.getStyleClass().add("ip-field");
-        wirelessField.setPromptText("IP:端口（手机无线调试页显示）");
+        wirelessField.setPromptText(t("cc.wirelessPrompt"));
+        onLang(() -> wirelessField.setPromptText(t("cc.wirelessPrompt")));
         wirelessField.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(wirelessField, Priority.ALWAYS);
-        Button connect = primaryBtn("连接", null);
+        Button connect = primaryBtnKey("cc.btnConnect", null);
         HBox ipRow = new HBox(8, wirelessField, connect);
         ipRow.setAlignment(Pos.CENTER_LEFT);
         g.add(ipRow, 0, 1, 3, 1);
@@ -1009,31 +1112,31 @@ public final class ControlCenterView {
             String addr = wirelessField.getText();
             String err = validateAddr(addr);
             if (err != null) {
-                wirelessResult.setText("⚠ " + err);
+                wirelessResult.setText("⚠ " + t(err));
                 return;
             }
             Platform plat = platGroup.getToggles().indexOf(platGroup.getSelectedToggle()) == 1
                     ? Platform.HARMONY : Platform.ANDROID;
             connect.setDisable(true);
-            wirelessResult.setText("连接中…");
-            Thread t = new Thread(() -> {
+            wirelessResult.setText(t("cc.wirelessConnecting"));
+            Thread worker = new Thread(() -> {
                 String result = connectWireless.apply(addr, plat);
                 javafx.application.Platform.runLater(() -> {
                     connect.setDisable(false);
                     if (result == null) {
-                        wirelessResult.setText("✓ 连接成功，设备已出现在对应分组");
-                        UiLog.info("无线连接成功[" + plat.displayName() + "]: " + addr);
+                        wirelessResult.setText(t("cc.wirelessOk"));
+                        UiLog.info(t("log.app.wirelessOk", plat.displayName(), addr));
                     } else {
-                        wirelessResult.setText("✕ 连接失败: " + result);
-                        UiLog.warn("无线连接失败[" + plat.displayName() + "]: " + addr);
+                        wirelessResult.setText(t("cc.wirelessFail", result));
+                        UiLog.warn(t("log.app.wirelessFailShort", plat.displayName(), addr));
                     }
                 });
             }, "wireless-connect");
-            t.setDaemon(true);
-            t.start();
+            worker.setDaemon(true);
+            worker.start();
         });
 
-        Label wirelessNote = new Label("按所选平台连接：连接成功即出现在对应分组；不再使用时在设备卡片上点「断开」，地址自动记忆。");
+        Label wirelessNote = labelKey("cc.wirelessNote");
         wirelessNote.setWrapText(true);
         wirelessNote.getStyleClass().add("panel-hint");
         wirelessNote.setMaxWidth(Double.MAX_VALUE);
@@ -1050,50 +1153,53 @@ public final class ControlCenterView {
     // ---- 投屏参数面板 ----
 
     private VBox paramsPanel() {
-        VBox p = panel("gear", "投屏参数", "新会话生效");
-        p.getChildren().add(label("通用（Android / HarmonyOS）", "subhead"));
-        resolutionBox.getItems().addAll("480p", "720p", "1080p", "原始");
+        VBox p = panelKey("gear", "cc.panelParams", "cc.panelParamsHint");
+        p.getChildren().add(labelKey("cc.paramsGeneral", "subhead"));
+        fillResolutionItems();
         resolutionBox.getSelectionModel().select(2); // 默认 1080p
+        onLang(this::refreshResolutionItems); // 「原始」项需换语言，其余为字面量
         resolutionBox.getStyleClass().add("combo");
         // 固定三件套宽（用户整改 #8：展开/选中时宽度会变长）
         resolutionBox.setPrefWidth(130);
         resolutionBox.setMinWidth(130);
         resolutionBox.setMaxWidth(130);
-        p.getChildren().add(paramRow("分辨率上限", resolutionBox));
+        p.getChildren().add(paramRowKey("cc.paramsResolution", resolutionBox));
         bitRateSlider.setMaxWidth(130);
         bitRateValue.getStyleClass().addAll("h-num", "muted");
         bitRateSlider.valueProperty().addListener((o, ov, nv) ->
                 bitRateValue.setText((int) (double) nv + " Mbps"));
-        p.getChildren().add(paramRow("码率", new HBox(8, bitRateSlider, bitRateValue)));
+        p.getChildren().add(paramRowKey("cc.paramsBitrate", new HBox(8, bitRateSlider, bitRateValue)));
         fpsBox.getItems().addAll("30", "60", "120");
         fpsBox.getSelectionModel().select(1);
         fpsBox.getStyleClass().add("combo");
         fpsBox.setPrefWidth(120);
         fpsBox.setMinWidth(120);
         fpsBox.setMaxWidth(120);
-        p.getChildren().add(paramRow("帧率上限", fpsBox));
+        p.getChildren().add(paramRowKey("cc.paramsFps", fpsBox));
         // 解码器行删除：软/硬解切换未实现（占位），不误导用户
 
-        p.getChildren().add(label("● Android 专属", "subhead"));
-        p.getChildren().add(paramRow("连接通道", segOf("reverse")));
+        p.getChildren().add(labelKey("cc.paramsAndroidOnly", "subhead"));
+        p.getChildren().add(paramRowKey("cc.paramsChannel", segOf("reverse")));
         // 同设备多开：Android 专属能力（iOS daemon 任务独占、鸿蒙设备侧单例——
         // 2026-12-04 定稿从通用区挪入 Android 专属区；开关读写 AppConfig，
         // App.openDevice 侧对非 Android 平台一律聚焦现有窗口）
-        javafx.scene.control.ToggleButton multiOpenToggle = new javafx.scene.control.ToggleButton();
+        multiOpenToggle = new javafx.scene.control.ToggleButton();
         multiOpenToggle.getStyleClass().add("chip");
         multiOpenToggle.setSelected(config.multiOpen());
-        multiOpenToggle.setText(multiOpenToggle.isSelected() ? "允许" : "禁止");
+        multiOpenToggle.setText(multiOpenToggle.isSelected() ? t("cc.paramsAllow") : t("cc.paramsDeny"));
+        onLang(() -> multiOpenToggle.setText(
+                multiOpenToggle.isSelected() ? t("cc.paramsAllow") : t("cc.paramsDeny")));
         multiOpenToggle.setOnAction(e -> {
             boolean on = multiOpenToggle.isSelected();
             config.setMultiOpen(on);
-            multiOpenToggle.setText(on ? "允许" : "禁止");
+            multiOpenToggle.setText(on ? t("cc.paramsAllow") : t("cc.paramsDeny"));
             config.save();
-            UiLog.info("同设备多开（Android 专属）：" + (on ? "允许（点击已投屏设备开新窗口）" : "禁止（点击已投屏设备仅聚焦现有窗口）"));
+            UiLog.info(t(on ? "log.cc.multiOn" : "log.cc.multiOff"));
         });
-        p.getChildren().add(paramRow("同设备多开", multiOpenToggle));
+        p.getChildren().add(paramRowKey("cc.paramsMultiOpen", multiOpenToggle));
 
         HBox saveRow = new HBox(8);
-        Button save = ghostBtn("保存为默认配置", null, "");
+        Button save = ghostBtnKey("cc.btnSaveDefaults", null, "");
         save.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(save, Priority.ALWAYS);
         save.setOnAction(e -> {
@@ -1101,17 +1207,31 @@ public final class ControlCenterView {
             config.setBitRateMbps((int) bitRateSlider.getValue());
             config.setFps(Integer.parseInt(fpsBox.getValue()));
             config.save();
-            UiLog.info("默认投屏参数已保存：" + resolutionBox.getValue() + " / "
-                    + (int) bitRateSlider.getValue() + "Mbps / " + fpsBox.getValue() + "fps");
+            UiLog.info(t("log.cc.paramsSaved", resolutionBox.getValue(),
+                    (int) bitRateSlider.getValue(), fpsBox.getValue()));
         });
-        Button reset = ghostBtn("恢复默认", null, "");
+        Button reset = ghostBtnKey("cc.btnReset", null, "");
         reset.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(reset, Priority.ALWAYS);
-        reset.setTooltip(new Tooltip("恢复默认参数：1080p / 30Mbps / 60fps"));
+        reset.setTooltip(tipOf("cc.tipReset"));
         reset.setOnAction(e -> applyConfig(1080, 30, 60));
         saveRow.getChildren().addAll(save, reset);
         p.getChildren().add(saveRow);
         return p;
+    }
+
+    /** 分辨率下拉项：480p/720p/1080p 字面量 + 「原始/Native」走资源键。 */
+    private void fillResolutionItems() {
+        resolutionBox.getItems().addAll("480p", "720p", "1080p", t("cc.paramsNative"));
+    }
+
+    /** 切语言重灌分辨率下拉项（保持选中索引；selectedMaxSize 按字面量匹配，Native 走 default=原始）。 */
+    private void refreshResolutionItems() {
+        int idx = resolutionBox.getSelectionModel().getSelectedIndex();
+        resolutionBox.getItems().setAll("480p", "720p", "1080p", t("cc.paramsNative"));
+        if (idx >= 0) {
+            resolutionBox.getSelectionModel().select(idx);
+        }
     }
 
     private HBox segOf(String... options) {
@@ -1131,11 +1251,11 @@ public final class ControlCenterView {
     // ---- 批量控制面板 ----
 
     private VBox batchPanel() {
-        VBox p = panel("layers", "批量控制", null);
+        VBox p = panelKey("layers", "cc.panelBatch", null);
         HBox headOps = new HBox(8);
         // 全选/清除与「全部断开」同款按钮（形状高度一致，用户整改 #6；此前是 Label 伪装 chip）
-        Button all = ghostBtn("全选", null, "");
-        all.setTooltip(new Tooltip("勾选全部在线设备"));
+        Button all = ghostBtnKey("cc.batchSelectAll", null, "");
+        all.setTooltip(tipOf("cc.tipSelectAll"));
         all.setOnAction(e -> {
             for (DeviceInfo d : devices) {
                 selectedSerials.add(d.serial());
@@ -1143,16 +1263,16 @@ public final class ControlCenterView {
             refreshDevices();
             refreshBatchChips();
         });
-        Button clear = ghostBtn("清除", null, "");
-        clear.setTooltip(new Tooltip("清空勾选集"));
+        Button clear = ghostBtnKey("cc.batchClear", null, "");
+        clear.setTooltip(tipOf("cc.tipClear"));
         clear.setOnAction(e -> {
             selectedSerials.clear();
             refreshDevices();
             refreshBatchChips();
         });
-        Button stopAll = ghostBtn("全部断开", "x", "");
+        Button stopAll = ghostBtnKey("cc.batchDiscAll", "x", "");
         stopAll.setOnAction(e -> onStopAllSessions.run());
-        stopAll.setTooltip(new Tooltip("停止所有活跃投屏会话"));
+        stopAll.setTooltip(tipOf("cc.tipDiscAll"));
         headOps.getChildren().addAll(all, clear, stopAll);
         p.getChildren().add(headOps);
         p.getChildren().add(batchChips);
@@ -1164,14 +1284,14 @@ public final class ControlCenterView {
             cc.setHgrow(Priority.ALWAYS);
             batch.getColumnConstraints().add(cc);
         }
-        String[][] batchBtns = {{"camera", "截图"}, {"back", "返回"}, {"home", "主页"},
-                {"recents", "任务"}, {"volup", "音量+"}, {"voldown", "音量-"},
-                {"screenoff", "熄屏"}};
+        String[][] batchBtns = {{"camera", "act.shot"}, {"back", "st.back"}, {"home", "st.home"},
+                {"recents", "act.task"}, {"volup", "act.volUp"}, {"voldown", "act.volDown"},
+                {"screenoff", "act.screenOff"}};
         // 横屏/竖屏按钮已删除（2026-12-04 用户定稿：旋转语义绑定各投屏窗口，批量下发无意义；
         // 单窗旋转仍在投屏窗工具栏）。broadcast 的 rotate- 分支保留为防御。
         for (int i = 0; i < batchBtns.length; i++) {
             final String[] def = batchBtns[i];
-            Button b = ghostBtn(def[1], def[0], "");
+            Button b = ghostBtnKey(def[1], def[0], "");
             b.setMaxWidth(Double.MAX_VALUE);
             b.setUserData(def[0]); // 动作 key（刷新时按目标能力独立置灰/备注）
             b.setOnAction(e -> broadcast(def[0]));
@@ -1207,9 +1327,9 @@ public final class ControlCenterView {
             }
         }
         batchHint.setText(targets.isEmpty()
-                ? "勾选设备后批量下发。未投屏设备全功能支持。"
-                : "作用于勾选的 " + targets.size() + " 台设备（投屏会话 " + sessionsInTargets
-                        + " · 直连 " + (targets.size() - sessionsInTargets) + "）。");
+                ? t("cc.batchHintEmpty")
+                : t("cc.batchHintTargets", targets.size(), sessionsInTargets,
+                        targets.size() - sessionsInTargets));
         // 每个按钮按目标能力独立置灰/备注：未投屏鸿蒙仅支持 返回/主页/截图
         for (Button b : batchButtons) {
             String actionKey = (String) b.getUserData();
@@ -1217,8 +1337,8 @@ public final class ControlCenterView {
             b.setDisable(!capable);
             b.setTooltip(new Tooltip(actionTooltip(actionKey, targets, capable)));
         }
-        statusCounts.setText("在线 " + devices.size() + " · 会话 " + sessions.active().size()
-                + " · 勾选 " + selectedSerials.size());
+        statusCounts.setText(t("cc.statusCounts", devices.size(), sessions.active().size(),
+                selectedSerials.size()));
     }
 
     /** 目标中是否存在该动作的可执行通道（投屏会话或该平台未投屏支持）。 */
@@ -1239,16 +1359,16 @@ public final class ControlCenterView {
 
     private String actionTooltip(String actionKey, List<DeviceInfo> targets, boolean capable) {
         if (!capable && (actionKey.equals("rotate-h") || actionKey.equals("rotate-v"))) {
-            return "旋转需投屏会话（未投屏设备无旋转注入通道）";
+            return t("cc.tipRotateNeedSession");
         }
         if (!capable) {
             boolean hasIdleHarmony = targets.stream().anyMatch(d ->
                     sessions.get(d.platform(), d.serial()) == null && d.platform() == Platform.HARMONY);
             return hasIdleHarmony
-                    ? "鸿蒙未投屏不支持该操作（无注入通道）：投屏后可用，或改勾选 Android 设备"
-                    : "先勾选设备（无论是否投屏）";
+                    ? t("cc.tipHarmonyIdle")
+                    : t("cc.tipPickFirst");
         }
-        return "向勾选设备下发（未投屏设备走系统直连通道）";
+        return t("cc.tipBatchSend");
     }
 
     /** 批量目标 = 勾选设备（不依赖投屏状态）。 */
@@ -1261,7 +1381,7 @@ public final class ControlCenterView {
     private void broadcast(String action) {
         List<DeviceInfo> targets = batchTargetDevices();
         if (targets.isEmpty()) {
-            UiLog.warn("批量" + action + "：未勾选设备");
+            UiLog.warn(t("log.cc.batchNoSel", action));
             return;
         }
         int sessionUsed = 0;
@@ -1272,7 +1392,7 @@ public final class ControlCenterView {
                 s.controlExecutor().execute(() -> {
                     try {
                         switch (action) {
-                            case "camera" -> UiLog.info("批量截图[" + d.serial() + "]: " + s.saveScreenshot());
+                            case "camera" -> UiLog.info(t("log.cc.batchShot", d.serial(), s.saveScreenshot()));
                             case "back" -> s.controller().keyBack();
                             case "home" -> s.controller().keyHome();
                             case "recents" -> s.controller().keyRecentTasks();
@@ -1286,24 +1406,24 @@ public final class ControlCenterView {
                             }
                         }
                     } catch (Exception e) {
-                        UiLog.warn("批量" + action + "[" + d.serial() + "] 失败: " + e.getMessage());
+                        UiLog.warn(t("log.cc.batchFail", action, d.serial(), e.getMessage()));
                     }
                 });
             } else if (action.startsWith("rotate-")) {
-                UiLog.warn("批量" + action + "[" + d.serial() + "]: 未投屏设备无旋转通道，投屏后可用");
+                UiLog.warn(t("log.cc.batchNoRotate", action, d.serial()));
             } else {
                 BatchDirectOps.executeAsync(d.platform(), d.serial(), directAction(action),
                         (ok, msg) -> {
                             if (ok) {
-                                UiLog.info("批量" + action + "[" + d.serial() + "] 直连: " + msg);
+                                UiLog.info(t("log.cc.batchDirect", action, d.serial(), msg));
                             } else {
-                                UiLog.warn("批量" + action + "[" + d.serial() + "] 直连失败: " + msg);
+                                UiLog.warn(t("log.cc.batchDirectFail", action, d.serial(), msg));
                             }
                         });
             }
         }
-        UiLog.info("批量" + action + " → " + targets.size() + " 台设备（投屏会话 " + sessionUsed
-                + " · 直连 " + (targets.size() - sessionUsed) + "）");
+        UiLog.info(t("log.cc.batchSummary", action, targets.size(), sessionUsed,
+                targets.size() - sessionUsed));
     }
 
     private static BatchDirectOps.Action directAction(String action) {
@@ -1326,7 +1446,7 @@ public final class ControlCenterView {
     // ---- 日志面板 ----
 
     private VBox logPanel() {
-        VBox p = panel("rec", "运行日志", null);
+        VBox p = panelKey("rec", "cc.panelLog", null);
         logBox.getStyleClass().add("log");
         VBox.setVgrow(logBox, Priority.ALWAYS);
         p.getChildren().add(logBox);
@@ -1363,14 +1483,20 @@ public final class ControlCenterView {
         HBox bar = new HBox(16);
         bar.getStyleClass().add("statusbar");
         bar.setAlignment(Pos.CENTER_LEFT);
-        statusTools.setText("● 工具检测中…");
+        statusTools.setText(t("cc.toolsDetecting"));
+        onLang(() -> {
+            if (!toolStatusSet) {
+                statusTools.setText(t("cc.toolsDetecting"));
+            }
+        });
         bar.getChildren().addAll(statusTools);
         Region grow = new Region();
         HBox.setHgrow(grow, Priority.ALWAYS);
         // 版本行可点击 → 关于弹窗（桌面惯例落位：状态栏右下角，不新增区块；
         // 2026-12-05 用户需求：控制中心加软件介绍入口）
-        Label about = label("uniscrcpy v" + com.uniscrcpy.App.VERSION + " · 控制中心", "faint");
-        about.setTooltip(new Tooltip("点击查看评论软件介绍"));
+        Label about = label(t("cc.aboutLine", com.uniscrcpy.App.VERSION), "faint");
+        onLang(() -> about.setText(t("cc.aboutLine", com.uniscrcpy.App.VERSION)));
+        about.setTooltip(tipOf("cc.aboutTip"));
         about.setCursor(javafx.scene.Cursor.HAND);
         about.setOnMouseClicked(e -> AboutDialog.showSoftware(root.getScene() == null
                 ? null : root.getScene().getWindow()));
@@ -1380,26 +1506,35 @@ public final class ControlCenterView {
 
     /** 工具可用性如实显示（App 启动时探测）：全部就绪只显示一颗绿点，异常才红点+点名。 */
     public void setToolStatus(boolean adbOk, boolean hdcOk, boolean serverOk) {
+        toolAdb = adbOk;
+        toolHdc = hdcOk;
+        toolServer = serverOk;
+        toolStatusSet = true;
+        onLang(this::renderToolStatus);
+        renderToolStatus();
+    }
+
+    private void renderToolStatus() {
         statusTools.getStyleClass().removeAll("dot-ok", "dot-bad");
-        statusTools.setTooltip(new Tooltip("内置工具状态： "
-                + (adbOk ? "adb ✓" : "adb ✗") + " · "
-                + (hdcOk ? "hdc（内置）✓" : "hdc ✗") + " · "
-                + (serverOk ? "scrcpy-server v3.3.4 ✓" : "scrcpy-server ✗")));
-        if (adbOk && hdcOk && serverOk) {
+        statusTools.setTooltip(new Tooltip(t("cc.toolsTip",
+                (toolAdb ? t("cc.toolsAdbOk") : t("cc.toolsAdbBad")) + " · "
+                        + (toolHdc ? t("cc.toolsHdcOk") : t("cc.toolsHdcBad")) + " · "
+                        + (toolServer ? t("cc.toolsServerOk") : t("cc.toolsServerBad")))));
+        if (toolAdb && toolHdc && toolServer) {
             statusTools.setText("●");
             statusTools.getStyleClass().add("dot-ok");
         } else {
             StringBuilder sb = new StringBuilder("● ");
-            if (!adbOk) {
+            if (!toolAdb) {
                 sb.append("adb ");
             }
-            if (!hdcOk) {
+            if (!toolHdc) {
                 sb.append("hdc ");
             }
-            if (!serverOk) {
+            if (!toolServer) {
                 sb.append("scrcpy-server ");
             }
-            sb.append("未就绪");
+            sb.append(t("cc.toolsNotReady"));
             statusTools.setText(sb.toString());
             statusTools.getStyleClass().add("dot-bad");
         }

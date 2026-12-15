@@ -33,6 +33,8 @@ public final class AppConfig {
     private boolean noControl;
     /** 同设备多开会话（三平台通用），默认开启。 */
     private boolean multiOpen = true;
+    /** 界面语言（"zh"/"en"），2026-12-16 双语需求；首次启动一律中文（用户定稿）。 */
+    private I18n.Lang language = I18n.Lang.ZH;
 
     private AppConfig(Path file) {
         this.file = file;
@@ -58,6 +60,7 @@ public final class AppConfig {
             cfg.fps = parseInt(p.getProperty("fps"), 60);
             cfg.noControl = Boolean.parseBoolean(p.getProperty("noControl", "false"));
             cfg.multiOpen = Boolean.parseBoolean(p.getProperty("multiOpen", "true"));
+            cfg.language = I18n.Lang.parse(p.getProperty("language", "zh"));
         } catch (IOException e) {
             log.warn("load config failed, using defaults: {}", e.toString());
         }
@@ -81,6 +84,7 @@ public final class AppConfig {
         p.setProperty("fps", String.valueOf(fps));
         p.setProperty("noControl", String.valueOf(noControl));
         p.setProperty("multiOpen", String.valueOf(multiOpen));
+        p.setProperty("language", language.code());
         try {
             Files.createDirectories(file.getParent());
             try (OutputStream out = Files.newOutputStream(file)) {
@@ -145,5 +149,13 @@ public final class AppConfig {
 
     public void setMultiOpen(boolean v) {
         this.multiOpen = v;
+    }
+
+    public I18n.Lang language() {
+        return language;
+    }
+
+    public void setLanguage(I18n.Lang v) {
+        this.language = v == null ? I18n.Lang.ZH : v;
     }
 }

@@ -1,6 +1,7 @@
 package com.uniscrcpy.ui;
 
 import com.uniscrcpy.adapter.DeviceCaps;
+import com.uniscrcpy.util.I18n;
 import com.uniscrcpy.util.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -19,6 +20,8 @@ import javafx.stage.Popup;
 
 import java.util.ArrayList;
 import java.util.List;
+
+import static com.uniscrcpy.util.I18n.t;
 
 /**
  * 右侧悬浮竖排工具条（深色玻璃圆角胶囊，投屏窗口保持深色）：关闭 / 菜单 / 截图 / 旋转 / 电源 /
@@ -55,6 +58,9 @@ public final class SideToolbar extends VBox {
     private final Actions actions;
     private final DeviceCaps caps;
     private final Popup menu = new Popup();
+    /** 语言切换钩子（tooltip 文案重刷；菜单每次打开惰性重建，无需钩子）。窗口关闭必须 dispose。 */
+    private final List<Runnable> langHooks = new ArrayList<>();
+    private java.util.function.Consumer<I18n.Lang> langListener;
 
     /** 全能力工具条（测试便捷入口；实际窗口按设备能力裁剪）。 */
     public SideToolbar(Actions actions) {
@@ -69,13 +75,13 @@ public final class SideToolbar extends VBox {
         setAlignment(Pos.CENTER);
         setSpacing(4);
 
-        Button close = iconButton(ToolIcons.svg(ToolIcons.CLOSE, ICON), "关闭窗口");
+        Button close = iconButton(ToolIcons.svg(ToolIcons.CLOSE, ICON), "st.close");
         close.setOnAction(e -> actions.onClose().run());
-        Button menuBtn = iconButton(ToolIcons.svg(ToolIcons.MENU, ICON), "菜单");
+        Button menuBtn = iconButton(ToolIcons.svg(ToolIcons.MENU, ICON), "st.menu");
         menuBtn.setOnAction(e -> showMenu(menuBtn));
-        Button shot = iconButton(ToolIcons.svg(ToolIcons.CAMERA, ICON, true), "截图");
+        Button shot = iconButton(ToolIcons.svg(ToolIcons.CAMERA, ICON, true), "st.shot");
         shot.setOnAction(e -> actions.onScreenshot().run());
-        Button rotate = iconButton(ToolIcons.svg(ToolIcons.ROTATE, ICON), "旋转");
+        Button rotate = iconButton(ToolIcons.svg(ToolIcons.ROTATE, ICON), "st.rotate");
         rotate.setOnAction(e -> actions.onRotate().run());
 
         List<Node> kids = new ArrayList<>();
@@ -93,86 +99,95 @@ public final class SideToolbar extends VBox {
         if (caps.keys()) {
             // 熄屏投屏：面板灭、镜像继续（scrcpy SET_DISPLAY_POWER 专有）；激活态高亮
             if (caps.displayPower()) {
-                Button screenOff = iconButton(ToolIcons.svg(ToolIcons.DARK_MODE, ICON), "熄屏投屏");
+                Button screenOff = iconButton(ToolIcons.svg(ToolIcons.DARK_MODE, ICON), "st.screenOff");
                 screenOff.getStyleClass().add("screen-off-btn");
                 screenOff.setOnAction(e -> actions.onToggleScreenOff().run());
                 kids.add(screenOff);
             }
-            Button power = iconButton(ToolIcons.svg(ToolIcons.POWER, ICON), "电源");
+            Button power = iconButton(ToolIcons.svg(ToolIcons.POWER, ICON), "st.power");
             power.setOnAction(e -> actions.onPower().run());
             kids.add(power);
-            Button volUp = iconButton(ToolIcons.svg(ToolIcons.VOL_UP, ICON), "音量加");
+            Button volUp = iconButton(ToolIcons.svg(ToolIcons.VOL_UP, ICON), "st.volUp");
             volUp.setOnAction(e -> actions.onVolumeUp().run());
             kids.add(volUp);
-            Button volDown = iconButton(ToolIcons.svg(ToolIcons.VOL_DOWN, ICON), "音量减");
+            Button volDown = iconButton(ToolIcons.svg(ToolIcons.VOL_DOWN, ICON), "st.volDown");
             volDown.setOnAction(e -> actions.onVolumeDown().run());
             kids.add(volDown);
         }
         if (caps.text()) {
-            Button paste = iconButton(ToolIcons.svg(ToolIcons.PASTE, ICON), "粘贴到输入框");
+            Button paste = iconButton(ToolIcons.svg(ToolIcons.PASTE, ICON), "st.paste");
             paste.setOnAction(e -> actions.onPaste().run());
             kids.add(paste);
         }
         if (caps.keys()) {
             kids.add(hSep());
-            Button back = iconButton(ToolIcons.navBack(ICON), "返回");
+            Button back = iconButton(ToolIcons.navBack(ICON), "st.back");
             back.setOnAction(e -> actions.onBack().run());
             kids.add(back);
-            Button home = iconButton(ToolIcons.navHome(ICON), "主页");
+            Button home = iconButton(ToolIcons.navHome(ICON), "st.home");
             home.setOnAction(e -> actions.onHome().run());
             kids.add(home);
             // 最近任务仅在有真实通道的平台渲染（iOS 27 HID 底缘手势区过滤——无通道不出现）
             if (caps.recentTasks()) {
-                Button recent = iconButton(ToolIcons.navRecent(ICON), "最近任务");
+                Button recent = iconButton(ToolIcons.navRecent(ICON), "st.recent");
                 recent.setOnAction(e -> actions.onRecent().run());
                 kids.add(recent);
             }
         }
         getChildren().setAll(kids);
         refreshToggles();
+        langListener = lang -> langHooks.forEach(Runnable::run);
+        I18n.addListener(langListener);
+    }
+
+    /** 窗口销毁时注销语言监听（MirrorWindow.closeSession 调用），防监听器泄漏。 */
+    public void dispose() {
+        I18n.removeListener(langListener);
+        langHooks.clear();
     }
 
     /** 菜单项列表（与下拉菜单、场景加速器共用同一定义）；按设备能力过滤 + 每次打开重建勾选态。 */
     public List<MenuEntry> menuEntries() {
         boolean top = actions.topState().getAsBoolean();
         List<MenuEntry> entries = new ArrayList<>();
-        entries.add(new MenuEntry("窗口置顶", ToolIcons.svg(ToolIcons.PIN, MENU_ICON),
+        // 菜单每次打开重建（惰性），文案恒为当前语言
+        entries.add(new MenuEntry(t("st.top"), ToolIcons.svg(ToolIcons.PIN, MENU_ICON),
                 sc(KeyCode.T), null, actions.onToggleTop(), top));
         if (caps.video()) {
-            entries.add(new MenuEntry("截图", ToolIcons.svg(ToolIcons.CAMERA, MENU_ICON, true),
+            entries.add(new MenuEntry(t("st.shot"), ToolIcons.svg(ToolIcons.CAMERA, MENU_ICON, true),
                     sc(KeyCode.S, KeyCombination.SHIFT_DOWN), null, actions.onScreenshot(), false));
         }
         if (caps.keys() && caps.rotation()) {
-            entries.add(new MenuEntry("旋转", ToolIcons.svg(ToolIcons.ROTATE, MENU_ICON),
+            entries.add(new MenuEntry(t("st.rotate"), ToolIcons.svg(ToolIcons.ROTATE, MENU_ICON),
                     sc(KeyCode.R), null, actions.onRotate(), false));
         }
         if (caps.displayPower()) {
-            entries.add(new MenuEntry("熄屏投屏", ToolIcons.svg(ToolIcons.DARK_MODE, MENU_ICON),
+            entries.add(new MenuEntry(t("st.screenOff"), ToolIcons.svg(ToolIcons.DARK_MODE, MENU_ICON),
                     null, null, actions.onToggleScreenOff(), actions.screenOffState().getAsBoolean()));
         }
         if (caps.keys()) {
-            entries.add(new MenuEntry("音量加", ToolIcons.svg(ToolIcons.VOL_UP, MENU_ICON),
+            entries.add(new MenuEntry(t("st.volUp"), ToolIcons.svg(ToolIcons.VOL_UP, MENU_ICON),
                     sc(KeyCode.EQUALS, KeyCombination.SHIFT_DOWN), null, actions.onVolumeUp(), false));
-            entries.add(new MenuEntry("音量减", ToolIcons.svg(ToolIcons.VOL_DOWN, MENU_ICON),
+            entries.add(new MenuEntry(t("st.volDown"), ToolIcons.svg(ToolIcons.VOL_DOWN, MENU_ICON),
                     sc(KeyCode.MINUS), null, actions.onVolumeDown(), false));
-            entries.add(new MenuEntry("返回", ToolIcons.navBack(MENU_ICON),
+            entries.add(new MenuEntry(t("st.back"), ToolIcons.navBack(MENU_ICON),
                     sc(KeyCode.BACK_SPACE), null, actions.onBack(), false));
-            entries.add(new MenuEntry("主页", ToolIcons.navHome(MENU_ICON),
+            entries.add(new MenuEntry(t("st.home"), ToolIcons.navHome(MENU_ICON),
                     sc(KeyCode.H, KeyCombination.SHIFT_DOWN), null, actions.onHome(), false));
             if (caps.recentTasks()) {
-                entries.add(new MenuEntry("最近任务", ToolIcons.navRecent(MENU_ICON),
+                entries.add(new MenuEntry(t("st.recent"), ToolIcons.navRecent(MENU_ICON),
                         sc(KeyCode.O, KeyCombination.SHIFT_DOWN), null, actions.onRecent(), false));
             }
-            entries.add(new MenuEntry("电源", ToolIcons.svg(ToolIcons.POWER, MENU_ICON),
+            entries.add(new MenuEntry(t("st.power"), ToolIcons.svg(ToolIcons.POWER, MENU_ICON),
                     null, null, actions.onPower(), false));
         }
         if (caps.text()) {
-            entries.add(new MenuEntry("粘贴到输入框", ToolIcons.svg(ToolIcons.PASTE, MENU_ICON),
+            entries.add(new MenuEntry(t("st.paste"), ToolIcons.svg(ToolIcons.PASTE, MENU_ICON),
                     sc(KeyCode.V), null, actions.onPaste(), false));
-            entries.add(new MenuEntry("输入文本…", ToolIcons.svg(ToolIcons.KEYBOARD, MENU_ICON),
+            entries.add(new MenuEntry(t("st.textInput"), ToolIcons.svg(ToolIcons.KEYBOARD, MENU_ICON),
                     sc(KeyCode.I), null, actions.onTextInput(), false));
         }
-        entries.add(new MenuEntry("关于 uniscrcpy", ToolIcons.svg(ToolIcons.INFO, MENU_ICON),
+        entries.add(new MenuEntry(t("st.about"), ToolIcons.svg(ToolIcons.INFO, MENU_ICON),
                 null, null, actions.onAbout(), false));
         // 快捷键展示文本由 KeyCombination 生成，保持与注册一致
         return entries.stream()
@@ -265,11 +280,14 @@ public final class SideToolbar extends VBox {
         return cell;
     }
 
-    private static Button iconButton(Group icon, String tooltip) {
+    /** iconButton 的 tooltip 参数现为 i18n 资源键；钩子按实例收集，切语言即时重刷。 */
+    private Button iconButton(Group icon, String tipKey) {
         Button b = new Button();
         b.setGraphic(icon);
         b.getStyleClass().add("tool-btn");
-        b.setTooltip(new javafx.scene.control.Tooltip(tooltip));
+        javafx.scene.control.Tooltip tp = new javafx.scene.control.Tooltip(t(tipKey));
+        b.setTooltip(tp);
+        langHooks.add(() -> tp.setText(t(tipKey)));
         b.setMinSize(36, 36);
         b.setPrefSize(36, 36);
         return b;

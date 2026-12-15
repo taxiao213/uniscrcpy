@@ -22,6 +22,7 @@ import com.uniscrcpy.ui.ControlCenterView;
 import com.uniscrcpy.ui.MirrorWindow;
 import com.uniscrcpy.ui.UiLog;
 import com.uniscrcpy.util.AppConfig;
+import com.uniscrcpy.util.I18n;
 import javafx.animation.PauseTransition;
 import javafx.application.Application;
 import javafx.scene.Scene;
@@ -36,6 +37,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import static com.uniscrcpy.util.I18n.t;
 
 /**
  * uniscrcpy 入口：控制中心（设备 Hub）+ 投屏窗口 ×N。
@@ -99,10 +102,13 @@ public class App extends Application {
                 log.error("uncaught exception on FX application thread", e));
         config = AppConfig.load();
         applyCliToConfig();
+        // 界面语言在视图构建前就位（首启默认中文；此后以用户在控制中心右上角的选择为准）
+        I18n.setLang(config.language());
 
         hdc = new com.uniscrcpy.adapter.harmony.HdcClient();
+        // 接收端名称固定 uniscrcpy（中英文一致，2026-12-16 用户定稿——iPhone 投屏列表里的设备名不做双语）
         iosAirPlay = new IosAirPlayManager(IosAirPlayManager.DEFAULT_PORT,
-                "uniscrcpy 接收端", com.uniscrcpy.adapter.ios.crypto.IosKeys.loadDefault());
+                "uniscrcpy", com.uniscrcpy.adapter.ios.crypto.IosKeys.loadDefault());
         registry = new AdapterRegistry()
                 .register(new HarmonyDeviceAdapter())
                 .register(new AndroidDeviceAdapter())
@@ -122,8 +128,9 @@ public class App extends Application {
         boolean hdcOk = toolAvailable(() -> HdcLocator.locate());
         boolean serverOk = ScrcpyServerLocator.locate().isPresent();
         controlCenter.setToolStatus(adbOk, hdcOk, serverOk);
-        UiLog.info("uniscrcpy 控制中心启动：adb=" + (adbOk ? "可用" : "未找到")
-                + " hdc=内置 server=" + (serverOk ? "就绪" : "未放置（见引导）"));
+        UiLog.info(t("log.app.start",
+                t(adbOk ? "log.app.adbOk" : "log.app.adbMissing"),
+                t(serverOk ? "log.app.serverOk" : "log.app.serverMissing")));
 
         // 双平台设备发现：鸿蒙 2s 轮询 + Android 2s 轮询，合并下发
         harmonyMonitor = new DeviceMonitor(hdc, list -> onPlatformDevices(Platform.HARMONY, list));
@@ -134,7 +141,7 @@ public class App extends Application {
                     list -> onPlatformDevices(Platform.ANDROID, list));
             androidMonitor.start();
         } catch (IllegalStateException e) {
-            UiLog.warn("Android 平台不可用（未找到 adb）：" + e.getMessage());
+            UiLog.warn(t("log.app.androidUnavailable", e.getMessage()));
         }
 
         // iOS（Route B：AirPlay 只读接收端）——常驻监听，iPhone 控制中心发起连接
@@ -142,16 +149,17 @@ public class App extends Application {
             iosMonitor = new IosDeviceEnumerator(iosAirPlay,
                     list -> onPlatformDevices(Platform.IOS, list));
             iosMonitor.start();
-            UiLog.info("iOS AirPlay 接收端已启动（端口 " + IosAirPlayManager.DEFAULT_PORT + "，等待 iPhone 屏幕镜像连接）");
+            UiLog.info(t("log.app.airPlayStarted", IosAirPlayManager.DEFAULT_PORT));
         } catch (Exception e) {
-            UiLog.warn("iOS AirPlay 接收端启动失败：" + e.getMessage());
+            UiLog.warn(t("log.app.airPlayFailed", e.getMessage()));
         }
 
         Scene scene = new Scene(controlCenter.getRoot(), 1180, 780);
         scene.getStylesheets().add(getClass().getResource("/css/unified-theme.css").toExternalForm());
         stage.getIcons().add(new javafx.scene.image.Image(
                 getClass().getResourceAsStream("/icon.png")));
-        stage.setTitle("uniscrcpy 控制中心");
+        stage.setTitle(t("app.titleCc"));
+        I18n.addListener(lang -> stage.setTitle(t("app.titleCc")));
         stage.setMinWidth(900);
         stage.setMinHeight(600);
         stage.setScene(scene);
@@ -170,7 +178,7 @@ public class App extends Application {
         pt.setOnFinished(e -> snapshotControlCenter());
         pt.play();
 
-        UiLog.info("双平台设备发现已启动：鸿蒙轮询 + Android 轮询（每 2s）");
+        UiLog.info(t("log.app.discoveryOn"));
     }
 
     private void snapshotControlCenter() {
@@ -261,7 +269,7 @@ public class App extends Application {
         if (androidMonitor != null) {
             androidMonitor.stop();
         }
-        UiLog.info("已停止双平台设备发现");
+        UiLog.info(t("log.app.discoveryOff"));
     }
 
     /**
@@ -271,7 +279,8 @@ public class App extends Application {
     private String connectWireless(String addr, Platform platform) {
         String result;
         if (platform == Platform.ANDROID) {
-            result = androidMonitor != null ? androidMonitor.connectWireless(addr) : "adb 未就绪";
+            result = androidMonitor != null ? androidMonitor.connectWireless(addr)
+                    : t("log.app.adbNotReady");
             if (result == null) {
                 androidMonitor.refreshNow();
             }
@@ -290,15 +299,12 @@ public class App extends Application {
                 // 而 hdc list targets 不列未就绪设备——「提示成功但设备不出现」的真相。
                 // 文案不承诺成功，给就绪路径（真机实测 2026-12-08；就绪后设备自动出现，
                 // 断开即消失——枚举/展示沿用 hdc 原生可见性，不做离线态特判）
-                UiLog.info("已发起无线连接[" + platform.displayName() + "]: " + addr
-                        + "——设备就绪后自动出现在列表：请保持手机亮屏，并在手机上"
-                        + "确认无线调试配对弹窗；长时间未出现请重新输入地址连接"
-                        + "（手机重启后端口会变）");
+                UiLog.info(t("log.app.wirelessInitiated", platform.displayName(), addr));
             } else {
-                UiLog.info("无线连接成功[" + platform.displayName() + "]: " + addr);
+                UiLog.info(t("log.app.wirelessOk", platform.displayName(), addr));
             }
         } else {
-            UiLog.warn("无线连接失败[" + platform.displayName() + "]: " + addr + " - " + result);
+            UiLog.warn(t("log.app.wirelessFail", platform.displayName(), addr, result));
         }
         return result;
     }
@@ -312,7 +318,8 @@ public class App extends Application {
         closeSessionsOf(addr);
         String result;
         if (platform == Platform.ANDROID) {
-            result = androidMonitor != null ? androidMonitor.disconnectWireless(addr) : "adb 未就绪";
+            result = androidMonitor != null ? androidMonitor.disconnectWireless(addr)
+                    : t("log.app.adbNotReady");
             if (result == null) {
                 androidMonitor.refreshNow();
             }
@@ -323,8 +330,9 @@ public class App extends Application {
                 harmonyMonitor.refreshNow();
             }
         }
-        UiLog.info(result == null ? "无线断开[" + platform.displayName() + "]: " + addr
-                : "无线断开失败[" + platform.displayName() + "]: " + addr);
+        UiLog.info(result == null
+                ? t("log.app.wirelessDisc", platform.displayName(), addr)
+                : t("log.app.wirelessDiscFail", platform.displayName(), addr));
         return result;
     }
 
@@ -359,13 +367,13 @@ public class App extends Application {
         window.setOnNoVideoOutput(() -> controlCenter.markNoVideoDevice(serial));
         window.setOnVideoVerified(() -> controlCenter.markVideoOkDevice(serial));
         window.open(device, controlCenter.videoConfig(), !noControl, sessions, adapter, slot);
-        UiLog.info("发起投屏[" + platform.displayName() + "]: " + serial
-                + (slot.isEmpty() ? "" : "（槽位 " + slot + "）"));
+        UiLog.info(slot.isEmpty()
+                ? t("log.app.mirrorStart", platform.displayName(), serial)
+                : t("log.app.mirrorStartSlot", platform.displayName(), serial, slot));
         if (platform == Platform.IOS) {
             // iOS 平台限制：自动锁定设置不对外部工具开放（无 API，fork daemon 亦无
             // sleep 类 op）——息屏会暂停 screen_stream，只能引导用户手动设置
-            UiLog.info("iOS 提示：手机若自动息屏，投屏会暂停。可在 iPhone 上设置→"
-                    + "显示与亮度→自动锁定→改为「永不」，长时间投屏更稳");
+            UiLog.info(t("log.app.iosHint"));
         }
     }
 
@@ -402,31 +410,31 @@ public class App extends Application {
                 .distinct()
                 .toList();
         serials.forEach(this::closeSessionsOf);
-        UiLog.info("全部断开：已请求停止 " + serials.size() + " 台设备的投屏会话");
+        UiLog.info(t("log.app.stopAll", serials.size()));
     }
 
     /** USB 转无线引导（卡片 ⋯ 菜单）：取 Wi-Fi IP → tcpip 5555 → adb connect。 */
     private void usbToWireless(DeviceInfo d) {
         if (androidAdb == null) {
-            UiLog.warn("USB 转无线[" + d.serial() + "]: adb 未就绪");
+            UiLog.warn(t("log.app.u2wAdbNotReady", d.serial()));
             return;
         }
         String ip = androidAdb.wifiIp(d.serial());
         if (ip == null) {
-            UiLog.warn("USB 转无线[" + d.serial() + "]: 未取到 Wi-Fi IP（ip route 无 wlan0 src）");
+            UiLog.warn(t("log.app.u2wNoIp", d.serial()));
             return;
         }
         var tcpip = androidAdb.tcpip(d.serial());
         if (!tcpip.ok()) {
-            UiLog.warn("USB 转无线[" + d.serial() + "]: tcpip 5555 失败：" + tcpip.message());
+            UiLog.warn(t("log.app.u2wTcpipFail", d.serial(), tcpip.message()));
             return;
         }
         String msg = androidMonitor != null
-                ? androidMonitor.connectWireless(ip + ":5555") : "adb 监视器未就绪";
+                ? androidMonitor.connectWireless(ip + ":5555") : t("log.app.adbMonitorNotReady");
         if (msg == null) {
-            UiLog.info("USB 转无线[" + d.serial() + "]: 已无线连接 " + ip + ":5555（可拔线）");
+            UiLog.info(t("log.app.u2wOk", d.serial(), ip));
         } else {
-            UiLog.warn("USB 转无线[" + d.serial() + "]: connect " + ip + ":5555 失败：" + msg);
+            UiLog.warn(t("log.app.u2wConnectFail", d.serial(), ip, msg));
         }
     }
 
@@ -437,27 +445,27 @@ public class App extends Application {
                 e.getValue().closeSession();
             }
         }
-        UiLog.info("已请求结束设备会话: " + serial);
+        UiLog.info(t("log.app.endSession", serial));
     }
 
     /** 聚焦该设备的投屏窗口。 */
     /** 推送文件到设备 /sdcard/Download/（控制中心 ⋯ 菜单 → 推送文件）。 */
     private void pushFileToDevice(DeviceInfo device) {
         javafx.stage.FileChooser fc = new javafx.stage.FileChooser();
-        fc.setTitle("选择要推送的文件");
+        fc.setTitle(t("app.fcPush"));
         java.io.File file = fc.showOpenDialog(null);
         if (file == null) {
             return;
         }
         String sn = device.serial();
-        UiLog.info("推送文件[" + sn + "]: " + file.getName() + " → /sdcard/Download/");
+        UiLog.info(t("log.app.pushStart", sn, file.getName()));
         new Thread(() -> {
             String err = androidAdb.pushFile(sn, file.toPath(), "/sdcard/Download/");
             javafx.application.Platform.runLater(() -> {
                 if (err == null) {
-                    UiLog.info("推送完成[" + sn + "]: /sdcard/Download/" + file.getName());
+                    UiLog.info(t("log.app.pushDone", sn, file.getName()));
                 } else {
-                    UiLog.warn("推送失败[" + sn + "]: " + err);
+                    UiLog.warn(t("log.app.pushFail", sn, err));
                 }
             });
         }, "push-file").start();
@@ -466,22 +474,22 @@ public class App extends Application {
     /** 安装 APK 到设备（控制中心 ⋯ 菜单 → 安装 APK）。 */
     private void installApkOnDevice(DeviceInfo device) {
         javafx.stage.FileChooser fc = new javafx.stage.FileChooser();
-        fc.setTitle("选择要安装的 APK");
+        fc.setTitle(t("app.fcApk"));
         fc.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter(
-                "Android 安装包", "*.apk"));
+                t("app.fcApkFilter"), "*.apk"));
         java.io.File file = fc.showOpenDialog(null);
         if (file == null) {
             return;
         }
         String sn = device.serial();
-        UiLog.info("安装 APK[" + sn + "]: " + file.getName() + "（安装过程可能需要一两分钟）");
+        UiLog.info(t("log.app.apkStart", sn, file.getName()));
         new Thread(() -> {
             String err = androidAdb.installApk(sn, file.toPath());
             javafx.application.Platform.runLater(() -> {
                 if (err == null) {
-                    UiLog.info("安装成功[" + sn + "]: " + file.getName());
+                    UiLog.info(t("log.app.apkOk", sn, file.getName()));
                 } else {
-                    UiLog.warn("安装失败[" + sn + "]: " + err);
+                    UiLog.warn(t("log.app.apkFail", sn, err));
                 }
             });
         }, "install-apk").start();

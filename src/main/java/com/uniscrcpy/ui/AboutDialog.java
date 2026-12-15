@@ -3,6 +3,8 @@ package com.uniscrcpy.ui;
 import javafx.scene.control.Alert;
 import javafx.stage.Window;
 
+import static com.uniscrcpy.util.I18n.t;
+
 /**
  * 关于弹窗共享构件（控制中心状态栏 + 投屏窗菜单同源，2026-12-05）。
  *
@@ -28,17 +30,18 @@ public final class AboutDialog {
     }
 
     static String body(String deviceText) {
-        // 2026-12-05 用户定稿：保持原有文案，只删除"视频源"一行，不自增内容
-        String deviceLine = deviceText == null ? "" : "\n设备: " + deviceText;
-        return "安卓 · iOS · 鸿蒙 NEXT 三端统一投屏远控工具" + deviceLine
-                + "\n\n作者: 微信公众号「他晓」"
-                + "\nGitHub: https://github.com/taxiao213"
-                + "\n邮箱: yin13753884368@163.com";
+        // 2026-12-05 用户定稿（中文）：保持原有文案，只删除"视频源"一行，不自增内容；
+        // 2026-12-16 双语：文案迁入 i18n 资源键，中文版逐字保持定稿原文
+        String deviceLine = deviceText == null ? "" : "\n" + t("ab.device", deviceText);
+        return t("ab.tagline") + deviceLine
+                + "\n\n" + t("ab.author")
+                + "\n" + t("ab.github")
+                + "\n" + t("ab.email");
     }
 
     private static void show(Window owner, String content) {
         Alert alert = new Alert(Alert.AlertType.INFORMATION);
-        alert.setTitle("关于 uniscrcpy");
+        alert.setTitle(t("st.about"));
         alert.setHeaderText("uniscrcpy v" + com.uniscrcpy.App.VERSION);
         alert.setContentText(content);
         alert.initOwner(owner);
