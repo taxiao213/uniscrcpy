@@ -90,12 +90,25 @@ public final class ProcessRunner {
     }
 
     public static Result run(List<String> command, long timeout, TimeUnit unit) {
+        return run(command, timeout, unit, null);
+    }
+
+    /**
+     * 带工作目录的执行。用于 {@code hdc file recv} 这类本地相对路径需要以指定目录为 cwd 的场景
+     * （hdc 会把相对本地路径解析到子进程当前目录）。其余语义与
+     * {@link #run(List, long, TimeUnit)} 完全一致。
+     */
+    public static Result run(List<String> command, long timeout, TimeUnit unit, java.io.File workDir) {
         long start = System.currentTimeMillis();
         String cmdLine = String.join(" ", command);
-        log.debug("exec: {}", cmdLine);
+        log.debug("exec{}: {}", workDir == null ? "" : "(cwd=" + workDir + ")", cmdLine);
         Process process = null;
         try {
-            process = new ProcessBuilder(command).start();
+            ProcessBuilder pb = new ProcessBuilder(command);
+            if (workDir != null) {
+                pb.directory(workDir);
+            }
+            process = pb.start();
             Process p = process;
             Future<String> outFuture = GOBBLERS.submit(() -> readAll(p.getInputStream()));
             Future<String> errFuture = GOBBLERS.submit(() -> readAll(p.getErrorStream()));

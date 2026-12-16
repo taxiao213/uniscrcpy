@@ -22,6 +22,9 @@ hn_build/
 *.pid
 .workbuddy/
 
+# 本地验收工具（不入库）
+/.acceptance/
+
 # 本地参考资料（不入库）
 /功能需求.txt
 /pairing.c
@@ -31,3 +34,4 @@ hn_build/
 # 仅 RELEASE_NOTES_v<tag>.md 白名单入库（CI release 正文来源，命名规则固定）
 /docs/*
 !/docs/RELEASE_NOTES_*.md
+!/docs/HARMONYOS_PC_DEVICE.md

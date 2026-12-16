@@ -59,6 +59,23 @@ public record DeviceCaps(
         );
     }
 
+    /**
+     * 鸿蒙 PC（2in1，HarmonyOS 7.0+，截图降级通道）。
+     * 视频为截图轮询（≈1~2fps）；触摸为点击/滑动；按键仅 Home/Back/Power + uinput 基础键；
+     * 文本走 uitest inputText；无音频/录屏/剪贴板/旋转/最近任务。
+     */
+    public static DeviceCaps harmonyPc() {
+        return new DeviceCaps(
+                true, false,
+                true,  TouchLevel.SIMPLIFIED,
+                true,  KeysLevel.PARTIAL,
+                true,  TextLevel.FULL,
+                false, false,
+                false, false, false, false, false,
+                false, false
+        );
+    }
+
     /** Android scrcpy：全能力；音频按 SDK 门控（Android 11+ 有 AudioPlaybackCapture）。 */
     public static DeviceCaps android() { return android(Integer.MAX_VALUE); }
 
