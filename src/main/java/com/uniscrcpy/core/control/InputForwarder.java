@@ -201,9 +201,28 @@ public final class InputForwarder {
         // ~0ms/条天然跟手；鸿蒙/iOS 手势模拟同步阻塞 0.3-1.6s，逐格排队会堆积——
         // 「滚轮停了还在滚」「滚速不跟随」「每格都慢」（Pura X 实测）。快速连滚时
         // 累加 tick，执行器空闲才 flush 一次合并值；flush 期间新到的 tick 归入下一轮。
-        pendingWheelTicks.addAndGet(delta > 0 ? 1 : -1);
+        // 事件→格数折算交给通道（默认 1 事件 = 1 格；鸿蒙按「滚轮节」归一化，0 = 不计格）。
+        int units = controller.wheelEventTicks(delta);
+        if (units <= 0) {
+            return;
+        }
+        addWheelDelta(delta > 0 ? units : -units);
         if (wheelFlushInFlight.compareAndSet(false, true)) {
             submit(p, this::flushWheel);
+        }
+    }
+
+    /** 滚轮 tick 入队：反向立即丢弃旧方向待发 tick（减小反转延迟）。 */
+    private void addWheelDelta(int d) {
+        if (d == 0) {
+            return;
+        }
+        while (true) {
+            int cur = pendingWheelTicks.get();
+            int next = (cur != 0 && (cur > 0) != (d > 0)) ? d : cur + d;
+            if (pendingWheelTicks.compareAndSet(cur, next)) {
+                return;
+            }
         }
     }
 
@@ -225,10 +244,22 @@ public final class InputForwarder {
             int ticks = pendingWheelTicks.getAndSet(0);
             if (ticks != 0) {
                 int merged = Math.max(-MAX_WHEEL_MERGE, Math.min(MAX_WHEEL_MERGE, ticks));
+                int residue = ticks - merged;
+                if (residue != 0) {
+                    // 超出单次合并上限的 tick 放回队列由下一轮承接（此前直接丢弃 → 快滚少滚）
+                    while (true) {
+                        int cur = pendingWheelTicks.get();
+                        int next = (cur != 0 && (cur > 0) != (residue > 0)) ? residue : cur + residue;
+                        if (pendingWheelTicks.compareAndSet(cur, next)) {
+                            break;
+                        }
+                    }
+                }
                 controller.mouseWheel(lastWheelX, lastWheelY, merged);
             }
         } catch (RuntimeException ex) {
             log.warn("wheel flush failed: {}", ex.toString());
+            pendingWheelTicks.set(0); // 防止持续失败时尾部反复调度空转
         } finally {
             wheelFlushInFlight.set(false);
         }

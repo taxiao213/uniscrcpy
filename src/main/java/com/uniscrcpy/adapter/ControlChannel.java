@@ -56,6 +56,16 @@ public interface ControlChannel {
         }
     }
 
+    /**
+     * 一个原始滚轮事件（ScrollEvent）折算的格数 |ticks|（方向由调用方按 deltaY 符号处理）。
+     * 默认 1：每个事件 1 格——Android scrcpy 逐格即时转发（~0ms/条）的既有语义，保持不变。
+     * 手势模拟平台（鸿蒙）可 override 做「滚轮节」归一化并返回 0（该事件并入当前节、不单独计格），
+     * 调用方对 0 不入队、不调 {@link #mouseWheel}。
+     */
+    default int wheelEventTicks(double deltaY) {
+        return 1;
+    }
+
     // ---- 语义按键 ----
     void keyHome();
 
