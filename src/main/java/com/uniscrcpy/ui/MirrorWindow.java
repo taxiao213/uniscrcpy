@@ -784,7 +784,9 @@ public final class MirrorWindow {
         area.setPromptText(t("mw.textPrompt"));
         area.setWrapText(true);
         area.setPrefRowCount(4);
-        area.setStyle("-fx-text-fill: #000000; -fx-font-size: 13px; -fx-font-family: \"PingFang SC\";");
+        // 苹方必须用具体字重家族（同 unified-theme.css .root 注释：裸 "PingFang SC"
+        // 走 JavaFX 合成路径在 macOS 26 触发字形图集乱码）
+        area.setStyle("-fx-text-fill: #000000; -fx-font-size: 13px; -fx-font-family: \"PingFang SC Semibold\";");
 
         var hint = new Label(t("mw.textHint"));
         hint.setTextFill(Color.web("#515154"));

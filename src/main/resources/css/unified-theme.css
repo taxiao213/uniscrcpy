@@ -30,7 +30,11 @@
 
     -fx-background-color: -bg;
     -fx-font-size: 12px;
-    -fx-font-family: "PingFang SC";
+    /* 苹方必须指定具体字重家族（Semibold），不得裸用基础家族 "PingFang SC"：
+       JavaFX 对基础家族做 weight 合成/字体回退时，macOS 26 上触发字形图集错位
+       → 中文乱成 Latin 重音字母（2026-12-22 实测：root 换 Semibold 后乱码完全消失）。
+       与下方「加粗用 Semibold 家族禁 bold」同源——一律走真实字面，禁任何合成路径 */
+    -fx-font-family: "PingFang SC Semibold";
     -fx-text-fill: -txt;
     /* 去掉 Modena 的默认焦点描边（避免点击后出现直角高亮框） */
     -fx-focus-color: transparent;
