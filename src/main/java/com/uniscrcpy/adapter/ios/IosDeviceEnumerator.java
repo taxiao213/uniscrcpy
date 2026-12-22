@@ -41,8 +41,15 @@ public final class IosDeviceEnumerator implements DeviceEnumerator {
     private static final Pattern ANSI_STRIP = Pattern.compile("\u001B\\[[0-9;?]*[a-zA-Z]");
     /** 表格式手机行（行首，ANSI strip 后）：手机      UDID 型号 iOS 版本 */
     private static final Pattern TABLE_PHONE_ROW = Pattern.compile("^\\s*手机\\s+[0-9A-F]{8}");
-    /** iPhone UDID：Apple DeviceIdentifier 格式（8-16，只有 1 个连字符；也兼容标准 UUID 4 连字符格式）。 */
-    private static final Pattern UDID_PATTERN = Pattern.compile("[0-9A-F]{8}-[0-9A-F]{16,24}");
+    /**
+     * iPhone UDID 两种形态：ECID 格式（8 连字符 16-24，如 00008030-0009711E3EF8802E）
+     * 与无连字符长 hex 标识（iPhone10,1 iOS 16.7.16 实测 2026-12-22：40-hex
+     * ced5660bffd5fd58b4d3c3dbbd4b9a7437a99af9，daemon「另外接着」提示行携带；
+     * 24-40 范围覆盖 24-hex ECID 连写与 32/40-hex CoreDevice 标识）。
+     * 大小写均收（(?i) 全程生效；连字符分支在前优先命中 ECID 形态）。
+     */
+    private static final Pattern UDID_PATTERN = Pattern.compile(
+            "(?i)[0-9A-F]{8}-[0-9A-F]{16,24}|[0-9A-F]{24,40}");
     /** 手机行里型号 + iOS 版本：iPhone12,1 iOS 27.2.1 */
     /**
      * 型号+版本提取。**必须严格标识符形态 iPhone\\d+,\\d+**——daemon 真实设备行带用户

@@ -66,6 +66,27 @@ class IosDeviceEnumeratorTest {
         assertEquals("00008150-000D259C1E7B401C", devices.get(1).serial());
     }
 
+    @Test
+    @DisplayName("iOS 16 旧机 CoreDevice 32-hex UDID（无连字符）行可解析——2026-12-22 实测")
+    void coreDeviceHexUdidParsed() {
+        // 2026-12-22 真机实测 daemon status/list_devices 原文（逐字）：
+        // 默认实例选定另一台未插设备，实际在 USB 上的是 iPhone10,1 iOS 16.7.16，
+        // UDID 为 32-hex 无连字符（CoreDevice UUID），旧 UDID_PATTERN 不命中 → 列表为空
+        String text = """
+                状态      手机未连接
+                另外接着  secneo的iPhone(iPhone10,1 iOS 16.7.16,ced5660bffd5fd58b4d3c3dbbd4b9a7437a99af9)（iphone-control select 切换）
+                选设备    选定了 00008150-000D259C1E7B401C（有命名实例时，默认实例只控制选定的这台）""";
+        List<DeviceInfo> devices = enumerator.parseDeviceLines(text, "");
+        assertEquals(1, devices.size(), String.valueOf(devices));
+        DeviceInfo d = devices.get(0);
+        assertEquals("ced5660bffd5fd58b4d3c3dbbd4b9a7437a99af9", d.serial());
+        // 营销名 miss 时回退工程标识符，两种形态都以 (USB) 收尾
+        assertTrue(d.model().endsWith(" (USB)"), d.model());
+        assertTrue(d.osVersion().contains("16.7.16"), d.osVersion());
+        // 「选设备 选定了 00008150-...」提示行不得产设备（幽灵防护：无型号段）
+        assertEquals(1, devices.size());
+    }
+
     // ---- IosModelNames 营销名映射（表与 fork models.rs 逐条对照 168/168 一致） ----
 
     @Test
