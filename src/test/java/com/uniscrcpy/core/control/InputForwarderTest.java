@@ -1,5 +1,6 @@
 package com.uniscrcpy.core.control;
 
+import com.uniscrcpy.adapter.ControlChannel;
 import com.uniscrcpy.adapter.harmony.DeviceController;
 
 import com.uniscrcpy.adapter.harmony.HdcClient;
@@ -19,6 +20,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -161,13 +164,49 @@ class InputForwarderTest {
                 false, false, false, false, false, false,
                 0, 10, 0, 10, ScrollEvent.HorizontalTextScrollUnits.NONE, 1,
                 ScrollEvent.VerticalTextScrollUnits.NONE, 1, 0, null);
-        // 快速连滚两格（FX 线程连续到达，执行器未及 flush）→ 合并成一条 mouseWheel(2)
+        // 两个滚轮事件下发到鸿蒙侧，由内核拖动手势承接（不使用阻塞的 uitest drag）。
+        // 是否合并为一条取决于事件到达时上一次 flush 是否已完成，此处不作数量断言；
+        // 合并与余量承接由 DeviceControllerTest 覆盖。
         onFx(up, pane);
         onFx(up, pane);
         drainControlExecutor();
-        // 【鸿蒙滚轮暂缓 2026-12-07】合并器工作但下游 no-op：不得出现设备命令
-        // （iOS 路径的合并-节奏行为由真机验收，不在此桩断言）
-        assertThat(StubJar.log()).doesNotContain("uitest uiInput drag");
+        ctl.drainWheelForTest();
+        assertThat(StubJar.log())
+                .contains("shell:uinput -T -m ")
+                .doesNotContain("uitest uiInput drag");
+    }
+
+    @Test
+    @DisplayName("scroll 事件→格数由通道折算：返回 0 的事件不入队不下发，返回 N 按 N 格下发")
+    void scroll_eventTicksDelegatedToChannel() throws Exception {
+        List<Integer> wheelCalls = new ArrayList<>();
+        List<Integer> units = new ArrayList<>(List.of(0, 0, 2, 0, 3));
+        ControlChannel counting = (ControlChannel) java.lang.reflect.Proxy.newProxyInstance(
+                ControlChannel.class.getClassLoader(), new Class<?>[]{ControlChannel.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("wheelEventTicks")) {
+                        return units.isEmpty() ? 1 : units.remove(0);
+                    }
+                    if (method.getName().equals("mouseWheel")) {
+                        wheelCalls.add((Integer) args[2]);
+                    }
+                    return null;
+                });
+        Pane pane = new Pane();
+        new InputForwarder(counting, new CoordinateMapper(1272, 2860),
+                () -> 1272, () -> 2860, controlExecutor).attach(pane);
+        ScrollEvent up = new ScrollEvent(ScrollEvent.SCROLL, 10, 20, 10, 20,
+                false, false, false, false, false, false,
+                0, 10, 0, 10, ScrollEvent.HorizontalTextScrollUnits.NONE, 1,
+                ScrollEvent.VerticalTextScrollUnits.NONE, 1, 0, null);
+        for (int i = 0; i < 5; i++) {
+            onFx(up, pane);
+        }
+        drainControlExecutor();
+        // 事件 1、2、4 返回 0：不入队、不触发下发；事件 3（2 格）与事件 5（3 格）合计 5 格全部下发
+        assertThat(wheelCalls).isNotEmpty().doesNotContain(0);
+        assertThat(wheelCalls.stream().mapToInt(Integer::intValue).sum()).isEqualTo(5);
+
     }
 
     // ---- 折叠屏：基准自愈（2026-12-07） ----

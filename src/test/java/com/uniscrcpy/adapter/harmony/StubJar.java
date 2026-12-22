@@ -53,7 +53,7 @@ public final class StubJar {
                 public void startCaptureScreen(ScreenCapCallback cb) { log("start"); cb.onReady(); }
                 public void stopCaptureScreen() { log("stop"); }
                 public void requestIDRFrame() { log("idr"); }
-                public String executeShellCommand(String cmd, int timeoutSec) { log("shell:" + cmd); return "stub-out"; }
+                public String executeShellCommand(String cmd, int timeoutSec) { log("shell:" + cmd); String o = System.getProperty("stub.shellOut"); return o == null ? "stub-out" : o; }
                 public void onTouchDown(int x, int y) { log("touchDown:" + x + "," + y); }
                 public void onTouchMove(int x, int y) { log("touchMove:" + x + "," + y); }
                 public void onTouchUp(int x, int y) { log("touchUp:" + x + "," + y); }
