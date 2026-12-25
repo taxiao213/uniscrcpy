@@ -326,6 +326,23 @@ public final class DecoderPump implements FrameSink, AutoCloseable {
         }
     }
 
+    /**
+     * 直收已解码帧（AirPlay 异步低延迟单解码器路径）：
+     * 跳过第二份 H.264 软解与 JPEG 编解码往返，直接更新 latest 槽位。
+     */
+    @Override
+    public void onDecodedFrame(VideoFrame frame) {
+        if (frame == null || frame.pixels() == null) {
+            return;
+        }
+        markSerial();
+        consumedCount.incrementAndGet();
+        latest.set(new VideoFrame(frame.width(), frame.height(), frame.pixels().duplicate(),
+                frame.ptsMicros() > 0 ? frame.ptsMicros() : System.nanoTime() / 1000L,
+                sequence.incrementAndGet()));
+        decodedCount.incrementAndGet();
+    }
+
     @Override
     public void onStreamError(Throwable t) {
         markSerial();

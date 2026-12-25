@@ -39,16 +39,16 @@
 
 | 能力 | 🤖 Android | 🍎 iOS | 📱 鸿蒙 NEXT |
 |------|:---:|:---:|:---:|
-| 实时投屏 | ✅ H.264 | ✅ HEVC | ✅ H.264 |
+| 实时投屏 | ✅ H.264 | ✅ HEVC / AirPlay | ✅ H.264 |
 | 触摸远控（点/按/拖/滑） | ✅ | ✅ HID 注入 | ✅ |
 | Home / 音量± / 熄屏 | ✅ | ✅ | ✅ |
 | 返回 / 最近任务 | ✅ | ➖ 手势替代 | ✅ |
 | 键盘打字 / 中文输入 | ✅ | ✅ | ✅ 含 ASCII 快通道 |
-| 剪贴板同步 | ✅ 双向 | ❌ 未实现 | ✅ 设备→电脑 |
+| 剪贴板同步 | ✅ 双向 | ✅ 电脑→设备 | ✅ 电脑→设备 |
 | 屏幕旋转自适应 | ✅ | ✅ | ✅ |
 | 多设备同时投屏 | ✅ | ✅ | ✅ |
 | 同设备多窗口 | ✅ | ❌ 设备独占 | ❌ 设备独占 |
-| 音频转发 | 🎞️ | ❌ | ❌ |
+| 音频转发 | ✅ AAC | ✅ AirPlay | ❌ |
 
 ## 📸 软件截图
 
@@ -63,6 +63,10 @@
 | 鸿蒙 NEXT 投屏（hosScrcpy） | 横屏投屏：窗口自动跟随旋转 |
 |:---:|:---:|
 | <img src="assets/images/uniscrcpy_hn.png" width="300"> | <img src="assets/images/uniscrcpy_horizontal.png" width="460"> |
+
+| 自定义快捷键（按平台独立保存、拖拽排序） |
+|:---:|
+| <img src="assets/images/screen_android.png" width="460"> |
 
 ## 🚀 快速开始
 
@@ -143,7 +147,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 ## 🖱️ 操作说明
 
-**投屏窗**：左键=触摸（跟手）· 右键=返回 · 中键=主页 · 滚轮=滚动 · 右侧悬浮工具条（截图/旋转/电源/音量/粘贴/导航键）。
+**投屏窗**：左键=触摸（跟手）· 右键=返回 · 中键=主页 · 滚轮=滚动 · 右侧悬浮工具条（置顶/截图/旋转/电源/音量/粘贴/输入文本/导航键，支持通过菜单「自定义快捷键」按平台增删、拖拽排序并多窗口实时同步）。
 
 **快捷键**（macOS ⌘ / Win·Linux Ctrl）：
 
@@ -208,15 +212,16 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 ## ⚠️ 已知限制
 
-- iOS/iPad 不支持音频转发；鸿蒙不支持音频（Android 音频为实验性默认关）
-- iOS 投屏参数由设备决定（分辨率/码率/帧率不可调）
+- AirPlay 投屏模式支持音频转发（AAC-ELD / AAC-LC / ALAC / PCM）；Android 支持 AAC 音频；鸿蒙暂不支持音频
+- iOS 与鸿蒙剪贴板当前仅支持**电脑 → 设备**单向输入/粘贴（受系统限制无法经 USB 读取手机剪贴板）；Android 支持双向同步
+- iOS 投屏参数由设备决定（分辨率/码率/帧率不可调）；iOS 16 及以下请使用 AirPlay 屏幕镜像投屏
 - iOS/鸿蒙设备控制单会话独占，同设备多窗口仅 Android
 - 鸿蒙分辨率按整数分比档位近似（非精确封顶）
-- 不支持 iOS 16 及以下、鸿蒙模拟器、32 位 Windows
+- 不支持鸿蒙模拟器、32 位 Windows
 
 ## 📄 版本与更新
 
-当前版本 **v1.0.0**（三端统一首发），完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **v1.0.3**（完整更新说明见 [docs/RELEASE_NOTES_v1.0.3.md](docs/RELEASE_NOTES_v1.0.3.md)），完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 从 hnscrcpy 迁移：独立程序不共存——卸载旧版，数据目录全新（`~/.uniscrcpy`，不迁移旧配置）。
 
 ## 📜 开源许可

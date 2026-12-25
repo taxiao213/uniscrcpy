@@ -41,16 +41,16 @@
 
 | Capability | 🤖 Android | 🍎 iOS | 📱 HarmonyOS NEXT |
 |------------|:---:|:---:|:---:|
-| Real-time mirroring | ✅ H.264 | ✅ HEVC | ✅ H.264 |
+| Real-time mirroring | ✅ H.264 | ✅ HEVC / AirPlay | ✅ H.264 |
 | Touch control (tap/hold/drag/swipe) | ✅ | ✅ HID injection | ✅ |
 | Home / Volume / Screen-off | ✅ | ✅ | ✅ |
 | Back / Recent apps | ✅ | ➖ gesture-based | ✅ |
 | Typing / CJK input | ✅ | ✅ | ✅ incl. ASCII fast path |
-| Clipboard sync | ✅ two-way | ❌ not yet | ✅ device → host |
+| Clipboard sync | ✅ two-way | ✅ host → device | ✅ host → device |
 | Auto rotation adapt | ✅ | ✅ | ✅ |
 | Multi-device mirroring | ✅ | ✅ | ✅ |
 | Multi-window per device | ✅ | ❌ device-exclusive | ❌ device-exclusive |
-| Audio forwarding | 🎞️ | ❌ | ❌ |
+| Audio forwarding | ✅ AAC | ✅ AirPlay | ❌ |
 
 ## 📸 Screenshots
 
@@ -65,6 +65,10 @@
 | HarmonyOS NEXT mirroring (hosScrcpy) | Landscape: window follows rotation |
 |:---:|:---:|
 | <img src="assets/images/uniscrcpy_hn.png" width="300"> | <img src="assets/images/uniscrcpy_horizontal.png" width="460"> |
+
+| Customize Shortcuts (saved per platform, drag to reorder) |
+|:---:|
+| <img src="assets/images/screen_android.png" width="460"> |
 
 ## 🚀 Quick Start
 
@@ -150,7 +154,8 @@ Set-ExecutionPolicy -Scope Process Bypass
 ## 🖱️ Usage
 
 **Mirror window**: left click = touch (follows the finger) · right click = Back · middle click = Home ·
-wheel = scroll · floating toolbar: screenshot / rotate / power / volume± / paste / navigation keys.
+wheel = scroll · floating toolbar: pin / screenshot / rotate / power / volume± / paste / type text /
+navigation keys (open **Menu → Customize Shortcuts** to add, remove, and drag-reorder middle buttons per platform with live sync across open windows).
 
 **Shortcuts** (⌘ on macOS, Ctrl on Win/Linux):
 
@@ -226,15 +231,16 @@ no system Back/Recents keys on iPhone).
 
 ## ⚠️ Known Limitations
 
-- No audio forwarding on iOS; no audio on HarmonyOS (Android audio is experimental, off by default)
-- iOS stream parameters are device-decided (resolution/bitrate/fps not adjustable)
+- AirPlay mirroring supports audio forwarding (AAC-ELD / AAC-LC / ALAC / PCM); Android supports AAC audio; HarmonyOS has no audio yet
+- iOS and HarmonyOS clipboard sync is currently **host → device** only (system restrictions prevent reading phone clipboard over USB); Android supports two-way sync
+- iOS stream parameters are device-decided (resolution/bitrate/fps not adjustable); iOS 16 and below can use AirPlay screen mirroring
 - iOS & Harmony control is single-session exclusive; multi-window per device is Android-only
 - Harmony resolution uses integer scale ratios (approximate tiers)
-- iOS 16 and below, HarmonyOS emulators, and 32-bit Windows are not supported
+- HarmonyOS emulators and 32-bit Windows are not supported
 
 ## 📄 Versioning
 
-Current: **v1.0.0** (first unified three-platform release). Full history: [CHANGELOG.md](CHANGELOG.md).
+Current: **v1.0.3** (see [docs/RELEASE_NOTES_v1.0.3.md](docs/RELEASE_NOTES_v1.0.3.md)). Full history: [CHANGELOG.md](CHANGELOG.md).
 Migrating from hnscrcpy: independent apps — uninstall the old one; fresh data dir (`~/.uniscrcpy`, no migration).
 
 ## 📜 License

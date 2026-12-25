@@ -31,13 +31,17 @@ iOS 27+ USB 原生通道），新增投屏窗口右侧 **快捷按钮自定义**
 
 ## 问题修复
 
-- **iOS AirPlay 黑屏、花屏与重开黑屏修复**（不影响 iOS 27+ USB 原生通道）：
+- **iOS AirPlay 黑屏、花屏、重开黑屏与流畅度优化**（Windows / Linux / macOS 三端通用，不影响 iOS 27+ USB 原生通道）：
   - 启用镜像流解密，修复 `avcC` 参数集解析、无符号 64 位 `streamConnectionID` 符号位判断及 `sr` 采样率解析
-  - 改为连续 GOP 缓存回放（上限 300 帧 / 16MB，超限整体作废等待新 IDR，避免半截参考链导致绿屏花屏）
-  - 重开投屏窗口时若 GOP 已作废，由热备解码器通过 JPEG 续播并自动在下一个 IDR 切回原生 H.264，
-    避免不重连屏幕镜像直接重开时黑屏；修复 `IosConnection.start()` 重连未重置 `closed` 状态的问题
-  - macOS 优先接入系统 Bonjour 注册（`BonjourRegistrar`），提升 iPhone 屏幕镜像发现稳定性
-  - `FrameRenderer` 对 AirPlay 渐进刷新首 GOP 增加暗绿残帧门控
+  - 协议层默认宣告 **`maxFPS=60`**（原为 `30`），解锁 60fps 镜像推流
+  - 合并为主/热备共用的**异步低延迟单解码器**（`airplay-dec` 独立线程，直通 `VideoFrame` 至 `DecoderPump`），
+    消除双份 H.264 软解、阻塞 TCP 收包线程与 JPEG 往返编解码；重开窗口秒出最新画面（零黑屏、零快放、零花屏）
+  - `H264Decoder` 新增低延迟模式（`AV_CODEC_FLAG_LOW_DELAY` + `FF_THREAD_SLICE`），消除帧级多线程约 3 帧固有缓冲延迟
+  - 镜像 TCP socket 增加 `setTcpNoDelay(true)`、`4MB` 接收缓冲与 `256KB BufferedInputStream`；默认关闭 32MB 调试抓包落盘（可通过 `-Duniscrcpy.airplay.tap=true` 开启）
+  - **渲染层去卡顿（三端通用）**：将 `DropShadow` 从每秒刷新 60 次的 `ImageView` 移至静态圆角底板 `Rectangle`，避免每帧重算高斯模糊投影；
+    macOS 26+/27 默认恢复 GPU 硬件渲染（如需回退软件管线可传 `-Duniscrcpy.prism.sw=true`）
+  - 修复 `IosConnection.start()` 重连未重置 `closed` 状态的问题；macOS 优先接入系统 Bonjour 注册（`BonjourRegistrar`）；
+    `FrameRenderer` 对 AirPlay 渐进刷新首 GOP 增加暗绿残帧门控
 - **Android 14 中文输入丢字与粘贴失效**：
   - `ScrcpyTextChannel` 之前统一走 `TYPE_INJECT_TEXT`（`KeyCharacterMap` 仅支持 ASCII，直接丢弃中文/emoji/全角符号）
   - 现改为：粘贴按钮固定走 `TYPE_SET_CLIPBOARD(paste=true)`；含非 ASCII 或换行符的输入（输入文本弹窗与窗口内直接打字）
@@ -54,11 +58,8 @@ iOS 27+ USB 原生通道），新增投屏窗口右侧 **快捷按钮自定义**
 
 ## 已知限制
 
-- **AirPlay 帧率与延迟**：目前接收端宣告 `maxFPS=30` 且使用 FFmpeg 软解（`thread_count=4` 帧级缓冲 +
-  热备解码器双解与 JPEG 编解码续播），流畅度与延迟相比 macOS 原生 AirPlay Receiver 仍有差距；
-  后续版本计划推进 `maxFPS=60`、消除双解、单线程低延迟解码与直出帧续播等优化
 - **iOS 剪贴板（手机 → 笔记本）**：受 iOS 系统及 `iphone-control` 通道限制，暂不支持通过 USB 读取 iPhone
-  剪贴板；Mac 用户可借助苹果系统自带通用剪贴板（Handoff）
+  剪贴板（当前仅电脑 → 设备）；Mac 用户可借助苹果系统自带通用剪贴板（Handoff）
 - **鸿蒙剪贴板（手机 → 笔记本）**：经真机（MRT-AL10 / HarmonyOS 7.0）实测，`hidumper -s 3701 -a "--data"`
   仅返回元数据（不含文本正文），且 `hosScrcpy` 无读取粘贴板 API，目前仅支持电脑 → 手机单向输入/粘贴
 - **自定义快捷按钮升级提示**：若本机 `~/.uniscrcpy/config.properties` 曾保存过旧版自定义顺序，

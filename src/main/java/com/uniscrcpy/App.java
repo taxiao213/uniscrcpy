@@ -530,11 +530,16 @@ public class App extends Application {
         // 初始化前——放 main 首行覆盖 Launcher/jpackage/exec:java 全部入口，且必须
         // 在任何日志输出前（日志会初始化 AWT 文本栈）。
         System.setProperty("prism.text", "t2k");
-        if (isMacKernel25OrNewer(System.getProperty("os.name", ""),
+        // macOS 26+/27 中文乱码的真正根因已在 v1.0.2 通过显式 "PingFang SC Semibold" 字重家族根治；
+        // 此前保留的 prism.order=sw 会把全应用（含 1080p60 投屏）强制切到 CPU 软件渲染导致严重掉帧卡顿。
+        // 默认恢复 GPU 硬件渲染（Windows D3D / Linux OpenGL / macOS ES2/Metal），
+        // 仅在显式传 -Duniscrcpy.prism.sw=true 时回退软件管线。
+        if (Boolean.getBoolean("uniscrcpy.prism.sw")
+                && isMacKernel25OrNewer(System.getProperty("os.name", ""),
                 System.getProperty("os.version", ""))) {
             System.setProperty("prism.order", "sw");
             System.setProperty("prism.lcdtext", "false");
-            System.err.println("[uniscrcpy] macOS 26+ detected: prism.order=sw (Metal glyph-cache workaround)");
+            System.err.println("[uniscrcpy] prism.order=sw enabled via -Duniscrcpy.prism.sw=true");
         }
         try {
             cliOptions = CliOptions.parse(args);

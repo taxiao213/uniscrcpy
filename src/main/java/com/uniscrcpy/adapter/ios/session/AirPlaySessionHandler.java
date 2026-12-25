@@ -102,7 +102,8 @@ public final class AirPlaySessionHandler {
     /** /info displays[0]：接收端宣称的画布尺寸与帧率（UxPlay 默认 1920x1080@30）。 */
     private volatile int displayWidth = 1920;
     private volatile int displayHeight = 1080;
-    private volatile int displayMaxFps = 30;
+    /** 默认宣告 60fps（Windows / Linux / macOS 三端一致，提升 AirPlay 镜像流畅度）。 */
+    private volatile int displayMaxFps = 60;
 
     /** 设置 /info 宣称的显示参数（iPhone 按此决定镜像分辨率）。 */
     public void setDisplay(int width, int height, int maxFps) {

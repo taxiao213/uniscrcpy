@@ -146,17 +146,19 @@ public final class AirPlayReceiverService implements AutoCloseable {
     private void handleMirror(Socket socket) {
         MirroringStreamParser p = streamParser.freshConnection();
         try (socket) {
-            java.io.InputStream in = new java.io.FilterInputStream(socket.getInputStream()) {
+            socket.setTcpNoDelay(true);
+            socket.setReceiveBufferSize(4 * 1024 * 1024);
+            java.io.InputStream buffered = new java.io.BufferedInputStream(
+                    socket.getInputStream(), 256 * 1024);
+            java.util.function.Consumer<byte[]> tap = mirrorTap;
+            java.io.InputStream in = tap == null ? buffered : new java.io.FilterInputStream(buffered) {
                 @Override
                 public int read(byte[] b, int off, int len) throws IOException {
                     int n = super.read(b, off, len);
                     if (n > 0) {
-                        java.util.function.Consumer<byte[]> tap = mirrorTap;
-                        if (tap != null) {
-                            byte[] chunk = new byte[n];
-                            System.arraycopy(b, off, chunk, 0, n);
-                            tap.accept(chunk);
-                        }
+                        byte[] chunk = new byte[n];
+                        System.arraycopy(b, off, chunk, 0, n);
+                        tap.accept(chunk);
                     }
                     return n;
                 }

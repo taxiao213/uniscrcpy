@@ -41,6 +41,12 @@ public interface FrameSink {
     }
 
     /**
+     * 已解码的实时视频帧（AirPlay 单解码器直通路径：避免双份 H.264 软解与 JPEG 往返编解码）。
+     * 默认空实现：仅 DecoderPump 实现。
+     */
+    default void onDecodedFrame(com.uniscrcpy.core.decode.VideoFrame frame) {}
+
+    /**
      * 设备旋转角度（0/90/180/270，顺时针）。iOS daemon screen_stream 始终发竖屏帧，
      * 设备方向由 rotation 元数据表达——实现方据此旋转解码帧到有效方向。默认空实现。
      */

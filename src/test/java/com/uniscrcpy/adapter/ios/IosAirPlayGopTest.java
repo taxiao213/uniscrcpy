@@ -67,4 +67,20 @@ class IosAirPlayGopTest {
         assertThat(st.beginConsumeAndSnapshot()).isEmpty();
         assertThat(st.lastParamSets).isEqualTo(PARAMS);
     }
+
+    @Test
+    void decodedFramePassesStraightIntoDecoderPumpWithoutJpeg() {
+        com.uniscrcpy.core.decode.DecoderPump pump = new com.uniscrcpy.core.decode.DecoderPump("airplay-test");
+        java.nio.IntBuffer buf = java.nio.IntBuffer.wrap(new int[]{0xFF010203, 0xFF040506, 0xFF070809, 0xFF0A0B0C});
+        com.uniscrcpy.core.decode.VideoFrame f = new com.uniscrcpy.core.decode.VideoFrame(2, 2, buf, 1234L, -1);
+
+        pump.onDecodedFrame(f);
+
+        com.uniscrcpy.core.decode.VideoFrame latest = pump.latestFrame();
+        assertThat(latest).isNotNull();
+        assertThat(latest.width()).isEqualTo(2);
+        assertThat(latest.height()).isEqualTo(2);
+        assertThat(latest.ptsMicros()).isEqualTo(1234L);
+        assertThat(pump.decodedCount()).isEqualTo(1);
+    }
 }

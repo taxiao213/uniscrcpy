@@ -106,7 +106,8 @@ public final class MirrorWindow {
         }
         ImageView view = renderer.getView();
         view.setPreserveRatio(true);
-        // 圆角裁剪 + 投影，营造设备悬浮感
+        // 圆角裁剪 + 静态投影底板：DropShadow 挂在静态 Rectangle 而非每秒刷新 60 次的 ImageView 上，
+        // 避免 Windows/Linux/macOS 每帧重算高斯模糊投影导致的掉帧卡顿（视觉效果完全一致）
         Rectangle clip = new Rectangle();
         clip.setArcWidth(SCREEN_RADIUS);
         clip.setArcHeight(SCREEN_RADIUS);
@@ -115,13 +116,22 @@ public final class MirrorWindow {
         clip.heightProperty().bind(view.layoutBoundsProperty()
                 .map(b -> b.getHeight()));
         view.setClip(clip);
+
+        Rectangle shadowCard = new Rectangle();
+        shadowCard.setArcWidth(SCREEN_RADIUS);
+        shadowCard.setArcHeight(SCREEN_RADIUS);
+        shadowCard.setFill(Color.rgb(0, 0, 0, 1.0));
+        shadowCard.widthProperty().bind(view.layoutBoundsProperty().map(b -> b.getWidth()));
+        shadowCard.heightProperty().bind(view.layoutBoundsProperty().map(b -> b.getHeight()));
+        shadowCard.visibleProperty().bind(view.imageProperty().isNotNull());
         DropShadow shadow = new DropShadow();
         shadow.setRadius(18);
         shadow.setOffsetY(6);
         shadow.setColor(Color.rgb(0, 0, 0, 0.55));
-        view.setEffect(shadow);
+        shadowCard.setEffect(shadow);
+        shadowCard.setMouseTransparent(true);
 
-        StackPane screenHolder = new StackPane(view);
+        StackPane screenHolder = new StackPane(shadowCard, view);
         // 画面与窗口边缘：底部间距最大（用户反馈画面贴底），顶部次之、不可缩小
         Insets picPad = new Insets(20, 12, 28, 12);
         screenHolder.setPadding(picPad);

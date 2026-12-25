@@ -16,6 +16,7 @@ import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_FLAG_LOW_DELAY;
 import static org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_ID_H264;
 import static org.bytedeco.ffmpeg.global.avcodec.avcodec_alloc_context3;
 import static org.bytedeco.ffmpeg.global.avcodec.avcodec_find_decoder;
@@ -82,20 +83,33 @@ public final class H264Decoder implements AutoCloseable {
         this(null);
     }
 
+    public H264Decoder(byte[] annexBParams) {
+        this(annexBParams, false);
+    }
+
     /**
      * @param annexBParams Annex B 形态的 SPS/PPS（可为 null）。帧级多线程下带内参数集
      *                     向各工作线程传播有竞态（紧随其后的 IDR 会 INVALIDDATA），
      *                     因此参数集一律以 extradata 在 open 前注入，工作线程天然继承。
+     * @param lowLatency   true 时启用低延迟模式（AV_CODEC_FLAG_LOW_DELAY + FF_THREAD_SLICE），
+     *                     消除帧级多线程的 3 帧缓冲延迟，跨平台（Windows/Linux/macOS）生效。
      */
-    public H264Decoder(byte[] annexBParams) {
+    public H264Decoder(byte[] annexBParams, boolean lowLatency) {
         AVCodec codec = avcodec_find_decoder(AV_CODEC_ID_H264);
         if (codec == null) {
             throw new IllegalStateException("ffmpeg 中未找到 H.264 解码器");
         }
         ctx = avcodec_alloc_context3(codec);
-        // 多线程帧级解码：单线程喂 1272x2860@60 高码率会积压丢帧（实测丢帧 2:1）；
-        // 4 线程吞吐足够且帧延迟有界（最坏 +3 帧 ≈ 50ms）
-        ctx.thread_count(4);
+        if (lowLatency) {
+            int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
+            ctx.flags(ctx.flags() | AV_CODEC_FLAG_LOW_DELAY);
+            ctx.thread_type(AVCodecContext.FF_THREAD_SLICE);
+            ctx.thread_count(threads);
+        } else {
+            // 多线程帧级解码：单线程喂 1272x2860@60 高码率会积压丢帧（实测丢帧 2:1）；
+            // 4 线程吞吐足够且帧延迟有界（最坏 +3 帧 ≈ 50ms）
+            ctx.thread_count(4);
+        }
         if (annexBParams != null && annexBParams.length > 0) {
             // FFmpeg 要求 extradata 尾部带 AV_INPUT_BUFFER_PADDING_SIZE(64) 个零字节，
             // 否则解析器可能越界读（实测堆破坏 abort）。
@@ -217,9 +231,10 @@ public final class H264Decoder implements AutoCloseable {
     private int chromaBlankSkipped;
 
     private void probeFirstFrames(org.bytedeco.ffmpeg.avutil.AVFrame f) {
-        if (probeBudget-- <= 0) {
+        if (probeBudget <= 0 || !log.isDebugEnabled()) {
             return;
         }
+        probeBudget--;
         try {
             int ls0 = f.linesize(0);
             java.util.HexFormat hf = java.util.HexFormat.of();

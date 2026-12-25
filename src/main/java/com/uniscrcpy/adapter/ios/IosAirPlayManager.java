@@ -68,35 +68,49 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
         private boolean gopTruncated;
         private boolean consuming;
         /**
-         * 热备 H.264 解码器（仅 AirPlay 会话）：当关闭投屏窗口后再重新打开且 GOP 已超上限作废时，
-         * 仍持有完整的 H.264 参考链（零黑屏、零快放、零花屏），以 JPEG 帧即时续播。
+         * 异步低延迟单解码器（跨平台 Windows / Linux / macOS）：
+         * - 在独立后台线程解码，绝不阻塞 AirPlay TCP 收包线程；
+         * - 投屏窗口打开时直接推送 VideoFrame 到 DecoderPump（零双解、零 JPEG 往返）；
+         * - 关窗期间继续保持 H.264 参考链热备，重开窗口秒出最新画面（零黑屏/快放/花屏）。
          */
-        private com.uniscrcpy.core.decode.H264Decoder warmDecoder;
-        private com.uniscrcpy.core.decode.VideoFrame lastWarmFrame;
+        private final java.util.concurrent.ArrayBlockingQueue<byte[]> decodeQueue =
+                new java.util.concurrent.ArrayBlockingQueue<>(120);
+        private final Object decodeStartLock = new Object();
+        private volatile boolean decodeEnabled;
+        private volatile boolean decodeStop;
+        private volatile boolean decodeDropUntilIdr;
+        private volatile Thread decodeThread;
+        private volatile com.uniscrcpy.core.decode.VideoFrame lastDecodedFrame;
+        private volatile java.util.function.Consumer<com.uniscrcpy.core.decode.VideoFrame> decodedSink;
+        /** 保留向后兼容的公开字段（供旧测试/调用方读取）；实际热备路径已直通 VideoFrame。 */
         private volatile byte[] latestJpeg;
         private volatile long latestJpegSeq;
-        private volatile boolean relayJpeg;
         public final java.util.concurrent.BlockingQueue<byte[]> frames = new java.util.concurrent.LinkedBlockingQueue<>(256);
+
+        void enableAsyncDecode(String remoteLabel) {
+            synchronized (decodeStartLock) {
+                if (decodeEnabled || decodeStop) {
+                    return;
+                }
+                decodeEnabled = true;
+                Thread t = new Thread(this::decodeLoop, "airplay-dec-" + remoteLabel);
+                t.setDaemon(true);
+                decodeThread = t;
+                t.start();
+            }
+        }
 
         void recordFrame(byte[] annexB) {
             boolean isParams = com.uniscrcpy.core.decode.H264Decoder.isParameterSets(annexB);
             boolean isIdr = !isParams && containsIdrNal(annexB);
-            boolean decodeWarm;
             synchronized (gopLock) {
                 if (isParams) {
-                    boolean changed = !java.util.Arrays.equals(lastParamSets, annexB);
                     lastParamSets = annexB;
-                    if (changed && warmDecoder != null) {
-                        warmDecoder.close();
-                        warmDecoder = null;
-                        lastWarmFrame = null;
-                    }
                 } else if (isIdr) {
                     lastIdr = annexB;
                     gop.clear();
                     gopBytes = 0;
                     gopTruncated = false;
-                    relayJpeg = false;
                     if (lastParamSets != null) {
                         gop.addLast(lastParamSets);
                         gopBytes += lastParamSets.length;
@@ -125,81 +139,120 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
                     }
                     frames.offer(annexB);
                 }
-                decodeWarm = lastParamSets != null && (gopHasIdr || warmDecoder != null);
             }
-            if (decodeWarm && !isParams) {
-                updateWarmDecoder(annexB);
+            if (decodeEnabled) {
+                enqueueDecode(annexB, isParams, isIdr);
             }
         }
 
-        private void updateWarmDecoder(byte[] annexB) {
+        private void enqueueDecode(byte[] annexB, boolean isParams, boolean isIdr) {
+            if (decodeDropUntilIdr && !isParams && !isIdr) {
+                return;
+            }
+            if (isParams || isIdr) {
+                decodeDropUntilIdr = false;
+            }
+            if (!decodeQueue.offer(annexB)) {
+                // 低配 CPU 解码严重积压时整体重置，等待下一个完整 IDR（避免断链花屏）
+                decodeQueue.clear();
+                if (isParams || isIdr) {
+                    byte[] ps = lastParamSets;
+                    if (!isParams && ps != null) {
+                        decodeQueue.offer(ps);
+                    }
+                    decodeQueue.offer(annexB);
+                    decodeDropUntilIdr = false;
+                } else {
+                    decodeDropUntilIdr = true;
+                    log.debug("AirPlay decode queue full, waiting for next IDR");
+                }
+            }
+        }
+
+        private void decodeLoop() {
+            com.uniscrcpy.core.decode.H264Decoder decoder = null;
+            byte[] decoderParams = null;
+            boolean needIdr = true;
             try {
-                com.uniscrcpy.core.decode.H264Decoder d;
-                synchronized (gopLock) {
-                    if (warmDecoder == null) {
-                        if (lastParamSets == null || !containsIdrNal(annexB)) {
-                            return;
+                while (!decodeStop) {
+                    byte[] annexB = decodeQueue.take();
+                    if (com.uniscrcpy.core.decode.H264Decoder.isParameterSets(annexB)) {
+                        if (decoder != null && java.util.Arrays.equals(decoderParams, annexB)) {
+                            continue;
                         }
-                        warmDecoder = new com.uniscrcpy.core.decode.H264Decoder(lastParamSets);
+                        if (decoder != null) {
+                            decoder.close();
+                            decoder = null;
+                        }
+                        decoderParams = annexB;
+                        lastDecodedFrame = null;
+                        needIdr = true;
+                        continue;
                     }
-                    d = warmDecoder;
+                    if (needIdr) {
+                        if (!containsIdrNal(annexB) || decoderParams == null) {
+                            continue;
+                        }
+                        decoder = new com.uniscrcpy.core.decode.H264Decoder(decoderParams, true);
+                        needIdr = false;
+                    }
+                    if (decoder == null) {
+                        continue;
+                    }
+                    try {
+                        com.uniscrcpy.core.decode.VideoFrame f = decoder.decode(annexB);
+                        if (f != null) {
+                            lastDecodedFrame = f;
+                            var cb = decodedSink;
+                            if (cb != null) {
+                                cb.accept(f);
+                            }
+                        }
+                    } catch (RuntimeException e) {
+                        log.debug("AirPlay async decode failed, resetting until next IDR: {}", e.toString());
+                        decoder.close();
+                        decoder = null;
+                        needIdr = true;
+                    }
                 }
-                com.uniscrcpy.core.decode.VideoFrame f = d.decode(annexB);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                if (decoder != null) {
+                    decoder.close();
+                }
+                lastDecodedFrame = null;
+            }
+        }
+
+        public com.uniscrcpy.core.decode.VideoFrame lastDecodedFrame() {
+            return lastDecodedFrame;
+        }
+
+        public boolean isAsyncDecodeEnabled() {
+            return decodeEnabled;
+        }
+
+        /** 绑定/解绑直通渲染回调；绑定时若有已解热备帧则立即推一帧（重开秒出画面）。 */
+        public void setDecodedSink(java.util.function.Consumer<com.uniscrcpy.core.decode.VideoFrame> sink) {
+            this.decodedSink = sink;
+            if (sink != null) {
+                com.uniscrcpy.core.decode.VideoFrame f = lastDecodedFrame;
                 if (f != null) {
-                    synchronized (gopLock) {
-                        lastWarmFrame = f;
-                    }
-                    if (relayJpeg) {
-                        encodeJpeg(f);
-                    }
+                    sink.accept(f);
                 }
-            } catch (RuntimeException ignored) {
-                // 热备解码异常不影响主 H.264 路径
             }
         }
 
-        private void encodeJpeg(com.uniscrcpy.core.decode.VideoFrame f) {
-            try {
-                int w = f.width();
-                int h = f.height();
-                if (w <= 0 || h <= 0 || f.pixels() == null) {
-                    return;
-                }
-                java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(
-                        w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
-                int[] dst = ((java.awt.image.DataBufferInt) img.getRaster().getDataBuffer()).getData();
-                java.nio.IntBuffer src = f.pixels().duplicate();
-                src.rewind();
-                int len = Math.min(dst.length, src.remaining());
-                src.get(dst, 0, len);
-                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream(64 * 1024);
-                if (javax.imageio.ImageIO.write(img, "jpg", baos)) {
-                    latestJpeg = baos.toByteArray();
-                    latestJpegSeq++;
-                }
-            } catch (Exception ignored) {
-                // JPEG 编码失败静默忽略
-            }
-        }
-
-        /** 是否需要走热备 JPEG 续播（GOP 已超限作废但热备解码器仍在运行）。 */
+        /** 是否需要走热备续播（GOP 已超限作废但热备解码器仍在运行）。 */
         public boolean shouldUseWarmRelay() {
             synchronized (gopLock) {
-                return gopTruncated && warmDecoder != null;
+                return gopTruncated && lastDecodedFrame != null;
             }
         }
 
         public void setRelayJpeg(boolean relay) {
-            this.relayJpeg = relay;
-            if (relay) {
-                com.uniscrcpy.core.decode.VideoFrame f;
-                synchronized (gopLock) {
-                    f = lastWarmFrame;
-                }
-                if (f != null) {
-                    encodeJpeg(f); // 静止画面重开投屏也立即出一帧
-                }
-            }
+            // 直通 VideoFrame 后不再需要 JPEG 编码；保留空方法兼容既有调用。
         }
 
         public byte[] latestJpeg() {
@@ -211,13 +264,16 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
         }
 
         void closeWarmDecoder() {
-            synchronized (gopLock) {
-                relayJpeg = false;
-                if (warmDecoder != null) {
-                    warmDecoder.close();
-                    warmDecoder = null;
+            synchronized (decodeStartLock) {
+                decodeStop = true;
+                decodedSink = null;
+                decodeQueue.clear();
+                Thread t = decodeThread;
+                decodeThread = null;
+                if (t != null) {
+                    t.interrupt();
                 }
-                lastWarmFrame = null;
+                lastDecodedFrame = null;
             }
         }
 
@@ -286,34 +342,37 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
 
         receiver = new AirPlayReceiverService(port, identity, deviceName,
                 advertiser, new MirroringStreamParser(true), this);
-        // mirror TCP 原始流留存（格式取证）：parser 与真机流格式不匹配时以此为
-        // 准（2026-12-23：iPhone 已 ESTABLISHED 推流但 readPacket 阻塞，无帧）
-        receiver.setMirrorTap(new java.util.function.Consumer<byte[]>() {
-            private final java.util.concurrent.atomic.AtomicBoolean first =
-                    new java.util.concurrent.atomic.AtomicBoolean(true);
-            /** 取证上限 32MB（2026-12-25 曾写到 192MB 撑爆磁盘——ENOSPC 事故记忆）。 */
-            private final java.util.concurrent.atomic.AtomicLong written =
-                    new java.util.concurrent.atomic.AtomicLong();
+        // mirror TCP 原始流取证仅在显式开启 -Duniscrcpy.airplay.tap=true 时落盘，
+        // 避免正式版在 Windows/Linux/macOS 上产生不必要的磁盘 IO
+        if (Boolean.getBoolean("uniscrcpy.airplay.tap")) {
+            java.nio.file.Path tapFile = java.nio.file.Path.of(
+                    System.getProperty("java.io.tmpdir"), "uniscrcpy-mirror-tap.bin");
+            receiver.setMirrorTap(new java.util.function.Consumer<byte[]>() {
+                private final java.util.concurrent.atomic.AtomicBoolean first =
+                        new java.util.concurrent.atomic.AtomicBoolean(true);
+                private final java.util.concurrent.atomic.AtomicLong written =
+                        new java.util.concurrent.atomic.AtomicLong();
 
-            @Override
-            public void accept(byte[] chunk) {
-                try {
-                    if (written.get() < TAP_CAP_BYTES
-                            && written.addAndGet(chunk.length) <= TAP_CAP_BYTES + chunk.length) {
-                        java.nio.file.Files.write(java.nio.file.Path.of("/tmp/uniscrcpy-mirror-tap.bin"),
-                                chunk, java.nio.file.StandardOpenOption.CREATE,
-                                java.nio.file.StandardOpenOption.APPEND);
+                @Override
+                public void accept(byte[] chunk) {
+                    try {
+                        if (written.get() < TAP_CAP_BYTES
+                                && written.addAndGet(chunk.length) <= TAP_CAP_BYTES + chunk.length) {
+                            java.nio.file.Files.write(tapFile, chunk,
+                                    java.nio.file.StandardOpenOption.CREATE,
+                                    java.nio.file.StandardOpenOption.APPEND);
+                        }
+                        if (first.compareAndSet(true, false)) {
+                            log.info("mirror 流首块 {}B hex: {}", chunk.length,
+                                    java.util.HexFormat.of().formatHex(
+                                            java.util.Arrays.copyOf(chunk, Math.min(chunk.length, 64))));
+                        }
+                    } catch (IOException ignored) {
+                        // 取证失败不影响会话
                     }
-                    if (first.compareAndSet(true, false)) {
-                        log.info("mirror 流首块 {}B hex: {}", chunk.length,
-                                java.util.HexFormat.of().formatHex(
-                                        java.util.Arrays.copyOf(chunk, Math.min(chunk.length, 64))));
-                    }
-                } catch (IOException ignored) {
-                    // 取证失败不影响会话
                 }
-            }
-        });
+            });
+        }
         receiver.start();
 
         if (com.uniscrcpy.util.Platform.isMac() && BonjourRegistrar.available()) {
@@ -342,7 +401,9 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
 
     @Override
     public void onSenderConnected(String remoteAddr) {
-        sessions.put(remoteAddr, new SessionState());
+        SessionState st = new SessionState();
+        st.enableAsyncDecode(remoteAddr);
+        sessions.put(remoteAddr, st);
         latestSender = remoteAddr;
         notifyChanged();
     }
