@@ -128,6 +128,22 @@ final class IosConnection implements DeviceConnection {
         synchronized (this) {
             if (probeResult != null) return caps;
 
+            // ⓪ AirPlay 发送端设备独立分类（2026-12-23）：serial=发送端远端地址
+            //（"/"前缀，IosDeviceEnumerator 下发），本就不是 USB/UDID 设备——
+            // daemon/go-ios 通道对它无从谈起。此前三分探测第一档只要 daemon
+            // 在跑就命中 ipc → screen_stream 被拒（iOS16 老机"屏幕媒体流要
+            // iOS 27 及以上"）→ 无限重连无画面。AirPlay sender 一律走
+            // viewonly（AirPlay 被动镜像流），不影响 USB 设备的 ipc/devicekit
+            // 探测路径
+            if (remote.startsWith("/") && manager.sessionOf(remote) != null) {
+                probeResult = "viewonly";
+                caps = DeviceCaps.iosViewOnly();
+                control = new NoopControl();
+                text = new NoopText();
+                screenSize = new int[]{0, 0};
+                log.info("iOS AirPlay 发送端 → viewonly（AirPlay 被动镜像，无远控）: {}", remote);
+                return caps;
+            }
             // ① iphone-control daemon（iOS 27+ 原生，零签名）
             // 视频流 = daemon ctl.sock screen_stream（HEVC 60fps）、控制 = ctl.sock touch 直传，
             // 全部直连 daemon——viewer（HTTP :8200）只是 sock 不可用时的兜底通道，
@@ -239,6 +255,7 @@ final class IosConnection implements DeviceConnection {
         return new StreamProvider() {
             @Override
             public void start(FrameSink sink) {
+                closed = false; // 重连复用 StreamProvider 时必须复位，否则立刻退出成重连风暴
                 pumpThread = new Thread(() -> pumpAirPlay(sink), "ios-frame-pump-" + remote);
                 pumpThread.setDaemon(true);
                 pumpThread.start();
@@ -265,24 +282,109 @@ final class IosConnection implements DeviceConnection {
             return;
         }
         long deadline = System.currentTimeMillis() + 30_000;
-        while (!st.streamReady && !st.ended && !closed && System.currentTimeMillis() < deadline) {
+        // 就绪判定：streamReady（GET /stream 升级，反向流模式）**或** frames 非空
+        //（mirror TCP 直推模式没有 /stream 升级——streamConnectionID 定位会话后
+        // iPhone 直接推帧，帧到达即视为就绪。2026-12-23 实测 TCP 模式下只等
+        // streamReady 会 30s 超时误报）
+        while (!st.streamReady && st.frames.isEmpty() && !st.ended && !closed
+                && System.currentTimeMillis() < deadline) {
             try { Thread.sleep(50); } catch (InterruptedException e) {
                 Thread.currentThread().interrupt(); return;
             }
         }
-        if (!st.streamReady) {
+        if (!st.streamReady && st.frames.isEmpty()) {
             sink.onStreamError(new IllegalStateException("AirPlay 镜像流未就绪（等待 iPhone 侧发起）"));
             return;
         }
         try {
+            // 打开投屏窗口即恢复 AirPlay 音频播放；关闭投屏窗口时立即静音
+            manager.setAudioMuted(false);
+            // 原子切换到实时消费并取走从当前会话最新 IDR 起的完整连续 GOP 快照：
+            // 严禁用旧 IDR + clear() 跳到最新 P 帧（会导致 H.264 frame_num 断层，
+            // FFmpeg 填入全零参考帧 → 绿屏花屏）。
+            List<byte[]> snapshot = st.beginConsumeAndSnapshot();
+            boolean useWarmRelay = snapshot.isEmpty() && st.shouldUseWarmRelay();
+            if (useWarmRelay) {
+                // 关窗后重开投屏且 GOP 已超上限：走热备解码器即时续播（零黑屏、零快放、零花屏）
+                log.info("AirPlay 重开投屏：启用热备解码器即时续播");
+                st.setRelayJpeg(true);
+                long lastSeq = -1;
+                while (!closed && !st.ended) {
+                    long seq = st.latestJpegSeq();
+                    if (seq != lastSeq) {
+                        byte[] jpg = st.latestJpeg();
+                        if (jpg != null) {
+                            lastSeq = seq;
+                            sink.onJpegFrame(jpg);
+                        }
+                    }
+                    // 若 iPhone 发了新的完整 IDR，自动切回原生 H.264 路径
+                    if (!st.shouldUseWarmRelay()) {
+                        log.info("AirPlay 收到新 IDR，从热备续播切回原生 H.264");
+                        st.setRelayJpeg(false);
+                        snapshot = st.beginConsumeAndSnapshot();
+                        useWarmRelay = false;
+                        break;
+                    }
+                    Thread.sleep(10);
+                }
+            }
+            if (closed || st.ended) {
+                sink.onStreamEnded();
+                return;
+            }
+            boolean haveIdr = !snapshot.isEmpty();
+            boolean haveParams = false;
+            if (haveIdr) {
+                log.info("AirPlay 连续 GOP 冷启动回放: {} 帧（零参考链断层）", snapshot.size());
+                int fed = 0;
+                for (int i = 0; i < snapshot.size() && !closed && !st.ended; i++) {
+                    byte[] f = snapshot.get(i);
+                    boolean isParams = com.uniscrcpy.core.decode.H264Decoder.isParameterSets(f);
+                    if (isParams) {
+                        haveParams = true;
+                    }
+                    sink.onH264Frame(f);
+                    if (isParams && i == 0) {
+                        // 给 DecoderPump 留出首次 avcodec_open2 时间，避免后续 IDR 被 cap=8 队列顶掉
+                        Thread.sleep(250);
+                    } else if (++fed % 4 == 0) {
+                        // 分批节流，确保 DecoderPump.pending(cap=8) 不溢出断链
+                        Thread.sleep(16);
+                    }
+                }
+            } else if (st.lastParamSets != null) {
+                // GOP 已超上限作废：先把最新 SPS/PPS 喂给解码器就绪，等待下一个完整 IDR
+                haveParams = true;
+                sink.onH264Frame(st.lastParamSets);
+            }
             while (!closed && !st.ended) {
                 byte[] frame = st.frames.poll(FRAME_DRAIN_INTERVAL_MS, TimeUnit.MILLISECONDS);
-                if (frame != null) sink.onH264Frame(frame);
+                if (frame == null) {
+                    continue;
+                }
+                if (!haveIdr) {
+                    if (com.uniscrcpy.core.decode.H264Decoder.isParameterSets(frame)) {
+                        haveParams = true;
+                        sink.onH264Frame(frame);
+                        continue;
+                    }
+                    if (!com.uniscrcpy.adapter.ios.IosAirPlayManager.containsIdrNal(frame)
+                            || !haveParams) {
+                        continue; // 无完整 IDR 前压住 P 帧，避免解出全零绿帧
+                    }
+                    haveIdr = true;
+                }
+                sink.onH264Frame(frame);
             }
             sink.onStreamEnded();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             sink.onStreamEnded();
+        } finally {
+            st.setRelayJpeg(false);
+            st.endConsume();
+            manager.setAudioMuted(true);
         }
     }
 

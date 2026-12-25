@@ -194,9 +194,8 @@ public final class MirrorSession implements AutoCloseable {
                     r.run();
                 }
             }
-            status("FPS " + fps
-                    + " | 解码 " + pump.decodedCount() + " | 丢帧 " + pump.droppedCount()
-                    + (noVideoOutput.get() ? " | ⚠ 设备无画面输出（设备侧不出帧）" : ""));
+            statusKey("ms.stats", fps, pump.decodedCount(), pump.droppedCount(),
+                    noVideoOutput.get() ? com.uniscrcpy.util.I18n.t("ms.noVideoSuffix") : "");
         });
         // 旋转自适应：解码帧宽高比变化时同步映射器
         renderScheduler.setFrameHook(() -> {
@@ -391,14 +390,14 @@ public final class MirrorSession implements AutoCloseable {
         if (state != State.IDLE) {
             throw new IllegalStateException("session already started: " + state);
         }
-        status("正在连接设备…");
+        statusKey("ms.connecting");
         pump.start();
         try {
             stream.start(pump);
         } catch (RuntimeException e) {
             state = State.ERROR;
             pump.close();
-            status("连接失败: " + e.getMessage());
+            statusKey("ms.connectFail", e.getMessage());
             throw e instanceof SessionException se ? se : new SessionException(e.getMessage(), e);
         }
         if (state == State.CLOSED) {
@@ -414,7 +413,7 @@ public final class MirrorSession implements AutoCloseable {
         }
         renderScheduler.start();
         state = State.STREAMING;
-        status("投屏中");
+        statusKey("ms.streaming");
         startWatchdog();
         log.info("mirror session started, state=STREAMING");
     }
@@ -494,6 +493,38 @@ public final class MirrorSession implements AutoCloseable {
         return pump.droppedCount();
     }
 
+    private volatile String lastStatusKey;
+    private volatile Object[] lastStatusArgs = new Object[0];
+    private volatile boolean lastStatusNoVideo;
+
+    private void statusKey(String key, Object... args) {
+        if ("ms.stats".equals(key) && args.length == 4) {
+            lastStatusKey = key;
+            lastStatusArgs = new Object[]{args[0], args[1], args[2]};
+            lastStatusNoVideo = noVideoOutput.get();
+            status(com.uniscrcpy.util.I18n.t(key, lastStatusArgs)
+                    + (lastStatusNoVideo ? com.uniscrcpy.util.I18n.t("ms.noVideoSuffix") : ""));
+            return;
+        }
+        lastStatusKey = key;
+        lastStatusArgs = args;
+        lastStatusNoVideo = false;
+        status(com.uniscrcpy.util.I18n.t(key, args));
+    }
+
+    /** 切换语言时立即重译当前状态栏文案（无需等待下一秒 FPS 刷新）。 */
+    public String translatedStatus() {
+        String k = lastStatusKey;
+        if (k == null) {
+            return null;
+        }
+        String base = com.uniscrcpy.util.I18n.t(k, lastStatusArgs);
+        if ("ms.stats".equals(k) && lastStatusNoVideo) {
+            return base + com.uniscrcpy.util.I18n.t("ms.noVideoSuffix");
+        }
+        return base;
+    }
+
     private void status(String msg) {
         // 流回调/重连线程上触发时也安全：统一回到 FX 线程更新状态栏
         if (javafx.application.Platform.isFxApplicationThread()) {
@@ -520,7 +551,7 @@ public final class MirrorSession implements AutoCloseable {
         long delay = attempt <= MAX_RECONNECT_ATTEMPTS
                 ? Math.min(1000L << (attempt - 1), MAX_RECONNECT_DELAY_MS)
                 : SLOW_RETRY_MS;
-        status("连接中断，" + (delay / 1000) + "s 后重连（第 " + attempt + " 次）…");
+        statusKey("ms.reconnecting", delay / 1000, attempt);
         log.info("stream failure, reconnect attempt {} in {}ms: {}", attempt, delay, t.toString());
         DiagnosticRegistry.record(serial, Type.STREAM_ERROR, t.toString());
         DiagnosticRegistry.record(serial, Type.RECONNECT_SCHEDULED,
@@ -549,7 +580,7 @@ public final class MirrorSession implements AutoCloseable {
             stream.start(pump);
             reconnectAttempts.set(0);
             state = State.STREAMING;
-            status("投屏中");
+            statusKey("ms.streaming");
             startWatchdog();
             log.info("stream reconnected");
             DiagnosticRegistry.record(serial, Type.RECONNECTED, null);
@@ -616,8 +647,7 @@ public final class MirrorSession implements AutoCloseable {
                                 "会话已 " + (System.currentTimeMillis() - streamStartedAtMs)
                                         + "ms、已喂包 " + pump.consumedCount()
                                         + "，但从未解码出帧 → 设备侧无画面输出");
-                        status("已连接设备，但设备侧无画面输出（只收到参数集，合成器未交付帧）"
-                                + "——应用侧无法修复，OTA 或换设备");
+                        statusKey("ms.noVideo");
                         log.warn("no video output: fed {} pkts, 0 decoded in generation",
                                 pump.consumedCount());
                         Runnable r = noVideoListener;
@@ -732,7 +762,7 @@ public final class MirrorSession implements AutoCloseable {
         textInjector.close();
         controlExecutor.shutdownNow();
         connection.close();
-        status("已断开");
+        statusKey("ms.disconnected");
         log.info("mirror session closed");
     }
 }

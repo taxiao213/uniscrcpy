@@ -14,8 +14,13 @@ public interface TextChannel extends AutoCloseable {
     /** 追加文本到攒批队列（键盘打字路径，攒批间隔由实现决定）。 */
     void append(String text);
 
-    /** 立即整段注入（⌘I 对话框 / ⌘V 粘贴路径）。 */
+    /** 立即整段注入（⌘I 对话框路径）。 */
     void injectNow(String text);
+
+    /** 剪贴板粘贴（⌘V / 粘贴按钮路径）：默认回退整段注入，Android 走 SET_CLIPBOARD+paste。 */
+    default void paste(String text) {
+        injectNow(text);
+    }
 
     /** 同步冲刷攒批队列（阻塞至注入完成）。 */
     void flushSync();

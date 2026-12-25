@@ -1,0 +1,80 @@
+# uniscrcpy v1.0.3 — AirPlay 镜像与音频修复 · 自定义快捷按钮 · 中文输入与粘贴修复
+
+v1.0.3 在 v1.0.2 的基础上，重点打通并修复了 **iOS AirPlay 镜像与音频通道**（不干扰
+iOS 27+ USB 原生通道），新增投屏窗口右侧 **快捷按钮自定义**（按平台持久化并多窗口实时同步），
+修复了 **Android 14 中文输入丢字与粘贴失效**、**快捷按钮 Tooltip 圆角白边** 等问题，
+并补全了投屏窗口底部状态栏的中英双语显示。
+
+## 新功能
+
+**🎛️ 投屏右侧快捷按钮自定义（三端独立持久化）**
+- 固定保留顶部「关闭窗口 / 菜单」与底部「返回 / 主页 / 最近任务」（按设备能力裁剪），
+  中间区域支持自由增删与拖拽排序
+- 可自定义项共 9 个（按平台能力自动过滤）：**置顶**、截图、旋转、熄屏投屏、电源、
+  音量加、音量减、粘贴、**输入文本**
+- 新默认顺序：**置顶**紧跟菜单下方，三端默认均显示**粘贴**与**输入文本**
+- 菜单内「返回 / 主页 / 最近任务」统一排在**「自定义快捷键」**入口前；菜单本身保持完整且固定顺序
+- 弹窗提供 **默认 / 取消 / 保存**；保存后按平台（Android / iOS / HarmonyOS）独立写入
+  `~/.uniscrcpy/config.properties`，**已打开的同平台多窗口立即同步刷新**，重启后保留上次顺序
+- iOS USB 与 AirPlay 共用同一份 `iOS` 配置（弹窗按 USB 能力展示，AirPlay 只读窗口自动过滤不可用项）
+- 中间按钮全部清空时，两条分隔线自动合并为一条（无底部导航时不留尾部分隔线）
+- 弹窗及新增菜单项完整支持中英文双语
+
+**🔊 iOS AirPlay 镜像音频通道**
+- 新增 `AirPlayAudioPlayer`，接入 AirPlay 音频 RTP/RTCP 接收、AES-128-CBC 解密与 FFmpeg 解码
+  （AAC-ELD / AAC-LC / ALAC / PCM），支持音量 dB 缩放
+- 按 RTP 序列号去重（修复 iOS 交错发送冗余包导致的慢速/杂音）并仅在加密载荷上锁定密钥状态
+- 关闭投屏窗口即静音并清空音频缓冲，收到 RTSP `TEARDOWN` 立即释放，避免关窗后继续出声
+
+**🌐 投屏窗口状态栏双语补齐**
+- 投屏底部 `FPS` / `解码` / `丢帧` / 连接状态全面接入 `I18n`，随控制中心「中 / EN」即时切换
+
+## 问题修复
+
+- **iOS AirPlay 黑屏、花屏与重开黑屏修复**（不影响 iOS 27+ USB 原生通道）：
+  - 启用镜像流解密，修复 `avcC` 参数集解析、无符号 64 位 `streamConnectionID` 符号位判断及 `sr` 采样率解析
+  - 改为连续 GOP 缓存回放（上限 300 帧 / 16MB，超限整体作废等待新 IDR，避免半截参考链导致绿屏花屏）
+  - 重开投屏窗口时若 GOP 已作废，由热备解码器通过 JPEG 续播并自动在下一个 IDR 切回原生 H.264，
+    避免不重连屏幕镜像直接重开时黑屏；修复 `IosConnection.start()` 重连未重置 `closed` 状态的问题
+  - macOS 优先接入系统 Bonjour 注册（`BonjourRegistrar`），提升 iPhone 屏幕镜像发现稳定性
+  - `FrameRenderer` 对 AirPlay 渐进刷新首 GOP 增加暗绿残帧门控
+- **Android 14 中文输入丢字与粘贴失效**：
+  - `ScrcpyTextChannel` 之前统一走 `TYPE_INJECT_TEXT`（`KeyCharacterMap` 仅支持 ASCII，直接丢弃中文/emoji/全角符号）
+  - 现改为：粘贴按钮固定走 `TYPE_SET_CLIPBOARD(paste=true)`；含非 ASCII 或换行符的输入（输入文本弹窗与窗口内直接打字）
+    同样走 `TYPE_SET_CLIPBOARD(paste=true)`，纯单行 ASCII 保留 `INJECT_TEXT` 快通道
+  - 修复 `ScrcpyConnection` 读取 `DEVICE_MSG_TYPE_ACK_CLIPBOARD` 时误按 4 字节 `int` 读取（scrcpy 3.x 为 8 字节 `long`）
+    导致的协议流错位，并增加 1.5s 回显抑制避免状态栏误提示「已同步设备剪贴板」
+  - 已在小米 Redmi K50 Pro（Android 14 / HyperOS 2.0）真机日志确认 `SET_CLIPBOARD paste ok` + `ack` + `echo suppressed` 正常
+- **投屏快捷按钮 Tooltip 圆角白边修复**：
+  - `SideToolbar` 为 Tooltip 独立弹窗场景启用透明填充并清除 `unified-theme.css` `.root` 矩形底色，
+    配合 `.tooltip.tool-tip` 圆角深色玻璃样式消除四角白边
+- **打包脚本 JDK 26 定向**：
+  - `scripts/build-package.sh` 显式校验/定向包含 `jpackage` 的 JDK 26，避免 PATH 残留低版本 `jpackage`
+    打出的运行时版本不匹配；存在 `target/native/libuniscrcpy_playfair.dylib` 时随包拷贝
+
+## 已知限制
+
+- **AirPlay 帧率与延迟**：目前接收端宣告 `maxFPS=30` 且使用 FFmpeg 软解（`thread_count=4` 帧级缓冲 +
+  热备解码器双解与 JPEG 编解码续播），流畅度与延迟相比 macOS 原生 AirPlay Receiver 仍有差距；
+  后续版本计划推进 `maxFPS=60`、消除双解、单线程低延迟解码与直出帧续播等优化
+- **iOS 剪贴板（手机 → 笔记本）**：受 iOS 系统及 `iphone-control` 通道限制，暂不支持通过 USB 读取 iPhone
+  剪贴板；Mac 用户可借助苹果系统自带通用剪贴板（Handoff）
+- **鸿蒙剪贴板（手机 → 笔记本）**：经真机（MRT-AL10 / HarmonyOS 7.0）实测，`hidumper -s 3701 -a "--data"`
+  仅返回元数据（不含文本正文），且 `hosScrcpy` 无读取粘贴板 API，目前仅支持电脑 → 手机单向输入/粘贴
+- **自定义快捷按钮升级提示**：若本机 `~/.uniscrcpy/config.properties` 曾保存过旧版自定义顺序，
+  在弹窗中点击「默认 → 保存」即可切换到 v1.0.3 新默认布局
+
+## 安装与升级
+
+| 平台 | 安装包 | 免安装包（SHA256 成对） |
+|------|------|------|
+| macOS Apple Silicon | `uniscrcpy-v1.0.3-macOS-arm64.dmg` | `uniscrcpy-v1.0.3-macOS-arm64.tar.gz` + `.sha256` |
+| macOS Intel | `uniscrcpy-v1.0.3-macOS-x86_64.dmg` | `uniscrcpy-v1.0.3-macOS-x86_64.tar.gz` + `.sha256` |
+| Windows x64 | `uniscrcpy-v1.0.3-windows-x64-setup.exe` | `uniscrcpy-v1.0.3-windows-x64.zip` + `.sha256` |
+| Windows 前置组件（可选） | `uniscrcpy-v1.0.3-windows-prereq.tar.gz` + `.sha256` | AMDS + VC++ 运行库 + 一键脚本 |
+| Linux x86_64 | `uniscrcpy-v1.0.3-linux-x64.deb` | `uniscrcpy-v1.0.3-linux-x64.tar.gz` + `.sha256` |
+
+- 从 v1.0.0 / v1.0.1 / v1.0.2 升级：Windows 直接运行 setup.exe（版本递增自动卸旧装新）；
+  macOS 覆盖拖入；Linux `sudo dpkg -i`
+- 校验：`shasum -a 256 -c uniscrcpy-v1.0.3-*.sha256`；macOS 首次打开右键→打开；
+  Windows SmartScreen 选"仍要运行"

@@ -80,14 +80,28 @@ public final class PlayfairNative {
                     System.load(Path.of(explicit).toAbsolutePath().toString());
                 } else {
                     String name = System.mapLibraryName("uniscrcpy_playfair");
-                    // 先查 java.library.path
+                    // 查找顺序：① 应用数据目录（~/.uniscrcpy/lib，与 scrcpy-server.jar
+                    // 同款约定，run.sh 与打包 app 共用）→ ② 主 jar 同目录（jpackage
+                    // app-image：Contents/app/，随包分发形态）→ ③ java.library.path
                     boolean found = false;
-                    for (String dir : System.getProperty("java.library.path", "").split(File.pathSeparator)) {
-                        Path p = Path.of(dir, name);
-                        if (Files.isRegularFile(p)) {
+                    Path appLib = Path.of(System.getProperty("user.home"),
+                            ".uniscrcpy", "lib", name);
+                    Path besideJar = besideMainJar(name);
+                    for (Path p : java.util.List.of(appLib, besideJar)) {
+                        if (p != null && Files.isRegularFile(p)) {
                             System.load(p.toAbsolutePath().toString());
                             found = true;
                             break;
+                        }
+                    }
+                    if (!found) {
+                        for (String dir : System.getProperty("java.library.path", "").split(File.pathSeparator)) {
+                            Path p = Path.of(dir, name);
+                            if (Files.isRegularFile(p)) {
+                                System.load(p.toAbsolutePath().toString());
+                                found = true;
+                                break;
+                            }
                         }
                     }
                     if (!found) {
@@ -98,6 +112,18 @@ public final class PlayfairNative {
             } catch (Throwable t) {
                 loadError = t.toString();
             }
+        }
+    }
+
+    /** 主 jar（或 classes 目录）旁的库路径——jpackage app-image 的 Contents/app/。 */
+    private static Path besideMainJar(String name) {
+        try {
+            Path cs = Path.of(PlayfairNative.class.getProtectionDomain()
+                    .getCodeSource().getLocation().toURI());
+            Path dir = Files.isRegularFile(cs) ? cs.getParent() : cs;
+            return dir.resolve(name);
+        } catch (Exception e) {
+            return null;
         }
     }
 

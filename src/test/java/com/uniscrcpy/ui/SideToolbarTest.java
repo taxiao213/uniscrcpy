@@ -77,7 +77,7 @@ class SideToolbarTest {
                 .filter(c -> c instanceof javafx.scene.control.Button).count();
         long seps = toolbar.getChildren().stream()
                 .filter(c -> c instanceof javafx.scene.control.Separator).count();
-        assertThat(buttons).isEqualTo(12);
+        assertThat(buttons).isEqualTo(14);
         assertThat(seps).isEqualTo(2);
     }
 
@@ -161,5 +161,25 @@ class SideToolbarTest {
         assertThat(group.getBoundsInLocal().getWidth()).isPositive();
         var nav = onFx(() -> ToolIcons.navBack(19));
         assertThat(nav.getBoundsInLocal().getHeight()).isPositive();
+    }
+
+    @Test
+    @DisplayName("toolbar tooltips apply transparent popup scene fill and root style to avoid white square corners")
+    void tooltip_usesTransparentPopupAndRoundedClass() throws Exception {
+        var toolbar = onFx(() -> new SideToolbar(noopActions()));
+        var btn = (javafx.scene.control.Button) toolbar.getChildren().get(0);
+        var tp = btn.getTooltip();
+        assertThat(tp).isNotNull();
+        assertThat(tp.getStyleClass()).contains("tool-tip");
+        assertThat(MirrorWindow.toolbarCss())
+                .contains(".tooltip.tool-tip")
+                .contains("-fx-background-radius: 8");
+        onFx(() -> {
+            javafx.event.Event.fireEvent(tp,
+                    new javafx.stage.WindowEvent(tp, javafx.stage.WindowEvent.WINDOW_SHOWING));
+            return null;
+        });
+        assertThat(tp.getScene().getFill()).isEqualTo(javafx.scene.paint.Color.TRANSPARENT);
+        assertThat(tp.getScene().getRoot().getStyle()).contains("-fx-background-color: transparent");
     }
 }

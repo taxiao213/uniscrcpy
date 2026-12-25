@@ -1,6 +1,7 @@
 package com.uniscrcpy.ui;
 
 import com.uniscrcpy.adapter.DeviceCaps;
+import com.uniscrcpy.util.AppConfig;
 import com.uniscrcpy.util.I18n;
 import com.uniscrcpy.util.Platform;
 import javafx.geometry.Insets;
@@ -57,92 +58,145 @@ public final class SideToolbar extends VBox {
 
     private final Actions actions;
     private final DeviceCaps caps;
+    private final com.uniscrcpy.adapter.Platform platform;
+    private final AppConfig config;
     private final Popup menu = new Popup();
     /** 语言切换钩子（tooltip 文案重刷；菜单每次打开惰性重建，无需钩子）。窗口关闭必须 dispose。 */
     private final List<Runnable> langHooks = new ArrayList<>();
     private java.util.function.Consumer<I18n.Lang> langListener;
+    private java.util.function.Consumer<String> shortcutsListener;
+    private Runnable onCustomize;
 
     /** 全能力工具条（测试便捷入口；实际窗口按设备能力裁剪）。 */
     public SideToolbar(Actions actions) {
-        this(actions, DeviceCaps.android());
+        this(actions, DeviceCaps.android(), com.uniscrcpy.adapter.Platform.ANDROID, null);
     }
 
     /** 按设备能力矩阵渲染：不可用的按钮/菜单项不出现（而非置灰）。 */
     public SideToolbar(Actions actions, DeviceCaps caps) {
+        this(actions, caps, inferPlatform(caps), null);
+    }
+
+    /** 完整构造：按平台读取并监听自定义快捷按钮顺序。 */
+    public SideToolbar(Actions actions, DeviceCaps caps,
+                       com.uniscrcpy.adapter.Platform platform, AppConfig config) {
         this.actions = actions;
         this.caps = caps;
+        this.platform = platform == null ? inferPlatform(caps) : platform;
+        this.config = config;
         getStyleClass().add("tool-pill");
         setAlignment(Pos.CENTER);
         setSpacing(4);
 
+        rebuildButtons();
+        langListener = lang -> langHooks.forEach(Runnable::run);
+        I18n.addListener(langListener);
+        if (config != null) {
+            String myKey = ToolbarShortcut.configKey(this.platform);
+            shortcutsListener = changedKey -> {
+                if (myKey.equals(changedKey)) {
+                    if (javafx.application.Platform.isFxApplicationThread()) {
+                        rebuildButtons();
+                    } else {
+                        javafx.application.Platform.runLater(this::rebuildButtons);
+                    }
+                }
+            };
+            config.addToolbarShortcutsListener(shortcutsListener);
+        }
+    }
+
+    private static com.uniscrcpy.adapter.Platform inferPlatform(DeviceCaps caps) {
+        if (caps.displayPower()) {
+            return com.uniscrcpy.adapter.Platform.ANDROID;
+        }
+        if (caps.keys()) {
+            return com.uniscrcpy.adapter.Platform.HARMONY;
+        }
+        return com.uniscrcpy.adapter.Platform.IOS;
+    }
+
+    /** 注册「自定义快捷键」菜单动作（MirrorWindow 注入）。 */
+    public void setOnCustomize(Runnable onCustomize) {
+        this.onCustomize = onCustomize;
+    }
+
+    /** 按当前配置重建工具条按钮与分隔线；中间为空时自动合并分隔线。 */
+    public void rebuildButtons() {
+        langHooks.clear();
+        List<Node> kids = new ArrayList<>();
+
         Button close = iconButton(ToolIcons.svg(ToolIcons.CLOSE, ICON), "st.close");
+        close.setUserData("close");
         close.setOnAction(e -> actions.onClose().run());
         Button menuBtn = iconButton(ToolIcons.svg(ToolIcons.MENU, ICON), "st.menu");
+        menuBtn.setUserData("menu");
         menuBtn.setOnAction(e -> showMenu(menuBtn));
-        Button shot = iconButton(ToolIcons.svg(ToolIcons.CAMERA, ICON, true), "st.shot");
-        shot.setOnAction(e -> actions.onScreenshot().run());
-        Button rotate = iconButton(ToolIcons.svg(ToolIcons.ROTATE, ICON), "st.rotate");
-        rotate.setOnAction(e -> actions.onRotate().run());
-
-        List<Node> kids = new ArrayList<>();
         kids.add(close);
         kids.add(menuBtn);
-        kids.add(hSep());
-        if (caps.video()) {
-            kids.add(shot);
-        }
-        // 旋转独立裁剪（rotation 位）——⚠️ 不得与电源/音量同分支：iOS rotation=false
-        // 曾连带吞掉电源/音量（2026-12-01 spike 实锤回归）
-        if (caps.keys() && caps.rotation()) {
-            kids.add(rotate);
-        }
-        if (caps.keys()) {
-            // 熄屏投屏：面板灭、镜像继续（scrcpy SET_DISPLAY_POWER 专有）；激活态高亮
-            if (caps.displayPower()) {
-                Button screenOff = iconButton(ToolIcons.svg(ToolIcons.DARK_MODE, ICON), "st.screenOff");
-                screenOff.getStyleClass().add("screen-off-btn");
-                screenOff.setOnAction(e -> actions.onToggleScreenOff().run());
-                kids.add(screenOff);
-            }
-            Button power = iconButton(ToolIcons.svg(ToolIcons.POWER, ICON), "st.power");
-            power.setOnAction(e -> actions.onPower().run());
-            kids.add(power);
-            Button volUp = iconButton(ToolIcons.svg(ToolIcons.VOL_UP, ICON), "st.volUp");
-            volUp.setOnAction(e -> actions.onVolumeUp().run());
-            kids.add(volUp);
-            Button volDown = iconButton(ToolIcons.svg(ToolIcons.VOL_DOWN, ICON), "st.volDown");
-            volDown.setOnAction(e -> actions.onVolumeDown().run());
-            kids.add(volDown);
-        }
-        if (caps.text()) {
-            Button paste = iconButton(ToolIcons.svg(ToolIcons.PASTE, ICON), "st.paste");
-            paste.setOnAction(e -> actions.onPaste().run());
-            kids.add(paste);
-        }
-        if (caps.keys()) {
+
+        List<ToolbarShortcut> middle = ToolbarShortcut.loadFor(config, platform, caps);
+        boolean hasMiddle = !middle.isEmpty();
+        boolean hasBottom = caps.keys();
+
+        if (hasMiddle || hasBottom) {
             kids.add(hSep());
+        }
+        for (ToolbarShortcut item : middle) {
+            Button btn = iconButton(item.icon(ICON), item.labelKey());
+            btn.setUserData(item.id());
+            if (item == ToolbarShortcut.SCREEN_OFF) {
+                btn.getStyleClass().add("screen-off-btn");
+            } else if (item == ToolbarShortcut.TOP) {
+                btn.getStyleClass().add("top-btn");
+            }
+            btn.setOnAction(e -> actionFor(item).run());
+            kids.add(btn);
+        }
+        if (hasMiddle && hasBottom) {
+            kids.add(hSep());
+        }
+        if (hasBottom) {
             Button back = iconButton(ToolIcons.navBack(ICON), "st.back");
+            back.setUserData("back");
             back.setOnAction(e -> actions.onBack().run());
             kids.add(back);
             Button home = iconButton(ToolIcons.navHome(ICON), "st.home");
+            home.setUserData("home");
             home.setOnAction(e -> actions.onHome().run());
             kids.add(home);
             // 最近任务仅在有真实通道的平台渲染（iOS 27 HID 底缘手势区过滤——无通道不出现）
             if (caps.recentTasks()) {
                 Button recent = iconButton(ToolIcons.navRecent(ICON), "st.recent");
+                recent.setUserData("recent");
                 recent.setOnAction(e -> actions.onRecent().run());
                 kids.add(recent);
             }
         }
         getChildren().setAll(kids);
         refreshToggles();
-        langListener = lang -> langHooks.forEach(Runnable::run);
-        I18n.addListener(langListener);
     }
 
-    /** 窗口销毁时注销语言监听（MirrorWindow.closeSession 调用），防监听器泄漏。 */
+    private Runnable actionFor(ToolbarShortcut item) {
+        return switch (item) {
+            case SHOT -> actions.onScreenshot();
+            case ROTATE -> actions.onRotate();
+            case SCREEN_OFF -> actions.onToggleScreenOff();
+            case POWER -> actions.onPower();
+            case VOL_UP -> actions.onVolumeUp();
+            case VOL_DOWN -> actions.onVolumeDown();
+            case PASTE -> actions.onPaste();
+            case TOP -> actions.onToggleTop();
+            case TEXT_INPUT -> actions.onTextInput();
+        };
+    }
+
+    /** 窗口销毁时注销监听（MirrorWindow.closeSession 调用），防监听器泄漏。 */
     public void dispose() {
         I18n.removeListener(langListener);
+        if (config != null && shortcutsListener != null) {
+            config.removeToolbarShortcutsListener(shortcutsListener);
+        }
         langHooks.clear();
     }
 
@@ -170,14 +224,6 @@ public final class SideToolbar extends VBox {
                     sc(KeyCode.EQUALS, KeyCombination.SHIFT_DOWN), null, actions.onVolumeUp(), false));
             entries.add(new MenuEntry(t("st.volDown"), ToolIcons.svg(ToolIcons.VOL_DOWN, MENU_ICON),
                     sc(KeyCode.MINUS), null, actions.onVolumeDown(), false));
-            entries.add(new MenuEntry(t("st.back"), ToolIcons.navBack(MENU_ICON),
-                    sc(KeyCode.BACK_SPACE), null, actions.onBack(), false));
-            entries.add(new MenuEntry(t("st.home"), ToolIcons.navHome(MENU_ICON),
-                    sc(KeyCode.H, KeyCombination.SHIFT_DOWN), null, actions.onHome(), false));
-            if (caps.recentTasks()) {
-                entries.add(new MenuEntry(t("st.recent"), ToolIcons.navRecent(MENU_ICON),
-                        sc(KeyCode.O, KeyCombination.SHIFT_DOWN), null, actions.onRecent(), false));
-            }
             entries.add(new MenuEntry(t("st.power"), ToolIcons.svg(ToolIcons.POWER, MENU_ICON),
                     null, null, actions.onPower(), false));
         }
@@ -186,6 +232,17 @@ public final class SideToolbar extends VBox {
                     sc(KeyCode.V), null, actions.onPaste(), false));
             entries.add(new MenuEntry(t("st.textInput"), ToolIcons.svg(ToolIcons.KEYBOARD, MENU_ICON),
                     sc(KeyCode.I), null, actions.onTextInput(), false));
+        }
+        // 导航键固定排在「自定义快捷键」前
+        if (caps.keys()) {
+            entries.add(new MenuEntry(t("st.back"), ToolIcons.navBack(MENU_ICON),
+                    sc(KeyCode.BACK_SPACE), null, actions.onBack(), false));
+            entries.add(new MenuEntry(t("st.home"), ToolIcons.navHome(MENU_ICON),
+                    sc(KeyCode.H, KeyCombination.SHIFT_DOWN), null, actions.onHome(), false));
+            if (caps.recentTasks()) {
+                entries.add(new MenuEntry(t("st.recent"), ToolIcons.navRecent(MENU_ICON),
+                        sc(KeyCode.O, KeyCombination.SHIFT_DOWN), null, actions.onRecent(), false));
+            }
         }
         entries.add(new MenuEntry(t("st.about"), ToolIcons.svg(ToolIcons.INFO, MENU_ICON),
                 null, null, actions.onAbout(), false));
@@ -197,9 +254,10 @@ public final class SideToolbar extends VBox {
                 .toList();
     }
 
-    /** 熄屏按钮 active 高亮同步（toggle 后由 MirrorWindow 在 FX 线程调用）。 */
+    /** 熄屏/置顶按钮 active 高亮同步（toggle 后由 MirrorWindow 在 FX 线程调用）。 */
     public void refreshToggles() {
         markActive(".screen-off-btn", actions.screenOffState().getAsBoolean());
+        markActive(".top-btn", actions.topState().getAsBoolean());
     }
 
     private void markActive(String styleClass, boolean active) {
@@ -235,6 +293,15 @@ public final class SideToolbar extends VBox {
         List<MenuEntry> entries = menuEntries();
         for (int i = 0; i < entries.size(); i++) {
             if (i == entries.size() - 1) {
+                MenuEntry customize = new MenuEntry(t("st.customize"),
+                        ToolIcons.svg(ToolIcons.TUNE, MENU_ICON),
+                        null, null,
+                        () -> {
+                            if (onCustomize != null) {
+                                onCustomize.run();
+                            }
+                        }, false);
+                box.getChildren().add(menuRow(customize));
                 Separator sep = new Separator();
                 sep.getStyleClass().add("menu-sep");
                 VBox.setMargin(sep, new Insets(6, 10, 6, 10));
@@ -286,11 +353,32 @@ public final class SideToolbar extends VBox {
         b.setGraphic(icon);
         b.getStyleClass().add("tool-btn");
         javafx.scene.control.Tooltip tp = new javafx.scene.control.Tooltip(t(tipKey));
+        prepareTooltip(tp, b);
         b.setTooltip(tp);
         langHooks.add(() -> tp.setText(t(tipKey)));
         b.setMinSize(36, 36);
         b.setPrefSize(36, 36);
         return b;
+    }
+
+    /** Tooltip 是独立 PopupWindow：清除场景白底及 unified-theme.css .root 矩形背景，保留圆角。 */
+    static void prepareTooltip(javafx.scene.control.Tooltip tp, Node owner) {
+        tp.getStyleClass().add("tool-tip");
+        Runnable apply = () -> {
+            javafx.scene.Scene tipScene = tp.getScene();
+            if (tipScene == null) {
+                return;
+            }
+            if (owner != null && owner.getScene() != null) {
+                tipScene.getStylesheets().setAll(owner.getScene().getStylesheets());
+            }
+            tipScene.setFill(javafx.scene.paint.Color.TRANSPARENT);
+            if (tipScene.getRoot() != null) {
+                tipScene.getRoot().setStyle("-fx-background-color: transparent;");
+            }
+        };
+        tp.setOnShowing(e -> apply.run());
+        tp.setOnShown(e -> apply.run());
     }
 
     private static Separator hSep() {

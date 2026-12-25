@@ -9,6 +9,8 @@ import com.uniscrcpy.adapter.ios.pair.PairSetupHandler;
 import com.uniscrcpy.adapter.ios.pair.PairVerifyHandler;
 import com.uniscrcpy.adapter.ios.plist.BinaryPlistParser;
 import com.uniscrcpy.adapter.ios.plist.BinaryPlistWriter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -30,6 +32,8 @@ import java.util.function.Function;
  * Github: https://github.com/taxiao213
  */
 public final class AirPlaySessionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(AirPlaySessionHandler.class);
 
     /** SETUP 响应回给 iPhone 的端口集合（ReceiverService/IosSmoke 各自实现）。 */
     public interface MirrorPorts {
@@ -60,6 +64,8 @@ public final class AirPlaySessionHandler {
     private byte[] ekey;
     private byte[] eiv;
     private long streamConnectionId = -1;
+    /** uint64 streamConnectionID 高位可置 1（Java signed long < 0），须独立标记是否已解析。 */
+    private boolean hasStreamConnectionId;
     /** iPhone fp-setup 第二步的 164B 握手包（playfair_decrypt 的 keymsg）。 */
     private byte[] fpHandshake164;
     /** ekey 经 FairPlay 解出的 16B aeskey（库不可用时为 null）。 */
@@ -71,6 +77,24 @@ public final class AirPlaySessionHandler {
     private final MirrorPorts mirrorPorts;
     /** SETUP 完成后触发 NTP 客户端（timingPort 参数；调用方持有 sender 地址）。 */
     private final java.util.function.Consumer<Integer> ntpStarter;
+    /** 音频流（type 96）建立回调与音量回调（可选）。 */
+    private volatile AudioListener audioListener;
+
+    /** AirPlay 音频流（type 96）会话回调。 */
+    public interface AudioListener {
+        void onAudioSetup(byte[] videoKeyBase, byte[] rawAesKey, byte[] eiv,
+                          int ct, long audioFormat, int spf, int sr);
+
+        default void onVolumeDb(float db) {
+        }
+
+        default void onTeardown() {
+        }
+    }
+
+    public void setAudioListener(AudioListener listener) {
+        this.audioListener = listener;
+    }
 
     /** 客户端音量（SET_PARAMETER volume 写入 / GET_PARAMETER volume 读出）。 */
     private volatile float volume = 0.0f;
@@ -122,6 +146,12 @@ public final class AirPlaySessionHandler {
 
     /** 处理一条请求；返回 null = 已升级为流（不再走 HTTP）。 */
     public AirPlayResponse handle(AirPlayRequest req) {
+        // 请求级观测日志（/feedback 每秒心跳除外）：镜像列表连上却无画面时，
+        // 此序列展示 iPhone 会话推进到哪一步（pair→fp-setup→SETUP→RECORD→/stream）
+        if (!"/feedback".equals(req.path())) {
+            log.debug("AirPlay 请求: {} {} cseq={}", req.method(), req.path(),
+                    req.header("cseq"));
+        }
         AirPlayResponse resp = dispatch(req);
         if (resp != null) {
             // 真机要求：响应协议行跟随请求（RTSP/1.0）、CSeq 回显、Server 头
@@ -146,6 +176,7 @@ public final class AirPlaySessionHandler {
                 return setup(req);
             case "RECORD":
                 // 真机协议：RECORD 响应需带音频延迟与插孔状态头（UxPlay raop_handler_record）
+                log.info("AirPlay 会话 RECORD——协商完成，等待 iPhone GET /stream 升级推流");
                 return AirPlayResponse.ok()
                         .header("Audio-Latency", "11025")
                         .header("Audio-Jack-Status", "connected; type=analog");
@@ -153,6 +184,10 @@ public final class AirPlaySessionHandler {
                 return AirPlayResponse.ok().header("Public",
                         "SETUP, RECORD, FLUSH, TEARDOWN, OPTIONS, GET_PARAMETER, SET_PARAMETER");
             case "TEARDOWN":
+                AudioListener al = audioListener;
+                if (al != null) {
+                    al.onTeardown();
+                }
                 return AirPlayResponse.ok().header("Connection", "close");
             case "FLUSH":
                 return AirPlayResponse.ok();
@@ -206,6 +241,10 @@ public final class AirPlaySessionHandler {
         if (body.startsWith("volume: ")) {
             try {
                 volume = Float.parseFloat(body.substring(8).trim());
+                AudioListener al = audioListener;
+                if (al != null) {
+                    al.onVolumeDb(volume);
+                }
             } catch (NumberFormatException ignored) {
                 // 非法音量值忽略
             }
@@ -248,6 +287,7 @@ public final class AirPlaySessionHandler {
         if (slash >= 0 && slash + 1 < uri.length()) {
             try {
                 this.streamConnectionId = Long.parseUnsignedLong(uri.substring(slash + 1));
+                this.hasStreamConnectionId = true;
             } catch (NumberFormatException ignored) {
                 // URL 尾部非纯数字：无 streamConnectionID
             }
@@ -281,18 +321,41 @@ public final class AirPlaySessionHandler {
                 // streamConnectionID 可能出现在 stream 条目里而非 URL 尾部
                 if (sm.get("streamConnectionID") instanceof Number sid) {
                     this.streamConnectionId = sid.longValue();
+                    this.hasStreamConnectionId = true;
                 }
                 long type = u16(sm.get("type"));
                 if (type == 110) {
-                    if (videoKeyBase != null && streamConnectionId >= 0) {
+                    if (videoKeyBase != null && hasStreamConnectionId) {
                         videoCrypto = MirroringCrypto.fromAudioKey(videoKeyBase, streamConnectionId);
                         streamParser.setCrypto(videoCrypto);
+                        log.info("AirPlay 视频解密已就绪: streamConnectionID={} ecdh={}",
+                                Long.toUnsignedString(streamConnectionId), ecdhSecret() != null);
+                    } else {
+                        log.warn("AirPlay 视频解密未就绪: videoKeyBase={} hasScid={}",
+                                videoKeyBase != null, hasStreamConnectionId);
                     }
                     Map<String, Object> r = new LinkedHashMap<>();
                     r.put("dataPort", (long) mirrorPorts.mirrorTcpPort());
                     r.put("type", 110L);
+                    // streamConnectionID 必须回显（UxPlay 真机响应必含字段）：
+                    // iPhone 以此定位镜像会话，缺失则停在 SETUP2 后不推任何流
+                    //（2026-12-23 真机实测：旧响应缺此键，iPhone 无流推送会话卡死）
+                    if (hasStreamConnectionId) {
+                        r.put("streamConnectionID", streamConnectionId);
+                    }
                     out.add(r);
                 } else if (type == 96) {
+                    int ct = sm.get("ct") instanceof Number n ? n.intValue() : 0;
+                    long audioFormat = sm.get("audioFormat") instanceof Number n ? n.longValue() : 0L;
+                    int spf = sm.get("spf") instanceof Number n ? n.intValue() : 0;
+                    int sr = u16(sm.get("sr"));
+                    log.info("AirPlay 音频 SETUP(type=96): ct={} audioFormat=0x{} spf={} sr={} keyReady={}",
+                            ct, Long.toHexString(audioFormat), spf, sr,
+                            videoKeyBase != null && eiv != null);
+                    AudioListener al = audioListener;
+                    if (al != null) {
+                        al.onAudioSetup(videoKeyBase, aeskey, eiv, ct, audioFormat, spf, sr);
+                    }
                     Map<String, Object> r = new LinkedHashMap<>();
                     r.put("dataPort", (long) mirrorPorts.audioUdpPort());
                     r.put("controlPort", (long) mirrorPorts.audioControlUdpPort());
@@ -361,13 +424,17 @@ public final class AirPlaySessionHandler {
      */
     private void deriveVideoKeyBase() {
         if (ekey == null || fpHandshake164 == null) {
+            log.warn("FairPlay 密钥材料缺失: ekey={} fpHandshake164={}",
+                    ekey != null, fpHandshake164 != null);
             return;
         }
         try {
             aeskey = com.uniscrcpy.adapter.ios.crypto.PlayfairNative.decrypt(fpHandshake164, ekey);
             videoKeyBase = MirroringCrypto.hashWithEcdh(aeskey, ecdhSecret());
+            log.info("FairPlay 视频密钥基已派生 (ecdh={})", ecdhSecret() != null);
         } catch (RuntimeException | LinkageError e) {
             // 库未加载、符号不匹配或解密失败：保持 null（不能拖垮 SETUP 响应）
+            log.warn("FairPlay 视频密钥派生失败（AirPlay 将无法解密画面）: {}", e.toString());
         }
     }
 
@@ -538,6 +605,7 @@ public final class AirPlaySessionHandler {
     /** /stream：101 升级后连接转为镜像流。 */
     private AirPlayResponse stream(AirPlayRequest req) {
         streamUpgraded = true;
+        log.info("AirPlay 流升级（GET /stream → PTTH 反向流）——iPhone 开始推镜像帧");
         videoListener.onStreamReady();
         return AirPlayResponse.status(101)
                 .header("Upgrade", "PTTH/1.0")

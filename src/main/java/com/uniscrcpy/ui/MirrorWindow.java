@@ -3,6 +3,7 @@ package com.uniscrcpy.ui;
 import com.uniscrcpy.adapter.DeviceAdapter;
 import com.uniscrcpy.core.control.InputForwarder;
 import com.uniscrcpy.device.DeviceInfo;
+import com.uniscrcpy.util.AppConfig;
 import com.uniscrcpy.util.I18n;
 import com.uniscrcpy.core.session.MirrorSession;
 import com.uniscrcpy.core.session.SessionManager;
@@ -68,6 +69,7 @@ public final class MirrorWindow {
     private volatile Runnable videoOkSink;
     /** 会话槽位（""=首会话；Android 多开 "#2"/"#3"…）。 */
     private String slot = "";
+    private AppConfig appConfig;
     // 旋转窗口尺寸锚点：以打开时的窗口为竖屏基准，旋转时做绝对交换（非增量），
     // 杜绝「增量 delta + 最小尺寸钳制」造成的宽度单调漂移（真机 bug：连点旋转越拉越宽）
     private double rotateAnchorW;
@@ -81,14 +83,27 @@ public final class MirrorWindow {
 
     public void open(DeviceInfo device, VideoConfig config, boolean controlEnabled,
                      SessionManager sessions, DeviceAdapter adapter, String sessionSlot) {
+        open(device, config, controlEnabled, sessions, adapter, sessionSlot, null);
+    }
+
+    public void open(DeviceInfo device, VideoConfig config, boolean controlEnabled,
+                     SessionManager sessions, DeviceAdapter adapter, String sessionSlot,
+                     AppConfig appConfig) {
         this.device = device;
         this.sessions = sessions;
         this.adapter = adapter;
         this.slot = sessionSlot == null ? "" : sessionSlot;
+        this.appConfig = appConfig;
         // 渲染器预建：窗口立即上屏（状态栏显示连接进度），会话在后台异步建立。
         // 会话构造含 hdc 调用、startCaptureScreen 设备握手最长 5s+，放 FX 线程会
         // 把主窗口一起冻结（v1.0.3 修复「双击后 10 秒黑屏」的观感问题）
         com.uniscrcpy.core.render.FrameRenderer renderer = new com.uniscrcpy.core.render.FrameRenderer();
+        // AirPlay 会话绿屏缓解（2026-12-25）：iOS 16 编码器连接后的首 GOP 是渐进
+        // 刷新（GDR）——解码输出大面积暗绿（未参考区域）+ 内容交错 = 绿屏/花屏。
+        // GDR 暗绿残帧不渲染，首个完整画面出现即恢复（详见 FrameRenderer 注释）
+        if (device.serial().startsWith("/")) {
+            renderer.enableGreenGate();
+        }
         ImageView view = renderer.getView();
         view.setPreserveRatio(true);
         // 圆角裁剪 + 投影，营造设备悬浮感
@@ -135,7 +150,8 @@ public final class MirrorWindow {
         });
 
         // 工具条按设备能力矩阵裁剪（会话异步建立前就要定 UI：不可用的功能不出现）
-        this.toolbar = new SideToolbar(buildActions(), capsFor(device));
+        this.toolbar = new SideToolbar(buildActions(), capsFor(device), device.platform(), appConfig);
+        this.toolbar.setOnCustomize(() -> ToolbarShortcutDialog.show(stage, device.platform(), appConfig));
         SideToolbar toolbar = this.toolbar;
         StackPane toolbarHolder = new StackPane(toolbar);
         toolbarHolder.setPadding(new Insets(2, 18, 2, 0));
@@ -183,8 +199,16 @@ public final class MirrorWindow {
         registerAccelerators(scene, toolbar);
         // 语言跟随控制中心：只刷状态栏/工具条文字层，不触碰视频管线（零花屏风险）
         langListener = lang -> {
-            if (lastStatusKey != null && !windowClosed) {
+            if (windowClosed) {
+                return;
+            }
+            if (lastStatusKey != null) {
                 statusBar.setText(t(lastStatusKey, lastStatusArgs));
+            } else if (session != null) {
+                String s = session.translatedStatus();
+                if (s != null) {
+                    statusBar.setText(s);
+                }
             }
         };
         I18n.addListener(langListener);
@@ -766,7 +790,7 @@ public final class MirrorWindow {
             status("mw.clipEmpty");
             return;
         }
-        session.textInjector().injectNow(text);
+        session.textInjector().paste(text);
         status("mw.textSent", String.valueOf(text.length()));
     }
 
@@ -833,6 +857,9 @@ public final class MirrorWindow {
     private void onToggleTop() {
         alwaysOnTop = !alwaysOnTop;
         stage.setAlwaysOnTop(alwaysOnTop);
+        if (toolbar != null) {
+            toolbar.refreshToggles();
+        }
         // 状态栏提示是即时的（会被每秒 FPS 统计覆盖）；持久状态见菜单「窗口置顶」的 ✓ 标记
         status(alwaysOnTop ? "mw.pinned" : "mw.unpinned");
     }
@@ -920,6 +947,18 @@ public final class MirrorWindow {
                 .menu-shortcut { -fx-text-fill: #a9b3c4; -fx-font-size: 12; }
                 .menu-check { -fx-text-fill: #34d399; -fx-font-size: 13; -fx-font-weight: bold; }
                 .menu-sep { -fx-background-color: rgba(255, 255, 255, 0.10); }
+                .tooltip.tool-tip {
+                    -fx-background-color: rgba(27, 32, 43, 0.96);
+                    -fx-background-radius: 8;
+                    -fx-background-insets: 0;
+                    -fx-border-color: rgba(255, 255, 255, 0.14);
+                    -fx-border-radius: 8;
+                    -fx-border-width: 1;
+                    -fx-text-fill: #e8eaf0;
+                    -fx-font-size: 12px;
+                    -fx-padding: 6 10 6 10;
+                    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.45), 10, 0, 0, 2);
+                }
                 .about-dialog { -fx-background-color: #FFFFFF; }
                 .about-dialog .button {
                     -fx-background-color: #5b8cff;

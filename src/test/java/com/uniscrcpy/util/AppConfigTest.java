@@ -57,4 +57,35 @@ class AppConfigTest {
         assertThat(cfg.bitRateMbps()).isEqualTo(30);
         assertThat(cfg.fps()).isEqualTo(60);
     }
+
+    @Test
+    @DisplayName("persists per-platform toolbar shortcuts including explicit empty value")
+    void toolbarShortcuts_roundTripAndEmpty(@TempDir Path dir) {
+        Path file = dir.resolve("config.properties");
+        AppConfig cfg = AppConfig.load(file);
+        assertThat(cfg.toolbarShortcuts("android")).isNull();
+
+        cfg.setToolbarShortcuts("android", "top,shot,power");
+        cfg.setToolbarShortcuts("ios", "");
+        cfg.setToolbarShortcuts("harmony", "paste,textInput");
+        cfg.save();
+
+        AppConfig loaded = AppConfig.load(file);
+        assertThat(loaded.toolbarShortcuts("android")).isEqualTo("top,shot,power");
+        assertThat(loaded.toolbarShortcuts("ios")).isEqualTo("");
+        assertThat(loaded.toolbarShortcuts("harmony")).isEqualTo("paste,textInput");
+    }
+
+    @Test
+    @DisplayName("toolbar shortcuts listeners notify and can be removed")
+    void toolbarShortcuts_listeners(@TempDir Path dir) {
+        AppConfig cfg = AppConfig.load(dir.resolve("config.properties"));
+        java.util.List<String> events = new java.util.ArrayList<>();
+        java.util.function.Consumer<String> listener = events::add;
+        cfg.addToolbarShortcutsListener(listener);
+        cfg.notifyToolbarShortcutsChanged("ios");
+        cfg.removeToolbarShortcutsListener(listener);
+        cfg.notifyToolbarShortcutsChanged("android");
+        assertThat(events).containsExactly("ios");
+    }
 }

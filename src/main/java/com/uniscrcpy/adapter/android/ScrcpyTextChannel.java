@@ -13,11 +13,16 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Android 文本通道：INJECT_TEXT 整段注入（走设备焦点输入框，天然支持中文）。
- * 与鸿蒙 TextInjector 的差异：scrcpy 无需锚点（焦点即设备侧当前输入框），
- * setAnchor 为 no-op；单条 INJECT_TEXT ≤300 UTF-8 字节，超长分段。
+ * Android 文本通道：
+ * <ul>
+ *   <li>单行纯 ASCII 键盘输入走 INJECT_TEXT（快，不覆盖设备剪贴板）；</li>
+ *   <li>中文/非 ASCII/多行文本及粘贴按钮走 TYPE_SET_CLIPBOARD(paste=true)——
+ *       scrcpy server 的 INJECT_TEXT 仅经 KeyCharacterMap 支持 ASCII，会直接丢弃中文。</li>
+ * </ul>
+ * 与鸿蒙 TextInjector 的差异：scrcpy 无需锚点（焦点即设备侧当前输入框），setAnchor 为 no-op。
  *
  * @Author: taxiao
  * Github: https://github.com/taxiao213
@@ -27,10 +32,13 @@ public final class ScrcpyTextChannel implements TextChannel {
     private static final Logger log = LoggerFactory.getLogger(ScrcpyTextChannel.class);
     /** 打字攒批间隔（与鸿蒙 TextInjector v1.0.3 的 80ms 对齐）。 */
     private static final long BATCH_DELAY_MS = 80;
+    /** scrcpy 3.3.4 SET_CLIPBOARD 文本 UTF-8 最大字节数（256KB - 14B 头部）。 */
+    static final int CLIPBOARD_TEXT_MAX_BYTES = (1 << 18) - 14;
 
     private final ScrcpyConnection connection;
     private final StringBuilder batch = new StringBuilder();
     private final ScheduledExecutorService scheduler;
+    private final AtomicLong clipboardSeq = new AtomicLong(1);
     private ScheduledFuture<?> scheduledFlush;
     private boolean closed;
 
@@ -61,7 +69,7 @@ public final class ScrcpyTextChannel implements TextChannel {
 
     @Override
     public synchronized void injectNow(String text) {
-        if (closed || text.isEmpty()) {
+        if (closed || text == null || text.isEmpty()) {
             return;
         }
         if (!batch.isEmpty()) {
@@ -69,6 +77,18 @@ public final class ScrcpyTextChannel implements TextChannel {
             batch.setLength(0);
         }
         send(text);
+    }
+
+    @Override
+    public synchronized void paste(String text) {
+        if (closed || text == null || text.isEmpty()) {
+            return;
+        }
+        if (!batch.isEmpty()) {
+            send(batch.toString());
+            batch.setLength(0);
+        }
+        sendClipboardPaste(text);
     }
 
     @Override
@@ -108,8 +128,15 @@ public final class ScrcpyTextChannel implements TextChannel {
         }
     }
 
-    /** 分段注入（每段 ≤300 UTF-8 字节，按字符边界切）。 */
+    /**
+     * 含非 ASCII（中文/emoji/全角符号）或换行时走 SET_CLIPBOARD(paste=true)，
+     * 纯单行 ASCII 走 INJECT_TEXT 分段注入。
+     */
     private void send(String text) {
+        if (needsClipboard(text)) {
+            sendClipboardPaste(text);
+            return;
+        }
         for (String seg : splitUtf8(text, ControlMessageWriter.INJECT_TEXT_MAX_BYTES)) {
             try {
                 connection.writer().writeInjectText(seg);
@@ -122,6 +149,50 @@ public final class ScrcpyTextChannel implements TextChannel {
                 return;
             }
         }
+    }
+
+    private void sendClipboardPaste(String text) {
+        String payload = truncateUtf8(text, CLIPBOARD_TEXT_MAX_BYTES);
+        if (payload.length() < text.length()) {
+            log.warn("SET_CLIPBOARD truncated from {} to {} chars", text.length(), payload.length());
+        }
+        try {
+            long seq = clipboardSeq.getAndIncrement();
+            connection.noteSentClipboard(payload);
+            connection.writer().writeSetClipboard(seq, true, payload);
+            log.debug("SET_CLIPBOARD paste ok seq={} ({} chars)", seq, payload.length());
+        } catch (IOException e) {
+            log.warn("SET_CLIPBOARD paste failed: {}", e.toString());
+        } catch (com.uniscrcpy.adapter.AdapterException e) {
+            log.warn("SET_CLIPBOARD skipped (control socket not ready): {}", e.toString());
+        }
+    }
+
+    /** 是否必须走剪贴板粘贴（含非 ASCII 字符或换行符）。包可见便于单测。 */
+    static boolean needsClipboard(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c > 0x7F || c == '\n' || c == '\r') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 按 UTF-8 字节上限在码点边界截断，避免截断多字节字符或代理对。包可见便于单测。 */
+    static String truncateUtf8(String text, int maxBytes) {
+        int bytes = 0;
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            int charCount = Character.charCount(cp);
+            int cpBytes = new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8).length;
+            if (bytes + cpBytes > maxBytes) {
+                return text.substring(0, i);
+            }
+            bytes += cpBytes;
+            i += charCount;
+        }
+        return text;
     }
 
     /** UTF-8 字节上限内按字符边界切段；包可见便于单测。 */

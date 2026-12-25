@@ -60,6 +60,17 @@ public final class AirPlayReceiverService implements AutoCloseable {
     private volatile java.util.function.Consumer<byte[]> mirrorTap;
     private final Map<String, Socket> activeSenders = new ConcurrentHashMap<>();
     private final Map<String, PublicKey> pairings = new ConcurrentHashMap<>();
+    private volatile AirPlayAudioPlayer activeAudio;
+    /** 投屏窗口关闭时静音，避免关闭投屏后声音仍在后台播放（默认静音直到投屏窗口打开）。 */
+    private volatile boolean audioMuted = true;
+
+    public void setAudioMuted(boolean muted) {
+        this.audioMuted = muted;
+        AirPlayAudioPlayer ap = activeAudio;
+        if (ap != null) {
+            ap.setMuted(muted);
+        }
+    }
 
     public AirPlayReceiverService(int port, IosKeys identity, String deviceName,
                                   com.uniscrcpy.adapter.ios.mdns.AirPlayAdvertiser advertiser,
@@ -79,10 +90,24 @@ public final class AirPlayReceiverService implements AutoCloseable {
         serverSocket = new ServerSocket();
         serverSocket.setReuseAddress(true);
         serverSocket.bind(new InetSocketAddress(port), ACCEPT_BACKLOG);
-        // 端口束（timing/event/audio UDP + mirror TCP）：SETUP 响应告知 iPhone
+        // 端口束（timing/event/audio UDP + mirror TCP/UDP）：SETUP 响应告知 iPhone
         udpPorts = new AirPlayUdpPorts();
         udpPorts.setMirrorConsumer(this::handleMirror);
         udpPorts.startMirrorAccept();
+        // UxPlay type 110 协议：iPhone 对 dataPort 发 UDP 推流（每包
+        // [8B streamConnectionID LE][加密视频载荷]）；TCP 反向流为 iOS 17+ 模式。
+        // 此前只开 TCP——iOS 16.7.16 真机 UDP 推流收不到，会话卡"未就绪"（实锤）
+        udpPorts.startMirrorUdpLoop(this::handleMirrorUdp);
+        udpPorts.startAudioLoops(
+                (data, len) -> {
+                    AirPlayAudioPlayer ap = activeAudio;
+                    if (ap != null) {
+                        ap.onRtpPacket(data, len);
+                    }
+                },
+                (data, len) -> {
+                    // 消费 RTCP 控制/同步包，避免回送 ICMP Port Unreachable
+                });
         acceptThread = new Thread(this::acceptLoop, "airplay-receiver-accept");
         acceptThread.setDaemon(true);
         acceptThread.start();
@@ -95,8 +120,31 @@ public final class AirPlayReceiverService implements AutoCloseable {
         this.mirrorTap = tap;
     }
 
-    /** mirror 流连接处理：解析 128B 头分帧 → Annex B；解析失败落原始字节。 */
+    private final java.util.concurrent.atomic.AtomicBoolean firstUdpLogged =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * mirror UDP 端口观测器（真机 iOS 16.7 推流走 TCP，192MB tap 取证零 UDP 帧）。
+     * 仅记首包做协议形态监控——**绝不过解密器**：UDP 分帧假设未经证实，一旦误喂
+     * 共享 parser 会污染 TCP keystream 造成整段乱码（2026-12-25 修复原则）。
+     */
+    private void handleMirrorUdp(java.net.DatagramPacket pkt) {
+        if (firstUdpLogged.compareAndSet(false, true)) {
+            log.info("mirror UDP 首包（{}B，from {}）——真机镜像流经 TCP 接收，此包仅留证不解析",
+                    pkt.getLength(), pkt.getAddress());
+        }
+    }
+
+    private final java.util.concurrent.atomic.AtomicBoolean firstVideoOkLogged =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicBoolean firstVideoErrLogged =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /** mirror 流连接处理：解析 128B 头分帧 → Annex B；解析失败落原始字节。
+     *  每连接独立 parser（keystream 从 IV 重置——iPhone 每条 mirror TCP 连接独立
+     *  计数，2026-12-25 tap 取证实锤；共用连接间延续 keystream 是重连后黑屏根因）。 */
     private void handleMirror(Socket socket) {
+        MirroringStreamParser p = streamParser.freshConnection();
         try (socket) {
             java.io.InputStream in = new java.io.FilterInputStream(socket.getInputStream()) {
                 @Override
@@ -113,28 +161,71 @@ public final class AirPlayReceiverService implements AutoCloseable {
                     return n;
                 }
             };
+            // AU 合并（2026-12-25 绿屏根因修复）：iPhone 把一幅图像拆成多个 type-0
+            // 包（续片 first_mb_in_slice>0），逐包直喂解码器会把续片当新帧、解出
+            // 全零帧（YUV 0,0,0=绿）覆盖 IDR——AVFrame 探针实锤 key=1 帧后紧跟
+            // key=0 全零帧。以「新图像首切片」为界跨包拼接，整 AU 一次性下发
+            java.io.ByteArrayOutputStream pending = new java.io.ByteArrayOutputStream(96 * 1024);
             while (true) {
-                Object[] pkt = streamParser.readPacket(in);
+                Object[] pkt;
+                try {
+                    pkt = p.readPacket(in);
+                } catch (IOException e) {
+                    // 头/长度异常（格式与真机流不匹配）——payloadSize insane 时带头 hex
+                    log.warn("mirror 流解析异常: {}（原始字节已留存 /tmp/uniscrcpy-mirror-tap.bin）",
+                            e.getMessage());
+                    break;
+                }
                 if (pkt == null) {
                     break;
                 }
                 int pktType = (int) pkt[0];
                 byte[] payload = (byte[]) pkt[1];
-                if (pktType == MirroringStreamParser.PKT_VIDEO_ENCRYPTED
-                        || pktType == MirroringStreamParser.PKT_SPS_PPS_PLAIN) {
-                    try {
-                        byte[] annexB = streamParser.videoPayloadToAnnexB(pktType, payload);
-                        if (annexB.length > 0) {
-                            listener.onVideo("mirror", annexB);
-                        }
-                    } catch (RuntimeException e) {
-                        // 解密密钥未就绪（playfair 待移植）：原始字节已由 tap 留存
-                        log.debug("mirror 包解析失败（预期：解密未启用）: {}", e.getMessage());
+                if (pktType != MirroringStreamParser.PKT_VIDEO_ENCRYPTED
+                        && pktType != MirroringStreamParser.PKT_SPS_PPS_PLAIN) {
+                    continue; // type-5 报告等不占 keystream（UxPlay 同款），直丢
+                }
+                try {
+                    byte[] annexB = p.videoPayloadToAnnexB(pktType, payload);
+                    if (annexB.length == 0) {
+                        continue;
                     }
+                    if (pktType == MirroringStreamParser.PKT_VIDEO_ENCRYPTED
+                            && pending.size() == 0 && firstVideoOkLogged.compareAndSet(false, true)
+                            && annexB.length > 4) {
+                        log.info("mirror 首帧视频解密成功: {}B -> annexB {}B, nal0=0x{}",
+                                payload.length, annexB.length,
+                                Integer.toHexString(annexB[4] & 0xFF));
+                    }
+                    if (pktType == MirroringStreamParser.PKT_SPS_PPS_PLAIN) {
+                        flushAu(pending, listener);
+                        listener.onVideo("mirror", annexB);
+                        continue;
+                    }
+                    if (MirroringStreamParser.startsNewPicture(annexB)) {
+                        flushAu(pending, listener);
+                        pending.reset();
+                    }
+                    pending.write(annexB, 0, annexB.length);
+                } catch (RuntimeException e) {
+                    if (firstVideoErrLogged.compareAndSet(false, true)) {
+                        log.warn("mirror 首包解析失败 type=0x{} len={}: {}",
+                                Integer.toHexString(pktType), payload.length, e.toString());
+                    }
+                    log.debug("mirror 包解析失败: {}", e.getMessage());
+                    pending.reset(); // 错位残片作废，等下一个干净 AU 边界
                 }
             }
+            // 连接结束的半截 AU 作废（残帧喂新解码器只会再出全零）
         } catch (IOException e) {
             log.debug("mirror 连接结束: {}", e.getMessage());
+        }
+    }
+
+    private static void flushAu(java.io.ByteArrayOutputStream pending, Listener listener) {
+        if (pending.size() > 0) {
+            listener.onVideo("mirror", pending.toByteArray());
+            pending.reset();
         }
     }
 
@@ -194,16 +285,68 @@ public final class AirPlayReceiverService implements AutoCloseable {
                             client.start();
                         }
                     });
-            while (!socket.isClosed() && !handler.isStreamUpgraded()) {
-                AirPlayRequest req = AirPlayRequest.read(in);
-                if (req == null) {
-                    return;
+            java.util.concurrent.atomic.AtomicReference<AirPlayAudioPlayer> sessionAudio =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            handler.setAudioListener(new AirPlaySessionHandler.AudioListener() {
+                @Override
+                public void onAudioSetup(byte[] videoKeyBase, byte[] rawAesKey, byte[] eiv,
+                                         int ct, long audioFormat, int spf, int sr) {
+                    AirPlayAudioPlayer prev = sessionAudio.getAndSet(null);
+                    if (prev != null) {
+                        prev.close();
+                    }
+                    try {
+                        AirPlayAudioPlayer ap = new AirPlayAudioPlayer(
+                                videoKeyBase, rawAesKey, eiv, ct, audioFormat, spf, sr);
+                        ap.setMuted(audioMuted);
+                        ap.start();
+                        sessionAudio.set(ap);
+                        activeAudio = ap;
+                    } catch (Throwable t) {
+                        // 音频异常不阻断视频镜像
+                        log.warn("AirPlay 音频启动失败（继续仅视频）: {}", t.toString());
+                    }
                 }
-                AirPlayResponse resp = handler.handle(req);
-                resp.writeTo(out);
-            }
-            if (handler.isStreamUpgraded()) {
-                handler.pumpStream(in);
+
+                @Override
+                public void onVolumeDb(float db) {
+                    AirPlayAudioPlayer ap = sessionAudio.get();
+                    if (ap != null) {
+                        ap.setVolumeDb(db);
+                    }
+                }
+
+                @Override
+                public void onTeardown() {
+                    AirPlayAudioPlayer ap = sessionAudio.getAndSet(null);
+                    if (ap != null) {
+                        if (activeAudio == ap) {
+                            activeAudio = null;
+                        }
+                        ap.close();
+                    }
+                }
+            });
+            try {
+                while (!socket.isClosed() && !handler.isStreamUpgraded()) {
+                    AirPlayRequest req = AirPlayRequest.read(in);
+                    if (req == null) {
+                        return;
+                    }
+                    AirPlayResponse resp = handler.handle(req);
+                    resp.writeTo(out);
+                }
+                if (handler.isStreamUpgraded()) {
+                    handler.pumpStream(in);
+                }
+            } finally {
+                AirPlayAudioPlayer ap = sessionAudio.getAndSet(null);
+                if (ap != null) {
+                    if (activeAudio == ap) {
+                        activeAudio = null;
+                    }
+                    ap.close();
+                }
             }
         } catch (IOException e) {
             log.debug("AirPlay 会话 {} 结束: {}", remote, e.getMessage());
@@ -233,6 +376,11 @@ public final class AirPlayReceiverService implements AutoCloseable {
         if (udpPorts != null) {
             udpPorts.close();
             udpPorts = null;
+        }
+        AirPlayAudioPlayer ap = activeAudio;
+        activeAudio = null;
+        if (ap != null) {
+            ap.close();
         }
         try {
             serverSocket.close();

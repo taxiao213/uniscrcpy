@@ -424,6 +424,21 @@ public final class ScrcpyConnection implements DeviceConnection {
     static final int DEVICE_MSG_TYPE_ACK_CLIPBOARD = 1;
     /** 剪贴板内容长度上限（防协议错乱后 OOM）。 */
     static final int CLIPBOARD_MAX_LENGTH = 1 << 20;
+    /** 最近一次宿主主动写入设备剪贴板的文本与时间（ms），用于抑制 autosync 回显误提示。 */
+    private volatile String lastSentClipboardText;
+    private volatile long lastSentClipboardAtMs;
+    private static final long CLIPBOARD_ECHO_WINDOW_MS = 1500;
+
+    void noteSentClipboard(String text) {
+        lastSentClipboardText = text;
+        lastSentClipboardAtMs = System.currentTimeMillis();
+    }
+
+    boolean isClipboardEcho(String text) {
+        String last = lastSentClipboardText;
+        return last != null && last.equals(text)
+                && System.currentTimeMillis() - lastSentClipboardAtMs < CLIPBOARD_ECHO_WINDOW_MS;
+    }
 
     /**
      * 启动控制套接字设备消息读取线程：scrcpy server 会在此通道异步推送
@@ -452,6 +467,10 @@ public final class ScrcpyConnection implements DeviceConnection {
                             break;
                         }
                         String text = new String(data, java.nio.charset.StandardCharsets.UTF_8);
+                        if (isClipboardEcho(text)) {
+                            log.debug("device clipboard echo suppressed ({} chars)", text.length());
+                            continue;
+                        }
                         var sink = clipboardSink;
                         if (sink != null && !text.isEmpty()) {
                             try {
@@ -461,7 +480,9 @@ public final class ScrcpyConnection implements DeviceConnection {
                             }
                         }
                     } else if (type == DEVICE_MSG_TYPE_ACK_CLIPBOARD) {
-                        in.readInt(); // seq（宿主→设备方向的确认；单向推送不关心）
+                        // scrcpy 3.x 协议中 ACK sequence 为 8 字节 long（此前误读 4 字节 int 会导致流错位）
+                        long seq = in.readLong();
+                        log.debug("device clipboard ack seq={}", seq);
                     } else {
                         log.warn("unknown device message type {}, reader stops", type);
                         break; // 未知类型无法重同步

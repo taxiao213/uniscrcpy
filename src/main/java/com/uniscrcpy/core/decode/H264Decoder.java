@@ -118,6 +118,19 @@ public final class H264Decoder implements AutoCloseable {
     }
 
     /**
+     * 临时诊断（AirPlay 160x120 伪帧定位 2026-12-25）：解析参数集并返回 avcodec
+     * 认知的分辨率 [width, height]。用完即删。
+     */
+    public static int[] probeParamSize(byte[] annexBParams) {
+        H264Decoder d = new H264Decoder(annexBParams);
+        try {
+            return new int[]{d.ctx.width(), d.ctx.height()};
+        } finally {
+            d.close();
+        }
+    }
+
+    /**
      * 投喂一个完整 access unit；解码出一帧则返回，否则（参数集、被参考帧缺失等）返回 null。
      * 输出原始尺寸。
      */
@@ -198,6 +211,78 @@ public final class H264Decoder implements AutoCloseable {
         return false;
     }
 
+    /** 临时诊断（AirPlay 绿屏定位 2026-12-25）：前 10 帧的 AVFrame 实况。用完即删。 */
+    private int probeBudget = 10;
+    /** 渐进刷新残帧过滤计数（诊断用）。 */
+    private int chromaBlankSkipped;
+
+    private void probeFirstFrames(org.bytedeco.ffmpeg.avutil.AVFrame f) {
+        if (probeBudget-- <= 0) {
+            return;
+        }
+        try {
+            int ls0 = f.linesize(0);
+            java.util.HexFormat hf = java.util.HexFormat.of();
+            byte[] y = new byte[16];
+            byte[] u = new byte[16];
+            byte[] v = new byte[16];
+            f.data(0).position(0).get(y);
+            if (f.data(1) != null && !f.data(1).isNull()) f.data(1).position(0).get(u);
+            if (f.data(2) != null && !f.data(2).isNull()) f.data(2).position(0).get(v);
+            // 采样帧中部 Y 行（stride 错位/全零一眼可辨）
+            byte[] yMid = new byte[16];
+            f.data(0).position((long) ls0 * (f.height() / 2)).get(yMid);
+            log.info("AVFrame 探针#{}: {}x{} fmt={} key={} Y[0:16]={} Y[mid]={} U={} V={} "
+                            + "chromaBlankSkipped={}",
+                    10 - probeBudget, f.width(), f.height(), f.format(), f.key_frame(),
+                    hf.formatHex(y), hf.formatHex(yMid), hf.formatHex(u), hf.formatHex(v),
+                    chromaBlankSkipped);
+        } catch (Exception e) {
+            log.debug("AVFrame 探针失败: {}", e.toString());
+        }
+    }
+
+    /**
+     * 色度空白帧判定（渐进刷新残帧，2026-12-25 绿屏根因）：iPhone（iOS 16 系编码器，
+     * AirPlay 与 daemon H264 流同款）连接后首帧只内编码画面的一部分，其余区域以
+     * 无参考切片出现——avcodec 输出未参考区域全零的帧（YUV 0,0,0 渲染 = 纯绿，
+     * 且覆盖有效 IDR 帧）。色度网格采样大面积精确为 0（真实内容中性色度 ≈128，
+     * 永不触发）即判定残帧 → 不显示（解码器内部参考链照常建立，刷新周期走完
+     * 后自然出完整画面）。
+     */
+    private boolean isChromaBlankFrame(org.bytedeco.ffmpeg.avutil.AVFrame f) {
+        if (f.data(1) == null || f.data(1).isNull()
+                || f.data(2) == null || f.data(2).isNull()) {
+            return false;
+        }
+        int cw = f.width() / 2;
+        int ch = f.height() / 2;
+        if (cw <= 0 || ch <= 0) {
+            return false;
+        }
+        int cols = 8;
+        int rowsN = 4;
+        int extreme = 0;
+        int total = 0;
+        byte[] sample = new byte[1];
+        for (int ry = 0; ry < rowsN; ry++) {
+            for (int cx = 0; cx < cols; cx++) {
+                int x = (int) ((long) cw * cx / cols);
+                int y = (int) ((long) ch * ry / rowsN);
+                for (int plane = 1; plane <= 2; plane++) {
+                    long off = (long) f.linesize(plane) * y + x;
+                    f.data(plane).position(off).get(sample);
+                    int val = sample[0] & 0xFF;
+                    total++;
+                    if (val == 0) {
+                        extreme++;
+                    }
+                }
+            }
+        }
+        return total > 0 && extreme >= total * 3 / 4;
+    }
+
     private VideoFrame receiveOne(int maxOutW, int maxOutH) {
         VideoFrame result = null;
         while (true) {
@@ -209,6 +294,16 @@ public final class H264Decoder implements AutoCloseable {
             if (ret < 0) {
                 log.warn("receive_frame failed: {}", ret);
                 break;
+            }
+            probeFirstFrames(frame);
+            if (isChromaBlankFrame(frame)) {
+                chromaBlankSkipped++;
+                if (chromaBlankSkipped <= 3 || chromaBlankSkipped % 100 == 0) {
+                    log.info("渐进刷新残帧跳过 #{}（{}x{}，色度空白）——刷新周期完成后出完整画面",
+                            chromaBlankSkipped, frame.width(), frame.height());
+                }
+                av_frame_unref(frame);
+                continue;
             }
             // 多线程解码一次可能吐多帧，取最新（旧帧直接覆盖 result）
             result = convert(frame, maxOutW, maxOutH);

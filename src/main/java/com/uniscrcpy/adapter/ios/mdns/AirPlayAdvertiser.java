@@ -2,8 +2,10 @@ package com.uniscrcpy.adapter.ios.mdns;
 
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Enumeration;
 import java.util.List;
 
 /**
@@ -188,6 +190,50 @@ public final class AirPlayAdvertiser {
             sb.append(String.format("%02X", b));
         }
         return sb.toString();
+    }
+
+    /**
+     * 优先从物理网卡 MAC 派生 deviceId（en0 等物理口优先，排除 utun/awdl 等
+     * point-to-point 虚拟口）——跨 IP 变化稳定（IP 派生版随网络切换漂移，
+     * iPhone 每次看到的都是"新设备"，2026-12-23 实测 12-22→12-23 两次启动
+     * deviceId 前后不一致）。拿不到硬件地址时回退 IP 派生（调用方 orElseGet）。
+     */
+    public static java.util.Optional<String> deviceIdFromMac() {
+        try {
+            NetworkInterface best = null;
+            String bestName = null;
+            for (Enumeration<NetworkInterface> it = NetworkInterface.getNetworkInterfaces();
+                    it != null && it.hasMoreElements(); ) {
+                NetworkInterface ni = it.nextElement();
+                if (!ni.isUp() || ni.isLoopback() || ni.isPointToPoint()) {
+                    continue;
+                }
+                byte[] mac = ni.getHardwareAddress();
+                if (mac == null || mac.length < 6) {
+                    continue;
+                }
+                String name = ni.getName();
+                // en* 物理口优先；en* 之间取字典序最小（en0 优先于 en11/USB 网卡）
+                if (best == null
+                        || (name.startsWith("en") && !bestName.startsWith("en"))
+                        || (name.startsWith("en") && bestName.startsWith("en")
+                            && name.compareTo(bestName) < 0)) {
+                    best = ni;
+                    bestName = name;
+                }
+            }
+            if (best == null) {
+                return java.util.Optional.empty();
+            }
+            byte[] mac = best.getHardwareAddress();
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 6; i++) {
+                sb.append(String.format("%02X", mac[i]));
+            }
+            return java.util.Optional.of(sb.toString());
+        } catch (Exception e) {
+            return java.util.Optional.empty();
+        }
     }
 
     /** 便捷：从 Inet4Address 提取四字节。 */

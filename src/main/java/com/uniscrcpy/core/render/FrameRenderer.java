@@ -4,6 +4,8 @@ import com.uniscrcpy.core.decode.VideoFrame;
 import javafx.scene.image.ImageView;
 import javafx.scene.image.PixelBuffer;
 import javafx.scene.image.WritableImage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.IntBuffer;
 
@@ -19,6 +21,8 @@ import java.nio.IntBuffer;
 
 public final class FrameRenderer {
 
+    private static final Logger log = LoggerFactory.getLogger(FrameRenderer.class);
+
     private final ImageView view = new ImageView();
     private WritableImage image;
     private PixelBuffer<IntBuffer> pixelBuffer;
@@ -28,10 +32,59 @@ public final class FrameRenderer {
         return view;
     }
 
+    /** 渐进刷新（GDR）门控开关（false=关闭）。仅 AirPlay 会话启用。 */
+    private volatile boolean greenGate;
+    private int greenGateCount;
+
+    /** 启用渐进刷新门控（AirPlay 会话专用：iOS 16 编码器连接后的流以渐进刷新
+     *  开始——首帧后的画面为「部分内容 + 大面积未参考绿区域」混合帧。策略：
+     *  只拦「几乎全绿」的帧（≥75% 绿主导，YUV 零初始化平面），带内容的帧
+     *  立即渲染（滑动/操作实时跟随，绿区域随 iPhone 刷新推进自然消退）。
+     *  首个带内容帧出现即关闭门控（后续信任流；重连=新窗口重新启用）。 */
+    public void enableGreenGate() {
+        this.greenGate = true;
+        this.greenGateCount = 0;
+    }
+
+    /** 绿主导像素占比（绿显著高于 R/B 通道的像素，ARGB 采样 512 点）。 */
+    private static double greenRatio(IntBuffer pixels) {
+        int cap = pixels.capacity();
+        int samples = Math.min(512, cap);
+        int green = 0;
+        int total = 0;
+        for (int i = 0; i < samples; i++) {
+            int px = pixels.get((int) ((long) i * cap / samples));
+            int r = (px >> 16) & 0xFF;
+            int g = (px >> 8) & 0xFF;
+            int b = px & 0xFF;
+            total++;
+            if (g > r + 40 && g > b + 40 && g > 60) {
+                green++;
+            }
+        }
+        return total == 0 ? 0 : (double) green / total;
+    }
+
     /** 渲染一帧；尺寸变化时重建缓冲。 */
     public void render(VideoFrame frame) {
         int w = frame.width();
         int h = frame.height();
+        if (greenGate && frame.pixels() != null) {
+            greenGateCount++;
+            double gr = greenRatio(frame.pixels());
+            if (gr >= 0.75) {
+                // 几乎全绿帧（YUV 零初始化平面）：不渲染，保持上一显示帧
+                if (greenGateCount % 100 == 1) {
+                    log.info("AirPlay 门控：绿占比 {}%（{}/{} 帧）——保持上一显示帧",
+                            String.format("%.0f", gr * 100), greenGateCount, greenGateCount);
+                }
+                return;
+            }
+            // 带内容的帧：立即渲染并关闭门控（后续信任流；重连=新窗口重新启用）
+            greenGate = false;
+            log.info("AirPlay 首个内容帧渲染（绿占比 {}%，{} 帧）——GDR 门控关闭",
+                    String.format("%.0f", gr * 100), greenGateCount);
+        }
         if (image == null || image.getWidth() != w || image.getHeight() != h) {
             buffer = IntBuffer.allocate(w * h);
             pixelBuffer = new PixelBuffer<>(w, h, buffer, javafx.scene.image.PixelFormat.getIntArgbPreInstance());

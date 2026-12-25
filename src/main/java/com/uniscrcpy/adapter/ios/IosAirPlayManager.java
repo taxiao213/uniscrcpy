@@ -2,6 +2,7 @@ package com.uniscrcpy.adapter.ios;
 
 import com.uniscrcpy.adapter.ios.crypto.IosKeys;
 import com.uniscrcpy.adapter.ios.mdns.AirPlayAdvertiser;
+import com.uniscrcpy.adapter.ios.mdns.BonjourRegistrar;
 import com.uniscrcpy.adapter.ios.mdns.DnsResponder;
 import com.uniscrcpy.adapter.ios.session.AirPlayReceiverService;
 import com.uniscrcpy.adapter.ios.session.MirroringStreamParser;
@@ -28,21 +29,238 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
 
     private static final Logger log = LoggerFactory.getLogger(IosAirPlayManager.class);
     public static final int DEFAULT_PORT = 7100;
+    /** mirror 流取证文件写入上限（字节）——防 /tmp 撑爆（2026-12-25 曾写至 192MB）。 */
+    static final long TAP_CAP_BYTES = 32L * 1024 * 1024;
 
     private final int port;
     private final String deviceName;
     private final IosKeys identity;
     private final Map<String, SessionState> sessions = new ConcurrentHashMap<>();
+    /** 最近连接且未结束的 AirPlay 发送端（单设备 mirror TCP 路由目标）。 */
+    private volatile String latestSender;
     private volatile AirPlayReceiverService receiver;
     private volatile DnsResponder responder;
+    /** macOS 系统 Bonjour 注册代理（优先于 DnsResponder，见 start() 内注释）。 */
+    private volatile BonjourRegistrar registrar;
     private volatile AirPlayAdvertiser advertiser;
     private volatile Runnable onDevicesChanged;
 
     /** 每个发送端会话的帧缓冲（IosConnection 消费）。 */
     public static final class SessionState {
+        private static final int GOP_MAX_FRAMES = 300;           // 30fps ≈ 10s，避免长连接回放大量旧画面
+        private static final long GOP_MAX_BYTES = 16L * 1024 * 1024;
+
         public volatile boolean streamReady = false;
         public volatile boolean ended = false;
-        public final java.util.concurrent.BlockingQueue<byte[]> frames = new java.util.concurrent.LinkedBlockingQueue<>(64);
+        /** 最近一条 SPS/PPS（Annex B）与最近一个 IDR（Annex B）。 */
+        public volatile byte[] lastParamSets;
+        public volatile byte[] lastIdr;
+        /**
+         * 连续 GOP 缓存（[params, IDR, P1, P2, ...]）：先连 AirPlay 再点投屏时，
+         * 旧逻辑 clear() 后只播旧 IDR 再接最新 P 帧会导致 H.264 frame_num 断层、
+         * FFmpeg 用全零帧填充参考槽（绿屏花屏）。超上限时整体作废并标记 truncated，
+         * 绝不保留半截 GOP 制造 frame_num 断层与花屏（2026-12-25 14:04 截图实锤）。
+         */
+        private final Object gopLock = new Object();
+        private final java.util.ArrayDeque<byte[]> gop = new java.util.ArrayDeque<>();
+        private long gopBytes;
+        private boolean gopHasIdr;
+        private boolean gopTruncated;
+        private boolean consuming;
+        /**
+         * 热备 H.264 解码器（仅 AirPlay 会话）：当关闭投屏窗口后再重新打开且 GOP 已超上限作废时，
+         * 仍持有完整的 H.264 参考链（零黑屏、零快放、零花屏），以 JPEG 帧即时续播。
+         */
+        private com.uniscrcpy.core.decode.H264Decoder warmDecoder;
+        private com.uniscrcpy.core.decode.VideoFrame lastWarmFrame;
+        private volatile byte[] latestJpeg;
+        private volatile long latestJpegSeq;
+        private volatile boolean relayJpeg;
+        public final java.util.concurrent.BlockingQueue<byte[]> frames = new java.util.concurrent.LinkedBlockingQueue<>(256);
+
+        void recordFrame(byte[] annexB) {
+            boolean isParams = com.uniscrcpy.core.decode.H264Decoder.isParameterSets(annexB);
+            boolean isIdr = !isParams && containsIdrNal(annexB);
+            boolean decodeWarm;
+            synchronized (gopLock) {
+                if (isParams) {
+                    boolean changed = !java.util.Arrays.equals(lastParamSets, annexB);
+                    lastParamSets = annexB;
+                    if (changed && warmDecoder != null) {
+                        warmDecoder.close();
+                        warmDecoder = null;
+                        lastWarmFrame = null;
+                    }
+                } else if (isIdr) {
+                    lastIdr = annexB;
+                    gop.clear();
+                    gopBytes = 0;
+                    gopTruncated = false;
+                    relayJpeg = false;
+                    if (lastParamSets != null) {
+                        gop.addLast(lastParamSets);
+                        gopBytes += lastParamSets.length;
+                    }
+                    gop.addLast(annexB);
+                    gopBytes += annexB.length;
+                    gopHasIdr = true;
+                    streamReady = true;
+                } else if (gopHasIdr && !gopTruncated) {
+                    if (gop.size() < GOP_MAX_FRAMES && gopBytes + annexB.length <= GOP_MAX_BYTES) {
+                        gop.addLast(annexB);
+                        gopBytes += annexB.length;
+                    } else {
+                        gop.clear();
+                        gopBytes = 0;
+                        gopTruncated = true;
+                    }
+                }
+                if (consuming) {
+                    while (!frames.offer(annexB)) {
+                        frames.poll();
+                    }
+                } else {
+                    while (frames.size() >= 1) {
+                        frames.poll();
+                    }
+                    frames.offer(annexB);
+                }
+                decodeWarm = lastParamSets != null && (gopHasIdr || warmDecoder != null);
+            }
+            if (decodeWarm && !isParams) {
+                updateWarmDecoder(annexB);
+            }
+        }
+
+        private void updateWarmDecoder(byte[] annexB) {
+            try {
+                com.uniscrcpy.core.decode.H264Decoder d;
+                synchronized (gopLock) {
+                    if (warmDecoder == null) {
+                        if (lastParamSets == null || !containsIdrNal(annexB)) {
+                            return;
+                        }
+                        warmDecoder = new com.uniscrcpy.core.decode.H264Decoder(lastParamSets);
+                    }
+                    d = warmDecoder;
+                }
+                com.uniscrcpy.core.decode.VideoFrame f = d.decode(annexB);
+                if (f != null) {
+                    synchronized (gopLock) {
+                        lastWarmFrame = f;
+                    }
+                    if (relayJpeg) {
+                        encodeJpeg(f);
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // 热备解码异常不影响主 H.264 路径
+            }
+        }
+
+        private void encodeJpeg(com.uniscrcpy.core.decode.VideoFrame f) {
+            try {
+                int w = f.width();
+                int h = f.height();
+                if (w <= 0 || h <= 0 || f.pixels() == null) {
+                    return;
+                }
+                java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(
+                        w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                int[] dst = ((java.awt.image.DataBufferInt) img.getRaster().getDataBuffer()).getData();
+                java.nio.IntBuffer src = f.pixels().duplicate();
+                src.rewind();
+                int len = Math.min(dst.length, src.remaining());
+                src.get(dst, 0, len);
+                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream(64 * 1024);
+                if (javax.imageio.ImageIO.write(img, "jpg", baos)) {
+                    latestJpeg = baos.toByteArray();
+                    latestJpegSeq++;
+                }
+            } catch (Exception ignored) {
+                // JPEG 编码失败静默忽略
+            }
+        }
+
+        /** 是否需要走热备 JPEG 续播（GOP 已超限作废但热备解码器仍在运行）。 */
+        public boolean shouldUseWarmRelay() {
+            synchronized (gopLock) {
+                return gopTruncated && warmDecoder != null;
+            }
+        }
+
+        public void setRelayJpeg(boolean relay) {
+            this.relayJpeg = relay;
+            if (relay) {
+                com.uniscrcpy.core.decode.VideoFrame f;
+                synchronized (gopLock) {
+                    f = lastWarmFrame;
+                }
+                if (f != null) {
+                    encodeJpeg(f); // 静止画面重开投屏也立即出一帧
+                }
+            }
+        }
+
+        public byte[] latestJpeg() {
+            return latestJpeg;
+        }
+
+        public long latestJpegSeq() {
+            return latestJpegSeq;
+        }
+
+        void closeWarmDecoder() {
+            synchronized (gopLock) {
+                relayJpeg = false;
+                if (warmDecoder != null) {
+                    warmDecoder.close();
+                    warmDecoder = null;
+                }
+                lastWarmFrame = null;
+            }
+        }
+
+        /**
+         * 原子切换为实时消费模式，并返回当前连续 GOP 快照（空列表表示尚无完整未截断 IDR 链）。
+         * 切换后所有新到达的帧无缝进入 {@link #frames}，与快照末尾严格连续（零 frame_num 断层）。
+         */
+        public java.util.List<byte[]> beginConsumeAndSnapshot() {
+            synchronized (gopLock) {
+                frames.clear();
+                consuming = true;
+                if (!gopHasIdr || gopTruncated || gop.isEmpty()) {
+                    return java.util.List.of();
+                }
+                return new java.util.ArrayList<>(gop);
+            }
+        }
+
+        /** 停止消费时切回 GOP 缓存模式（重开投屏窗口时可从最新完整 GOP 衔接）。 */
+        public void endConsume() {
+            synchronized (gopLock) {
+                consuming = false;
+                frames.clear();
+            }
+        }
+    }
+
+    /**
+     * 跨会话全局参数集/IDR 缓存（2026-12-25 黑屏修复）：镜像断开重连后 RTSP 会话
+     * 全新（新 SessionState + 新 DecoderPump），而 iPhone 静止画面下只补 P 帧不发
+     * 新 IDR（tap 取证：GOP 间隔可达数分钟）——新解码器永远等不到关键帧 → 看门狗
+     * 3s 循环重建 → 黑屏。全局缓存让重连会话立即用旧 IDR 播种，P 帧延续参考链
+     * （画面内容连续，P 本就参考这台手机的现存画面）。
+     */
+    private volatile byte[] globalParamSets;
+    private volatile byte[] globalIdr;
+
+    public byte[] globalParamSets() {
+        return globalParamSets;
+    }
+
+    public byte[] globalIdr() {
+        return globalIdr;
     }
 
     public IosAirPlayManager(int port, String deviceName, IosKeys identity) {
@@ -57,26 +275,75 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
             return;
         }
         Inet4Address local = pickLocalIpv4();
-        String deviceId = AirPlayAdvertiser.deviceIdFromHost(local, port);
+        // deviceId 优先物理网卡 MAC（跨 IP 变化稳定；IP 派生随网络切换漂移，
+        // iPhone 端每次看到"新设备"），无硬件地址可用时回退 IP 派生
+        String deviceId = AirPlayAdvertiser.deviceIdFromMac()
+                .orElseGet(() -> AirPlayAdvertiser.deviceIdFromHost(local, port));
         advertiser = new AirPlayAdvertiser(deviceName, deviceId, port,
                 AirPlayAdvertiser.b64(identity.publicKeyRaw()),
                 deviceName.toLowerCase().replaceAll("[^a-z0-9-]", "-") + ".local.",
                 AirPlayAdvertiser.ipv4Bytes(local));
 
         receiver = new AirPlayReceiverService(port, identity, deviceName,
-                advertiser, new MirroringStreamParser(false), this);
+                advertiser, new MirroringStreamParser(true), this);
+        // mirror TCP 原始流留存（格式取证）：parser 与真机流格式不匹配时以此为
+        // 准（2026-12-23：iPhone 已 ESTABLISHED 推流但 readPacket 阻塞，无帧）
+        receiver.setMirrorTap(new java.util.function.Consumer<byte[]>() {
+            private final java.util.concurrent.atomic.AtomicBoolean first =
+                    new java.util.concurrent.atomic.AtomicBoolean(true);
+            /** 取证上限 32MB（2026-12-25 曾写到 192MB 撑爆磁盘——ENOSPC 事故记忆）。 */
+            private final java.util.concurrent.atomic.AtomicLong written =
+                    new java.util.concurrent.atomic.AtomicLong();
+
+            @Override
+            public void accept(byte[] chunk) {
+                try {
+                    if (written.get() < TAP_CAP_BYTES
+                            && written.addAndGet(chunk.length) <= TAP_CAP_BYTES + chunk.length) {
+                        java.nio.file.Files.write(java.nio.file.Path.of("/tmp/uniscrcpy-mirror-tap.bin"),
+                                chunk, java.nio.file.StandardOpenOption.CREATE,
+                                java.nio.file.StandardOpenOption.APPEND);
+                    }
+                    if (first.compareAndSet(true, false)) {
+                        log.info("mirror 流首块 {}B hex: {}", chunk.length,
+                                java.util.HexFormat.of().formatHex(
+                                        java.util.Arrays.copyOf(chunk, Math.min(chunk.length, 64))));
+                    }
+                } catch (IOException ignored) {
+                    // 取证失败不影响会话
+                }
+            }
+        });
         receiver.start();
 
-        responder = new DnsResponder(query -> advertiser.answerRecords(
-                query.contains("_airplay"), query.contains("_raop")));
-        responder.start();
-        responder.announce(advertiser.answerRecords(true, true));
-        log.info("iOS AirPlay 服务就绪：port={} name={} deviceId={}", port, deviceName, deviceId);
+        if (com.uniscrcpy.util.Platform.isMac() && BonjourRegistrar.available()) {
+            // macOS：注册走系统 mDNSResponder（dns-sd 代答）。裸组播 socket 的应答
+            // 被本地网络权限（TCC）静默拦截——实测收得到 iPhone 查询、send 无异常、
+            // 应答出不了网，屏幕镜像列表不出现（2026-12-23 真机）；系统自带 AirPlay
+            // 接收端走 mDNSResponder 代答所以同机可见。dns-sd 注册与系统同款路径
+            registrar = new BonjourRegistrar();
+            registrar.register(deviceName, "_airplay._tcp", port,
+                    advertiser.airplayTxt());
+            registrar.register(advertiser.deviceId() + "@" + deviceName, "_raop._tcp",
+                    port, advertiser.raopTxt());
+            log.info("mDNS 注册走系统 Bonjour（dns-sd）：airplay={} raop={} deviceId={}",
+                    deviceName, advertiser.deviceId() + "@" + deviceName, deviceId);
+        } else {
+            responder = new DnsResponder(query -> advertiser.answerRecords(
+                    query.contains("_airplay"), query.contains("_raop")));
+            responder.start();
+            responder.announce(advertiser.answerRecords(true, true));
+        }
+        log.info("iOS AirPlay 服务就绪：port={} name={} deviceId={} playfair={}",
+                port, deviceName, deviceId,
+                com.uniscrcpy.adapter.ios.crypto.PlayfairNative.isAvailable() ? "可用"
+                        : "不可用(" + com.uniscrcpy.adapter.ios.crypto.PlayfairNative.loadError() + ")");
     }
 
     @Override
     public void onSenderConnected(String remoteAddr) {
         sessions.put(remoteAddr, new SessionState());
+        latestSender = remoteAddr;
         notifyChanged();
     }
 
@@ -102,12 +369,26 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
     }
 
     /** AirPlaySessionHandler 的视频帧实际落点（因 Listener 复用，按当前活跃流路由）。 */
+    /** 控制 AirPlay 音频静音（关闭投屏窗口即静音，打开投屏窗口恢复播放）。 */
+    public void setAudioMuted(boolean muted) {
+        AirPlayReceiverService r = receiver;
+        if (r != null) {
+            r.setAudioMuted(muted);
+        }
+    }
+
     @Override
     public void onSenderDisconnected(String remoteAddr) {
         SessionState st = sessions.remove(remoteAddr);
         if (st != null) {
             st.ended = true;
             st.frames.clear();
+            st.closeWarmDecoder();
+        }
+        if (remoteAddr.equals(latestSender)) {
+            latestSender = null;
+            globalParamSets = null;
+            globalIdr = null;
         }
         notifyChanged();
     }
@@ -115,6 +396,23 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
     /** 视频帧路由（receiver 的 Listener 回调直接进这里）。 */
     public void routeVideo(String remote, boolean ready, byte[] annexB) {
         SessionState st = sessions.get(remote);
+        if (st == null && "mirror".equals(remote)) {
+            // 优先路由到最新连接的活跃发送端（避免 ConcurrentHashMap 任意顺序误投给旧断开会话）
+            String latest = latestSender;
+            if (latest != null) {
+                SessionState ls = sessions.get(latest);
+                if (ls != null && !ls.ended) {
+                    st = ls;
+                }
+            }
+            if (st == null) {
+                for (SessionState s : sessions.values()) {
+                    if (!s.ended) {
+                        st = s;
+                    }
+                }
+            }
+        }
         if (st == null) {
             return;
         }
@@ -123,8 +421,27 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
             return;
         }
         if (annexB != null) {
-            st.frames.offer(annexB); // 队满丢弃最旧（投屏丢帧优于卡死）
+            if (com.uniscrcpy.core.decode.H264Decoder.isParameterSets(annexB)) {
+                globalParamSets = annexB;
+            } else if (containsIdrNal(annexB)) {
+                globalIdr = annexB;
+            }
+            st.recordFrame(annexB);
         }
+    }
+
+    /** 是否含 H.264 IDR slice（NAL type 5，如 0x25 / 0x65）。 */
+    public static boolean containsIdrNal(byte[] annexB) {
+        int n = annexB.length;
+        for (int i = 0; i + 4 < n; i++) {
+            if (annexB[i] == 0 && annexB[i + 1] == 0 && annexB[i + 2] == 0 && annexB[i + 3] == 1) {
+                int nalType = annexB[i + 4] & 0x1F;
+                if (nalType == 5) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void notifyChanged() {
@@ -147,6 +464,10 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
     }
 
     public synchronized void stop() {
+        if (registrar != null) {
+            registrar.close();
+            registrar = null;
+        }
         if (responder != null) {
             responder.close();
             responder = null;
@@ -154,6 +475,9 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
         if (receiver != null) {
             receiver.close();
             receiver = null;
+        }
+        for (SessionState st : sessions.values()) {
+            st.closeWarmDecoder();
         }
         sessions.clear();
     }

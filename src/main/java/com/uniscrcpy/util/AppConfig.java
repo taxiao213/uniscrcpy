@@ -8,7 +8,12 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /**
  * 用户配置持久化：~/.uniscrcpy/config.properties。
@@ -35,6 +40,12 @@ public final class AppConfig {
     private boolean multiOpen = true;
     /** 界面语言（"zh"/"en"），2026-12-16 双语需求；首次启动一律中文（用户定稿）。 */
     private I18n.Lang language = I18n.Lang.ZH;
+    /** 按平台保存的右侧中间快捷按钮顺序（key=平台小写名，value=逗号分隔 ID；"" 表示用户主动清空）。 */
+    private final Map<String, String> toolbarShortcuts = new LinkedHashMap<>();
+    /** 快捷按钮变更监听（同平台已打开窗口据此立即刷新）。 */
+    private final List<Consumer<String>> toolbarShortcutsListeners = new CopyOnWriteArrayList<>();
+
+    private static final String TOOLBAR_PREFIX = "toolbarShortcuts.";
 
     private AppConfig(Path file) {
         this.file = file;
@@ -61,6 +72,11 @@ public final class AppConfig {
             cfg.noControl = Boolean.parseBoolean(p.getProperty("noControl", "false"));
             cfg.multiOpen = Boolean.parseBoolean(p.getProperty("multiOpen", "true"));
             cfg.language = I18n.Lang.parse(p.getProperty("language", "zh"));
+            for (String key : p.stringPropertyNames()) {
+                if (key.startsWith(TOOLBAR_PREFIX) && key.length() > TOOLBAR_PREFIX.length()) {
+                    cfg.toolbarShortcuts.put(key.substring(TOOLBAR_PREFIX.length()), p.getProperty(key, ""));
+                }
+            }
         } catch (IOException e) {
             log.warn("load config failed, using defaults: {}", e.toString());
         }
@@ -85,6 +101,9 @@ public final class AppConfig {
         p.setProperty("noControl", String.valueOf(noControl));
         p.setProperty("multiOpen", String.valueOf(multiOpen));
         p.setProperty("language", language.code());
+        for (var entry : toolbarShortcuts.entrySet()) {
+            p.setProperty(TOOLBAR_PREFIX + entry.getKey(), entry.getValue());
+        }
         try {
             Files.createDirectories(file.getParent());
             try (OutputStream out = Files.newOutputStream(file)) {
@@ -157,5 +176,42 @@ public final class AppConfig {
 
     public void setLanguage(I18n.Lang v) {
         this.language = v == null ? I18n.Lang.ZH : v;
+    }
+
+    /** 读取指定平台的自定义快捷按钮原始配置；未配置返回 null，已清空返回 ""。 */
+    public String toolbarShortcuts(String platformKey) {
+        if (platformKey == null || platformKey.isBlank()) {
+            return null;
+        }
+        return toolbarShortcuts.get(platformKey);
+    }
+
+    /** 设置指定平台的自定义快捷按钮配置（传 null 移除并回到默认）。 */
+    public void setToolbarShortcuts(String platformKey, String csv) {
+        if (platformKey == null || platformKey.isBlank()) {
+            return;
+        }
+        if (csv == null) {
+            toolbarShortcuts.remove(platformKey);
+        } else {
+            toolbarShortcuts.put(platformKey, csv);
+        }
+    }
+
+    /** 通知同平台窗口刷新工具条（通常在 save() 之后调用）。 */
+    public void notifyToolbarShortcutsChanged(String platformKey) {
+        for (Consumer<String> listener : toolbarShortcutsListeners) {
+            listener.accept(platformKey);
+        }
+    }
+
+    public void addToolbarShortcutsListener(Consumer<String> listener) {
+        if (listener != null) {
+            toolbarShortcutsListeners.add(listener);
+        }
+    }
+
+    public void removeToolbarShortcutsListener(Consumer<String> listener) {
+        toolbarShortcutsListeners.remove(listener);
     }
 }

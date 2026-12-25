@@ -366,7 +366,7 @@ public class App extends Application {
         // 实测结论事件化 → 控制中心卡片（无画面判定/首帧确认，FX 线程回调）
         window.setOnNoVideoOutput(() -> controlCenter.markNoVideoDevice(serial));
         window.setOnVideoVerified(() -> controlCenter.markVideoOkDevice(serial));
-        window.open(device, controlCenter.videoConfig(), !noControl, sessions, adapter, slot);
+        window.open(device, controlCenter.videoConfig(), !noControl, sessions, adapter, slot, config);
         UiLog.info(slot.isEmpty()
                 ? t("log.app.mirrorStart", platform.displayName(), serial)
                 : t("log.app.mirrorStartSlot", platform.displayName(), serial, slot));

@@ -94,6 +94,16 @@ public final class MirroringCrypto {
     private final Cipher ctr;
     private long streamOffset;
 
+    /**
+     * 同密钥的重置副本（CTR 回到 IV）。镜像 TCP **每条连接从 IV 重新起步**：
+     * iPhone 断线重连/重叠会话若共用一条 keystream，第二条连接起全部解出乱码
+     * （2026-12-25 tap 取证实锤：单文件含 7 次连接，共享 parser 会话后段
+     * AVCC off=4 连续失败）。每连接必须用 fresh() 实例。
+     */
+    public MirroringCrypto fresh() {
+        return new MirroringCrypto(key, iv);
+    }
+
     private MirroringCrypto(byte[] key, byte[] iv) {
         this.key = key.clone();
         this.iv = iv.clone();

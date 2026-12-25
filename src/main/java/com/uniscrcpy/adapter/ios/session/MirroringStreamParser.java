@@ -49,9 +49,22 @@ public final class MirroringStreamParser {
         this.encrypted = encrypted;
     }
 
-    /** SETUP 完成后注入流密钥。 */
+    /** SETUP 完成后注入流密钥（共享实例仅作密钥模板，实际解密走 freshConnection）。 */
     public void setCrypto(MirroringCrypto crypto) {
         this.crypto = crypto;
+    }
+
+    /**
+     * 为一条新的 mirror TCP 连接派生独立解析器：同密钥但 **keystream 从 IV 重置**
+     * （iPhone 每条连接独立计数——2026-12-25 tap 取证）。跨连接共用同一实例会
+     * 造成密钥流错位（首连接正常、重连后全乱码）与并发读线程互踩。
+     */
+    public MirroringStreamParser freshConnection() {
+        MirroringStreamParser np = new MirroringStreamParser(encrypted);
+        if (crypto != null) {
+            np.crypto = crypto.fresh();
+        }
+        return np;
     }
 
     /** 已消费的 keystream 字节数（未注入密钥时为 -1），诊断用。 */
@@ -61,6 +74,12 @@ public final class MirroringStreamParser {
 
     /** 解析一条视频 payload → Annex B；解密正确性由 forbidden_zero_bit 校验。 */
     public byte[] videoPayloadToAnnexB(int pktType, byte[] payload) {
+        if (pktType == PKT_SPS_PPS_PLAIN) {
+            byte[] avccRecord = parseAvccRecord(payload);
+            if (avccRecord != null) {
+                return avccRecord;
+            }
+        }
         byte[] data = payload;
         if (pktType == PKT_VIDEO_ENCRYPTED && encrypted) {
             if (crypto == null) {
@@ -106,6 +125,129 @@ public final class MirroringStreamParser {
             w += n.length;
         }
         return out;
+    }
+
+    /**
+     * 解析 AirPlay 真机 type 0x01 包中的 ISO/IEC 14496-15 avcC（AVCDecoderConfigurationRecord）：
+     * [0]=0x01, [1..3]=profile/compat/level, [4]=lenSizeMinusOne, [5]=0xE0|numSPS,
+     * [BE16 spsLen][SPS]..., numPPS, [BE16 ppsLen][PPS]...（忽略尾部填充字节）。
+     * 不符合 avcC 结构时返回 null，交回调用方按 [len32|nalu]* 兼容处理。
+     */
+    static byte[] parseAvccRecord(byte[] data) {
+        if (data == null || data.length < 7 || data[0] != 1) {
+            return null;
+        }
+        int numSps = data[5] & 0x1F;
+        if (numSps <= 0) {
+            return null;
+        }
+        List<byte[]> nalus = new ArrayList<>();
+        int off = 6;
+        for (int i = 0; i < numSps; i++) {
+            if (off + 2 > data.length) {
+                return null;
+            }
+            int len = ((data[off] & 0xFF) << 8) | (data[off + 1] & 0xFF);
+            off += 2;
+            if (len <= 0 || off + len > data.length) {
+                return null;
+            }
+            byte[] sps = new byte[len];
+            System.arraycopy(data, off, sps, 0, len);
+            nalus.add(sps);
+            off += len;
+        }
+        if (off >= data.length) {
+            return null;
+        }
+        int numPps = data[off++] & 0xFF;
+        for (int i = 0; i < numPps; i++) {
+            if (off + 2 > data.length) {
+                return null;
+            }
+            int len = ((data[off] & 0xFF) << 8) | (data[off + 1] & 0xFF);
+            off += 2;
+            if (len <= 0 || off + len > data.length) {
+                return null;
+            }
+            byte[] pps = new byte[len];
+            System.arraycopy(data, off, pps, 0, len);
+            nalus.add(pps);
+            off += len;
+        }
+        if (nalus.isEmpty()) {
+            return null;
+        }
+        int total = 0;
+        byte[] sc = {0, 0, 0, 1};
+        for (byte[] n : nalus) {
+            total += sc.length + n.length;
+        }
+        byte[] out = new byte[total];
+        int w = 0;
+        for (byte[] n : nalus) {
+            System.arraycopy(sc, 0, out, w, sc.length);
+            w += sc.length;
+            System.arraycopy(n, 0, out, w, n.length);
+            w += n.length;
+        }
+        return out;
+    }
+
+    /**
+     * 该 Annex B 包是否以「新图像首切片」开始（slice NAL 的 first_mb_in_slice==0）。
+     * iPhone AirPlay 把一幅 IDR 拆成多个 type-0 包（多切片 AU），逐包直喂解码器会把
+     * 续片当新帧 → 输出全零帧覆盖 IDR（绿屏根因，2026-12-25 AVFrame 探针实锤
+     * key=1 部分帧后紧跟 key=0 全零帧）。调用方据此跨包合帧。
+     * 返回 true：新图像开始（含 SEI-only/无法判定的保守情形）；false：续片。
+     */
+    public static boolean startsNewPicture(byte[] annexB) {
+        int i = 0;
+        int n = annexB.length;
+        while (i + 5 < n) {
+            // 定位 00 00 00 01 起始码
+            if (!(annexB[i] == 0 && annexB[i + 1] == 0 && annexB[i + 2] == 0 && annexB[i + 3] == 1)) {
+                i++;
+                continue;
+            }
+            int nalType = annexB[i + 4] & 0x1F;
+            if (nalType == 6 || nalType == 9 || nalType == 7 || nalType == 8) {
+                // SEI/AUD/SPS/PPS：跳到下一 NAL（AU 边界仍由 slice 判定）
+                i += 5;
+                continue;
+            }
+            if (nalType == 1 || nalType == 5) {
+                // slice header 首字段 ue(v) first_mb_in_slice，从 NAL 头后第 1 字节起
+                return readUe(annexB, i + 5) == 0;
+            }
+            i += 5;
+        }
+        return true; // 无 slice（纯 SEI 等）→ 独立成 AU 安全
+    }
+
+    /** 从 byteOffset 的 MSB 起 Exp-Golomb ue(v)；解析失败返回 0（视为新图像，保守）。 */
+    static long readUe(byte[] d, int byteOffset) {
+        int bit = byteOffset * 8;
+        int total = d.length * 8;
+        int zeros = 0;
+        while (bit < total && ((d[bit >> 3] >>> (7 - (bit & 7))) & 1) == 0) {
+            zeros++;
+            bit++;
+        }
+        if (bit >= total || zeros > 30) {
+            return 0;
+        }
+        bit++; // 跳过终结位的 1
+        long suffix = 0;
+        for (int k = 0; k < zeros; k++) {
+            if (bit >= total) {
+                return 0;
+            }
+            suffix = (suffix << 1) | ((d[bit >> 3] >>> (7 - (bit & 7))) & 1);
+            bit++;
+        }
+        // codeNum = 2^zeros - 1 + suffix
+        return (1L << zeros) - 1 + suffix;
     }
 
     /**

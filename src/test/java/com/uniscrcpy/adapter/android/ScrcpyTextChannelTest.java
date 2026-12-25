@@ -45,4 +45,23 @@ class ScrcpyTextChannelTest {
     void shortTextSingleSegment() {
         assertThat(ScrcpyTextChannel.splitUtf8("你好", 300)).containsExactly("你好");
     }
+
+    @Test
+    void needsClipboardDetectsNonAsciiAndNewlines() {
+        assertThat(ScrcpyTextChannel.needsClipboard("hello world! 123")).isFalse();
+        assertThat(ScrcpyTextChannel.needsClipboard("你好")).isTrue();
+        assertThat(ScrcpyTextChannel.needsClipboard("hi 中文")).isTrue();
+        assertThat(ScrcpyTextChannel.needsClipboard("hello😀")).isTrue();
+        assertThat(ScrcpyTextChannel.needsClipboard("line1\nline2")).isTrue();
+        assertThat(ScrcpyTextChannel.needsClipboard("line1\r\nline2")).isTrue();
+        assertThat(ScrcpyTextChannel.needsClipboard("，。！")).isTrue();
+    }
+
+    @Test
+    void truncateUtf8PreservesCodePointBoundaries() {
+        assertThat(ScrcpyTextChannel.truncateUtf8("abc", 10)).isEqualTo("abc");
+        assertThat(ScrcpyTextChannel.truncateUtf8("你好世界", 7)).isEqualTo("你好");
+        assertThat(ScrcpyTextChannel.truncateUtf8("a😀b", 4)).isEqualTo("a");
+        assertThat(ScrcpyTextChannel.truncateUtf8("a😀b", 5)).isEqualTo("a😀");
+    }
 }
