@@ -29,6 +29,7 @@
     Id="$(var.JpProductCode)"
     Name="$(var.JpAppName)"
     Language="$(var.JpProductLanguage)"
+    Codepage="936"
     Version="$(var.JpAppVersion)"
     Manufacturer="$(var.JpAppVendor)"
     UpgradeCode="$(var.JpProductUpgradeCode)">
