@@ -12,6 +12,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * HarmonyOS 会话连接：把 hosScrcpy 桥 + gRPC 流 + uitest/uinput 控制 + hdc 探活
@@ -27,6 +29,8 @@ public final class HarmonyConnection implements DeviceConnection {
     private static final Logger log = LoggerFactory.getLogger(HarmonyConnection.class);
     /** hdc screenSize 不可得时的兜底分辨率（原 MirrorSession 常量）。 */
     private static final int[] FALLBACK_SCREEN = {1080, 2400};
+    /** 按设备序列号缓存原生分辨率（跳过每次投屏 ~1.3s 的 SP_daemon -screen 串行查询）。 */
+    private static final ConcurrentHashMap<String, int[]> NATIVE_SIZE_CACHE = new ConcurrentHashMap<>();
 
     private final HosScrcpyBridge bridge;
     private final HosScrcpyStream stream;
@@ -51,7 +55,8 @@ public final class HarmonyConnection implements DeviceConnection {
         // scale = ceil(原生长边 / maxSize)——取"不超出所选档位"的最小整数分比（档位近似语义，
         // 区别于 Android scrcpy 的精确封顶）。2026-12-04 修复：此前 maxSize 从未传给设备，
         // 分辨率调节对鸿蒙无效（用户实测反馈）。
-        int[] nativeSize = hdc.screenSize(sn).orElse(FALLBACK_SCREEN);
+        // 优先使用按设备序列号缓存的原生分辨率（折叠屏展开/收起后由 onFrameSizeChanged 异步重探兜底）
+        int[] nativeSize = resolveNativeSize(hdc, sn);
         int nativeLong = Math.max(nativeSize[0], nativeSize[1]);
         int scale = 1;
         if (config.maxSize() > 0 && nativeLong > 0) {
@@ -74,20 +79,36 @@ public final class HarmonyConnection implements DeviceConnection {
                         (cmd, timeout) -> bridge.executeShellCommand(cmd, timeout), hdc, sn), sn);
         this.screenSize = nativeSize;
         this.serial = sn;
-        // 投屏不息屏（2026-12-09 用户指定命令；Android 侧等价物=stay_awake 已有）：
-        // 会话建立即把休眠超时拉到 24h。**无恢复 API**（设备原超时值查询未验证），
-        // 会话结束不还原——用户可在手机 设置→显示和亮度→休眠 自行改回；
-        // 命令幂等，重复投屏不叠加。失败仅 warn（投屏不受影响，息屏风险由用户自担）。
-        holdDeviceAwake(hdc, sn);
+        // 投屏不息屏（后台异步执行，不阻塞 startCaptureScreen 起流 ~160ms）
+        holdDeviceAwakeAsync(hdc, sn);
     }
 
-    private static void holdDeviceAwake(HdcClient hdc, String sn) {
-        try {
-            hdc.shell(sn, "power-shell timeout -o 86400000", 10);
-            log.info("harmony wake-lock applied (sleep timeout=24h) for {}", sn);
-        } catch (RuntimeException e) {
-            log.warn("harmony wake-lock failed (screen may sleep during mirroring): {}", e.toString());
+    static int[] resolveNativeSize(HdcClient hdc, String sn) {
+        int[] cached = NATIVE_SIZE_CACHE.get(sn);
+        if (cached != null) {
+            log.info("harmony native size cache hit for {}: {}x{}", sn, cached[0], cached[1]);
+            return Arrays.copyOf(cached, cached.length);
         }
+        var probed = hdc.screenSize(sn);
+        if (probed.isPresent()) {
+            int[] sz = probed.get();
+            NATIVE_SIZE_CACHE.put(sn, Arrays.copyOf(sz, sz.length));
+            return sz;
+        }
+        return Arrays.copyOf(FALLBACK_SCREEN, FALLBACK_SCREEN.length);
+    }
+
+    private static void holdDeviceAwakeAsync(HdcClient hdc, String sn) {
+        Thread t = new Thread(() -> {
+            try {
+                hdc.shell(sn, "power-shell timeout -o 86400000", 10);
+                log.info("harmony wake-lock applied (sleep timeout=24h) for {}", sn);
+            } catch (RuntimeException e) {
+                log.warn("harmony wake-lock failed (screen may sleep during mirroring): {}", e.toString());
+            }
+        }, "harmony-wakelock-" + sn);
+        t.setDaemon(true);
+        t.start();
     }
 
     @Override

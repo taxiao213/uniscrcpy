@@ -40,10 +40,18 @@ public final class AppConfig {
     private boolean multiOpen = true;
     /** 界面语言（"zh"/"en"），2026-12-16 双语需求；首次启动一律中文（用户定稿）。 */
     private I18n.Lang language = I18n.Lang.ZH;
+    /** 投屏控制栏停靠位置（"right"/"left"/"top"/"bottom"，三端统一，默认右侧）。 */
+    public static final String POS_RIGHT = "right";
+    public static final String POS_LEFT = "left";
+    public static final String POS_TOP = "top";
+    public static final String POS_BOTTOM = "bottom";
+    private String toolbarPosition = POS_RIGHT;
     /** 按平台保存的右侧中间快捷按钮顺序（key=平台小写名，value=逗号分隔 ID；"" 表示用户主动清空）。 */
     private final Map<String, String> toolbarShortcuts = new LinkedHashMap<>();
     /** 快捷按钮变更监听（同平台已打开窗口据此立即刷新）。 */
     private final List<Consumer<String>> toolbarShortcutsListeners = new CopyOnWriteArrayList<>();
+    /** 控制栏停靠位置变更监听（三端所有已打开窗口立即同步）。 */
+    private final List<Consumer<String>> toolbarPositionListeners = new CopyOnWriteArrayList<>();
 
     private static final String TOOLBAR_PREFIX = "toolbarShortcuts.";
 
@@ -72,6 +80,7 @@ public final class AppConfig {
             cfg.noControl = Boolean.parseBoolean(p.getProperty("noControl", "false"));
             cfg.multiOpen = Boolean.parseBoolean(p.getProperty("multiOpen", "true"));
             cfg.language = I18n.Lang.parse(p.getProperty("language", "zh"));
+            cfg.toolbarPosition = normalizeToolbarPosition(p.getProperty("toolbarPosition", POS_RIGHT));
             for (String key : p.stringPropertyNames()) {
                 if (key.startsWith(TOOLBAR_PREFIX) && key.length() > TOOLBAR_PREFIX.length()) {
                     cfg.toolbarShortcuts.put(key.substring(TOOLBAR_PREFIX.length()), p.getProperty(key, ""));
@@ -101,6 +110,7 @@ public final class AppConfig {
         p.setProperty("noControl", String.valueOf(noControl));
         p.setProperty("multiOpen", String.valueOf(multiOpen));
         p.setProperty("language", language.code());
+        p.setProperty("toolbarPosition", toolbarPosition);
         for (var entry : toolbarShortcuts.entrySet()) {
             p.setProperty(TOOLBAR_PREFIX + entry.getKey(), entry.getValue());
         }
@@ -213,5 +223,48 @@ public final class AppConfig {
 
     public void removeToolbarShortcutsListener(Consumer<String> listener) {
         toolbarShortcutsListeners.remove(listener);
+    }
+
+    public static String normalizeToolbarPosition(String pos) {
+        if (pos == null) {
+            return POS_RIGHT;
+        }
+        return switch (pos.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case POS_LEFT -> POS_LEFT;
+            case POS_TOP -> POS_TOP;
+            case POS_BOTTOM -> POS_BOTTOM;
+            default -> POS_RIGHT;
+        };
+    }
+
+    /** 是否为横向控制栏（上侧/下侧）。 */
+    public static boolean isHorizontalToolbar(String pos) {
+        String normalized = normalizeToolbarPosition(pos);
+        return POS_TOP.equals(normalized) || POS_BOTTOM.equals(normalized);
+    }
+
+    public String toolbarPosition() {
+        return toolbarPosition;
+    }
+
+    public void setToolbarPosition(String pos) {
+        this.toolbarPosition = normalizeToolbarPosition(pos);
+    }
+
+    public void notifyToolbarPositionChanged() {
+        String pos = this.toolbarPosition;
+        for (Consumer<String> listener : toolbarPositionListeners) {
+            listener.accept(pos);
+        }
+    }
+
+    public void addToolbarPositionListener(Consumer<String> listener) {
+        if (listener != null) {
+            toolbarPositionListeners.add(listener);
+        }
+    }
+
+    public void removeToolbarPositionListener(Consumer<String> listener) {
+        toolbarPositionListeners.remove(listener);
     }
 }

@@ -5,6 +5,7 @@ import com.uniscrcpy.util.AppConfig;
 import com.uniscrcpy.util.I18n;
 import com.uniscrcpy.util.Platform;
 import javafx.geometry.Insets;
+import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
 import javafx.scene.Group;
 import javafx.scene.Node;
@@ -18,6 +19,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.Popup;
+import javafx.stage.Screen;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -51,7 +53,9 @@ public final class SideToolbar extends VBox {
                             String shortcutText, Runnable action, boolean checked) {
     }
 
-    private static final double ICON = 19;
+    private static final double ICON = 15;
+    private static final double BTN_SIZE = 29;
+    private static final double SEP_LEN = 17.5;
     private static final double MENU_ICON = 15;
     /** 菜单图标统一格宽：图标内容宽度不一，固定格子让文字左对齐 */
     private static final double MENU_ICON_CELL = 20;
@@ -66,6 +70,8 @@ public final class SideToolbar extends VBox {
     private java.util.function.Consumer<I18n.Lang> langListener;
     private java.util.function.Consumer<String> shortcutsListener;
     private Runnable onCustomize;
+    private String dockPosition = AppConfig.POS_RIGHT;
+    private Orientation orientation = Orientation.VERTICAL;
 
     /** 全能力工具条（测试便捷入口；实际窗口按设备能力裁剪）。 */
     public SideToolbar(Actions actions) {
@@ -86,7 +92,7 @@ public final class SideToolbar extends VBox {
         this.config = config;
         getStyleClass().add("tool-pill");
         setAlignment(Pos.CENTER);
-        setSpacing(4);
+        setSpacing(3);
 
         rebuildButtons();
         langListener = lang -> langHooks.forEach(Runnable::run);
@@ -121,6 +127,114 @@ public final class SideToolbar extends VBox {
         this.onCustomize = onCustomize;
     }
 
+    /** 设置停靠位置（left/right=竖排，top/bottom=横排）；自动重建分隔线并重新布局。 */
+    public void setDockPosition(String pos) {
+        String normalized = AppConfig.normalizeToolbarPosition(pos);
+        Orientation target = AppConfig.isHorizontalToolbar(normalized)
+                ? Orientation.HORIZONTAL : Orientation.VERTICAL;
+        boolean changed = !normalized.equals(this.dockPosition) || target != this.orientation;
+        this.dockPosition = normalized;
+        this.orientation = target;
+        if (changed) {
+            rebuildButtons();
+            requestLayout();
+        }
+    }
+
+    public String dockPosition() {
+        return dockPosition;
+    }
+
+    public Orientation orientation() {
+        return orientation;
+    }
+
+    @Override
+    protected double computePrefWidth(double height) {
+        if (orientation != Orientation.HORIZONTAL) {
+            return super.computePrefWidth(height);
+        }
+        Insets in = getInsets();
+        double w = in.getLeft() + in.getRight();
+        double sp = getSpacing();
+        List<Node> managed = getManagedChildren();
+        for (int i = 0; i < managed.size(); i++) {
+            Node n = managed.get(i);
+            Insets m = getMargin(n);
+            if (m != null) {
+                w += m.getLeft() + m.getRight();
+            }
+            w += n.prefWidth(-1);
+            if (i > 0) {
+                w += sp;
+            }
+        }
+        return w;
+    }
+
+    @Override
+    protected double computePrefHeight(double width) {
+        if (orientation != Orientation.HORIZONTAL) {
+            return super.computePrefHeight(width);
+        }
+        Insets in = getInsets();
+        double maxH = 0;
+        for (Node n : getManagedChildren()) {
+            Insets m = getMargin(n);
+            double h = n.prefHeight(-1) + (m == null ? 0 : m.getTop() + m.getBottom());
+            if (h > maxH) {
+                maxH = h;
+            }
+        }
+        return maxH + in.getTop() + in.getBottom();
+    }
+
+    @Override
+    protected double computeMinWidth(double height) {
+        return computePrefWidth(height);
+    }
+
+    @Override
+    protected double computeMinHeight(double width) {
+        return computePrefHeight(width);
+    }
+
+    @Override
+    protected double computeMaxWidth(double height) {
+        return computePrefWidth(height);
+    }
+
+    @Override
+    protected double computeMaxHeight(double width) {
+        return computePrefHeight(width);
+    }
+
+    @Override
+    protected void layoutChildren() {
+        if (orientation != Orientation.HORIZONTAL) {
+            super.layoutChildren();
+            return;
+        }
+        Insets in = getInsets();
+        double x = in.getLeft();
+        double areaH = getHeight() - in.getTop() - in.getBottom();
+        double sp = getSpacing();
+        List<Node> managed = getManagedChildren();
+        for (int i = 0; i < managed.size(); i++) {
+            Node n = managed.get(i);
+            Insets m = getMargin(n);
+            double ml = m == null ? 0 : m.getLeft();
+            double mr = m == null ? 0 : m.getRight();
+            double mt = m == null ? 0 : m.getTop();
+            double mb = m == null ? 0 : m.getBottom();
+            double cw = snapSizeX(n.prefWidth(-1));
+            double ch = snapSizeY(n.prefHeight(-1));
+            double cy = in.getTop() + mt + Math.max(0, (areaH - mt - mb - ch) / 2.0);
+            n.resizeRelocate(snapPositionX(x + ml), snapPositionY(cy), cw, ch);
+            x += ml + cw + mr + sp;
+        }
+    }
+
     /** 按当前配置重建工具条按钮与分隔线；中间为空时自动合并分隔线。 */
     public void rebuildButtons() {
         langHooks.clear();
@@ -140,7 +254,7 @@ public final class SideToolbar extends VBox {
         boolean hasBottom = caps.keys();
 
         if (hasMiddle || hasBottom) {
-            kids.add(hSep());
+            kids.add(makeSep());
         }
         for (ToolbarShortcut item : middle) {
             Button btn = iconButton(item.icon(ICON), item.labelKey());
@@ -154,7 +268,7 @@ public final class SideToolbar extends VBox {
             kids.add(btn);
         }
         if (hasMiddle && hasBottom) {
-            kids.add(hSep());
+            kids.add(makeSep());
         }
         if (hasBottom) {
             Button back = iconButton(ToolIcons.navBack(ICON), "st.back");
@@ -275,15 +389,39 @@ public final class SideToolbar extends VBox {
             menu.hide();
             return;
         }
-        menu.getContent().setAll(buildMenuContent());
+        VBox panel = buildMenuContent();
+        menu.getContent().setAll(panel);
         menu.setAutoHide(true);
-        var pos = anchor.localToScreen(anchor.getLayoutBounds().getMaxX() + 6, 0);
-        menu.show(anchor.getScene().getWindow(), pos.getX(), pos.getY());
+        var bounds = anchor.localToScreen(anchor.getLayoutBounds());
+        double x = bounds.getMaxX() + 6;
+        double y = bounds.getMinY();
+        menu.show(anchor.getScene().getWindow(), x, y);
         // Popup 有自己的 Scene，不继承主场景样式表——必须显式拷贝，否则菜单完全无样式
         menu.getScene().getStylesheets().setAll(anchor.getScene().getStylesheets());
         // Popup 场景默认白底：圆角面板四角外露出白色直角残边——场景与根节点双双透明化
         menu.getScene().setFill(javafx.scene.paint.Color.TRANSPARENT);
         menu.getScene().getRoot().setStyle("-fx-background-color: transparent;");
+        // 按停靠位置智能定位并钳回屏幕可视区（底栏向上弹出、顶栏向下弹出、右栏若靠屏幕右缘则向左弹出）
+        panel.applyCss();
+        panel.layout();
+        double mw = panel.prefWidth(-1);
+        double mh = panel.prefHeight(-1);
+        var screens = Screen.getScreensForRectangle(bounds.getMinX(), bounds.getMinY(),
+                Math.max(1, bounds.getWidth()), Math.max(1, bounds.getHeight()));
+        var vb = (screens.isEmpty() ? Screen.getPrimary() : screens.get(0)).getVisualBounds();
+        if (AppConfig.POS_BOTTOM.equals(dockPosition)) {
+            x = bounds.getMinX();
+            y = bounds.getMinY() - mh - 6;
+        } else if (AppConfig.POS_TOP.equals(dockPosition)) {
+            x = bounds.getMinX();
+            y = bounds.getMaxY() + 6;
+        } else if (AppConfig.POS_RIGHT.equals(dockPosition) && x + mw > vb.getMaxX()) {
+            x = bounds.getMinX() - mw - 6;
+        }
+        x = Math.max(vb.getMinX() + 4, Math.min(x, vb.getMaxX() - mw - 4));
+        y = Math.max(vb.getMinY() + 4, Math.min(y, vb.getMaxY() - mh - 4));
+        menu.setX(x);
+        menu.setY(y);
     }
 
     /** 菜单面板内容（分隔线只用于"关于"前的分组）；包可见便于离屏快照验证样式。 */
@@ -356,8 +494,8 @@ public final class SideToolbar extends VBox {
         prepareTooltip(tp, b);
         b.setTooltip(tp);
         langHooks.add(() -> tp.setText(t(tipKey)));
-        b.setMinSize(36, 36);
-        b.setPrefSize(36, 36);
+        b.setMinSize(BTN_SIZE, BTN_SIZE);
+        b.setPrefSize(BTN_SIZE, BTN_SIZE);
         return b;
     }
 
@@ -381,11 +519,20 @@ public final class SideToolbar extends VBox {
         tp.setOnShown(e -> apply.run());
     }
 
-    private static Separator hSep() {
+    private Separator makeSep() {
         Separator sep = new Separator();
-        sep.setPrefWidth(22);
         sep.getStyleClass().add("tool-sep");
-        VBox.setMargin(sep, new Insets(3, 0, 3, 0));
+        if (orientation == Orientation.HORIZONTAL) {
+            sep.setOrientation(Orientation.VERTICAL);
+            sep.setPrefHeight(SEP_LEN);
+            sep.setMinHeight(SEP_LEN);
+            sep.setMaxHeight(SEP_LEN);
+            VBox.setMargin(sep, new Insets(0, 2.5, 0, 2.5));
+        } else {
+            sep.setOrientation(Orientation.HORIZONTAL);
+            sep.setPrefWidth(SEP_LEN);
+            VBox.setMargin(sep, new Insets(2.5, 0, 2.5, 0));
+        }
         return sep;
     }
 

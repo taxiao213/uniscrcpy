@@ -1178,6 +1178,47 @@ public final class ControlCenterView {
         p.getChildren().add(paramRowKey("cc.paramsFps", fpsBox));
         // 解码器行删除：软/硬解切换未实现（占位），不误导用户
 
+        // 三端通用设置：明确标明适用于 Android / HarmonyOS / iOS
+        p.getChildren().add(labelKey("cc.paramsAllPlatforms", "subhead"));
+        javafx.scene.control.ToggleGroup posGroup = new javafx.scene.control.ToggleGroup();
+        var posLeft = new javafx.scene.control.ToggleButton(t("cc.posLeft"));
+        var posRight = new javafx.scene.control.ToggleButton(t("cc.posRight"));
+        var posTop = new javafx.scene.control.ToggleButton(t("cc.posTop"));
+        var posBottom = new javafx.scene.control.ToggleButton(t("cc.posBottom"));
+        for (var entry : java.util.List.of(
+                new java.util.AbstractMap.SimpleEntry<>(posLeft, com.uniscrcpy.util.AppConfig.POS_LEFT),
+                new java.util.AbstractMap.SimpleEntry<>(posRight, com.uniscrcpy.util.AppConfig.POS_RIGHT),
+                new java.util.AbstractMap.SimpleEntry<>(posTop, com.uniscrcpy.util.AppConfig.POS_TOP),
+                new java.util.AbstractMap.SimpleEntry<>(posBottom, com.uniscrcpy.util.AppConfig.POS_BOTTOM))) {
+            var btn = entry.getKey();
+            String pos = entry.getValue();
+            btn.getStyleClass().add("chip");
+            btn.setToggleGroup(posGroup);
+            btn.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(btn, Priority.ALWAYS);
+            btn.setSelected(pos.equals(config.toolbarPosition()));
+            btn.setOnAction(e -> {
+                if (!btn.isSelected()) {
+                    btn.setSelected(true);
+                    return;
+                }
+                config.setToolbarPosition(pos);
+                config.save();
+                config.notifyToolbarPositionChanged();
+                UiLog.info(t("log.cc.toolbarPos", btn.getText()));
+            });
+        }
+        onLang(() -> {
+            posLeft.setText(t("cc.posLeft"));
+            posRight.setText(t("cc.posRight"));
+            posTop.setText(t("cc.posTop"));
+            posBottom.setText(t("cc.posBottom"));
+        });
+        HBox posBox = new HBox(6, posLeft, posRight, posTop, posBottom);
+        posBox.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        VBox posSection = new VBox(6, labelKey("cc.paramsToolbarPos", "muted"), posBox);
+        p.getChildren().add(posSection);
+
         p.getChildren().add(labelKey("cc.paramsAndroidOnly", "subhead"));
         p.getChildren().add(paramRowKey("cc.paramsChannel", segOf("reverse")));
         // 同设备多开：Android 专属能力（iOS daemon 任务独占、鸿蒙设备侧单例——

@@ -139,7 +139,6 @@
 
     <InstallUISequence>
       <Custom Action="JpFindRelatedProducts" After="FindRelatedProducts"/>
-      <Custom Action="JpDisallowSameVersion" After="JpFindRelatedProducts">JP_SAME_VERSION_FOUND</Custom>
     </InstallUISequence>
 
   </Product>

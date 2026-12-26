@@ -88,4 +88,39 @@ class AppConfigTest {
         cfg.notifyToolbarShortcutsChanged("android");
         assertThat(events).containsExactly("ios");
     }
+
+    @Test
+    @DisplayName("persists toolbar position with normalization and listener dispatch")
+    void toolbarPosition_roundTripAndListeners(@TempDir Path dir) {
+        Path file = dir.resolve("config.properties");
+        AppConfig cfg = AppConfig.load(file);
+        assertThat(cfg.toolbarPosition()).isEqualTo(AppConfig.POS_RIGHT);
+
+        cfg.setToolbarPosition("TOP");
+        assertThat(cfg.toolbarPosition()).isEqualTo(AppConfig.POS_TOP);
+        assertThat(AppConfig.isHorizontalToolbar(AppConfig.POS_TOP)).isTrue();
+        assertThat(AppConfig.isHorizontalToolbar(AppConfig.POS_BOTTOM)).isTrue();
+        assertThat(AppConfig.isHorizontalToolbar(AppConfig.POS_LEFT)).isFalse();
+        assertThat(AppConfig.isHorizontalToolbar(AppConfig.POS_RIGHT)).isFalse();
+        cfg.save();
+        assertThat(AppConfig.load(file).toolbarPosition()).isEqualTo(AppConfig.POS_TOP);
+
+        cfg.setToolbarPosition("BOTTOM");
+        assertThat(cfg.toolbarPosition()).isEqualTo(AppConfig.POS_BOTTOM);
+        cfg.save();
+        assertThat(AppConfig.load(file).toolbarPosition()).isEqualTo(AppConfig.POS_BOTTOM);
+
+        cfg.setToolbarPosition("invalid");
+        assertThat(cfg.toolbarPosition()).isEqualTo(AppConfig.POS_RIGHT);
+
+        java.util.List<String> posEvents = new java.util.ArrayList<>();
+        java.util.function.Consumer<String> l = posEvents::add;
+        cfg.addToolbarPositionListener(l);
+        cfg.setToolbarPosition(AppConfig.POS_LEFT);
+        cfg.notifyToolbarPositionChanged();
+        cfg.removeToolbarPositionListener(l);
+        cfg.setToolbarPosition(AppConfig.POS_BOTTOM);
+        cfg.notifyToolbarPositionChanged();
+        assertThat(posEvents).containsExactly(AppConfig.POS_LEFT);
+    }
 }

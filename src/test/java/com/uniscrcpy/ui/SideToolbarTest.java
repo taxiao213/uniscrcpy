@@ -182,4 +182,47 @@ class SideToolbarTest {
         assertThat(tp.getScene().getFill()).isEqualTo(javafx.scene.paint.Color.TRANSPARENT);
         assertThat(tp.getScene().getRoot().getStyle()).contains("-fx-background-color: transparent");
     }
+
+    @Test
+    @DisplayName("dock position switches toolbar and separator orientation and clamps pill size on both axes")
+    void dockPosition_switchesOrientation() throws Exception {
+        var toolbar = onFx(() -> new SideToolbar(noopActions()));
+        assertThat(toolbar.orientation()).isEqualTo(javafx.geometry.Orientation.VERTICAL);
+        assertThat(toolbar.getChildren().stream()
+                .filter(javafx.scene.control.Separator.class::isInstance)
+                .map(n -> ((javafx.scene.control.Separator) n).getOrientation())
+                .toList()).containsOnly(javafx.geometry.Orientation.HORIZONTAL);
+        double vPrefH = onFx(() -> toolbar.prefHeight(-1));
+        double vMaxH = onFx(() -> toolbar.maxHeight(-1));
+        double vPrefW = onFx(() -> toolbar.prefWidth(-1));
+        double vMaxW = onFx(() -> toolbar.maxWidth(-1));
+        assertThat(vMaxH).isEqualTo(vPrefH);
+        assertThat(vMaxW).isEqualTo(vPrefW);
+
+        for (String horizPos : new String[]{
+                com.uniscrcpy.util.AppConfig.POS_TOP,
+                com.uniscrcpy.util.AppConfig.POS_BOTTOM}) {
+            onFx(() -> {
+                toolbar.setDockPosition(horizPos);
+                return null;
+            });
+            assertThat(toolbar.dockPosition()).isEqualTo(horizPos);
+            assertThat(toolbar.orientation()).isEqualTo(javafx.geometry.Orientation.HORIZONTAL);
+            assertThat(toolbar.getChildren().stream()
+                    .filter(javafx.scene.control.Separator.class::isInstance)
+                    .map(n -> ((javafx.scene.control.Separator) n).getOrientation())
+                    .toList()).containsOnly(javafx.geometry.Orientation.VERTICAL);
+            double pw = onFx(() -> toolbar.prefWidth(-1));
+            double ph = onFx(() -> toolbar.prefHeight(-1));
+            assertThat(pw).isGreaterThan(ph);
+        }
+
+        onFx(() -> {
+            toolbar.setDockPosition(com.uniscrcpy.util.AppConfig.POS_LEFT);
+            return null;
+        });
+        assertThat(toolbar.orientation()).isEqualTo(javafx.geometry.Orientation.VERTICAL);
+        assertThat(toolbar.dockPosition()).isEqualTo(com.uniscrcpy.util.AppConfig.POS_LEFT);
+        assertThat(onFx(() -> toolbar.maxHeight(-1))).isEqualTo(onFx(() -> toolbar.prefHeight(-1)));
+    }
 }

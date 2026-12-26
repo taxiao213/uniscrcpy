@@ -8,23 +8,30 @@ import com.uniscrcpy.util.I18n;
 import com.uniscrcpy.core.session.MirrorSession;
 import com.uniscrcpy.core.session.SessionManager;
 import com.uniscrcpy.adapter.VideoConfig;
+import javafx.animation.FadeTransition;
+import javafx.animation.PauseTransition;
+import javafx.beans.property.DoubleProperty;
+import javafx.beans.property.SimpleDoubleProperty;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Label;
-import javafx.scene.effect.DropShadow;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.Background;
 import javafx.scene.layout.BackgroundFill;
 import javafx.scene.layout.CornerRadii;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
-import javafx.scene.shape.Rectangle;
 import javafx.stage.Stage;
+import javafx.stage.StageStyle;
+import javafx.util.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -47,9 +54,16 @@ public final class MirrorWindow {
     private static final Color BG = Color.web("#1b1b1f");
     private static final Color STATUS_BG = Color.web("#FFFFFF");
     private static final Color STATUS_FG = Color.web("#515154");
-    private static final double SCREEN_RADIUS = 32;
+    /** 画面紧贴窗口四周无留白；伴生控制栏按约 78%（62.5%×1.25）尺寸配套间隙与阴影留白。 */
+    private static final double OUTER_PAD = 0;
+    static final double PILL_GAP = 7;
+    static final double TOOLBAR_SHADOW_PAD = 16;
 
     private final Stage stage = new Stage();
+    private Stage toolbarStage;
+    private StackPane toolbarRoot;
+    private Scene toolbarScene;
+    private boolean toolbarListenersAttached;
     private final Label statusBar = new Label(t("mw.init"));
     /** 最近一次「键控」状态栏消息（切语言立即重译；会话原始消息无键，保持原样）。 */
     private String lastStatusKey;
@@ -70,6 +84,20 @@ public final class MirrorWindow {
     /** 会话槽位（""=首会话；Android 多开 "#2"/"#3"…）。 */
     private String slot = "";
     private AppConfig appConfig;
+    private java.util.function.Consumer<String> toolbarPosListener;
+    private StackPane screenHolder;
+    private StackPane toolbarHolder;
+    private StackPane stageArea;
+    private final DoubleProperty padLR = new SimpleDoubleProperty(OUTER_PAD * 2);
+    private final DoubleProperty padTB = new SimpleDoubleProperty(OUTER_PAD * 2);
+    private PauseTransition autoHideTimer;
+    private FadeTransition toolbarFade;
+    private boolean maximizedChromeHidden;
+    private boolean resizingByRatio;
+    private boolean ratioResizeQueued;
+    private double lastLockedW;
+    private double lastLockedH;
+    private String currentDockPos = AppConfig.POS_RIGHT;
     // 旋转窗口尺寸锚点：以打开时的窗口为竖屏基准，旋转时做绝对交换（非增量），
     // 杜绝「增量 delta + 最小尺寸钳制」造成的宽度单调漂移（真机 bug：连点旋转越拉越宽）
     private double rotateAnchorW;
@@ -106,46 +134,17 @@ public final class MirrorWindow {
         }
         ImageView view = renderer.getView();
         view.setPreserveRatio(true);
-        // 圆角裁剪 + 静态投影底板：DropShadow 挂在静态 Rectangle 而非每秒刷新 60 次的 ImageView 上，
-        // 避免 Windows/Linux/macOS 每帧重算高斯模糊投影导致的掉帧卡顿（视觉效果完全一致）
-        Rectangle clip = new Rectangle();
-        clip.setArcWidth(SCREEN_RADIUS);
-        clip.setArcHeight(SCREEN_RADIUS);
-        clip.widthProperty().bind(view.layoutBoundsProperty()
-                .map(b -> b.getWidth()));
-        clip.heightProperty().bind(view.layoutBoundsProperty()
-                .map(b -> b.getHeight()));
-        view.setClip(clip);
 
-        Rectangle shadowCard = new Rectangle();
-        shadowCard.setArcWidth(SCREEN_RADIUS);
-        shadowCard.setArcHeight(SCREEN_RADIUS);
-        shadowCard.setFill(Color.rgb(0, 0, 0, 1.0));
-        shadowCard.widthProperty().bind(view.layoutBoundsProperty().map(b -> b.getWidth()));
-        shadowCard.heightProperty().bind(view.layoutBoundsProperty().map(b -> b.getHeight()));
-        shadowCard.visibleProperty().bind(view.imageProperty().isNotNull());
-        DropShadow shadow = new DropShadow();
-        shadow.setRadius(18);
-        shadow.setOffsetY(6);
-        shadow.setColor(Color.rgb(0, 0, 0, 0.55));
-        shadowCard.setEffect(shadow);
-        shadowCard.setMouseTransparent(true);
-
-        StackPane screenHolder = new StackPane(shadowCard, view);
-        // 画面与窗口边缘：底部间距最大（用户反馈画面贴底），顶部次之、不可缩小
-        Insets picPad = new Insets(20, 12, 28, 12);
-        screenHolder.setPadding(picPad);
+        StackPane screenHolder = this.screenHolder = new StackPane(view);
+        // 画面紧贴窗口四周，不留间距（最大化与普通模式均为 0）
+        screenHolder.setPadding(Insets.EMPTY);
         // 关键：钉死 min/pref，切断「ImageView 当前大小 → 父级 pref → 更多空间分配」
         // 正反馈，否则窗口逐帧无限放大（实测每脉冲 +512px）
         screenHolder.setMinSize(0, 0);
         screenHolder.setPrefSize(0, 0);
-        // fit 必须扣除 padding：绑全宽时画面适配盒比可视区大（左右 24/上下 48），
-        // 溢出部分被容器裁切——「画面贴边无间距/边角被切」的根因（基线自带，边距
-        // 加大后显眼）。clip 圆角同步按可视区。
-        view.fitWidthProperty().bind(screenHolder.widthProperty()
-                .subtract(picPad.getLeft() + picPad.getRight()));
-        view.fitHeightProperty().bind(screenHolder.heightProperty()
-                .subtract(picPad.getTop() + picPad.getBottom()));
+        // fit 必须扣除 padding：绑全宽时画面适配盒比可视区大，溢出部分被容器裁切
+        view.fitWidthProperty().bind(screenHolder.widthProperty().subtract(padLR));
+        view.fitHeightProperty().bind(screenHolder.heightProperty().subtract(padTB));
         // 一次性诊断（画面显示审计 2026-12-01）：首帧后打印 fit 盒与实际显示尺寸，
         // 判定 preserveRatio contain 是否生效（显示宽应=min(fitW, fitH×帧比)）
         view.boundsInParentProperty().addListener((obs, o, b) -> {
@@ -160,20 +159,19 @@ public final class MirrorWindow {
         });
 
         // 工具条按设备能力矩阵裁剪（会话异步建立前就要定 UI：不可用的功能不出现）
+        this.currentDockPos = appConfig != null ? appConfig.toolbarPosition() : AppConfig.POS_RIGHT;
         this.toolbar = new SideToolbar(buildActions(), capsFor(device), device.platform(), appConfig);
+        this.toolbar.setDockPosition(this.currentDockPos);
         this.toolbar.setOnCustomize(() -> ToolbarShortcutDialog.show(stage, device.platform(), appConfig));
         SideToolbar toolbar = this.toolbar;
-        StackPane toolbarHolder = new StackPane(toolbar);
-        toolbarHolder.setPadding(new Insets(2, 18, 2, 0));
+        StackPane toolbarHolder = this.toolbarHolder = new StackPane(toolbar);
+        toolbarHolder.setAlignment(Pos.CENTER);
         toolbarHolder.setMinSize(0, 0);
-        toolbarHolder.setMaxWidth(64);
+        toolbarHolder.setPickOnBounds(false);
 
-        // 画面卡片与工具条卡片之间留出间隙：两个独立悬浮框的观感
-        HBox content = this.content = new HBox(screenHolder, toolbarHolder);
-        content.setAlignment(Pos.CENTER);
-        content.setSpacing(18);
-        HBox.setHgrow(screenHolder, Priority.ALWAYS);
-        content.setBackground(new Background(new BackgroundFill(BG, CornerRadii.EMPTY, Insets.EMPTY)));
+        StackPane stageArea = this.stageArea = new StackPane(screenHolder);
+        stageArea.setBackground(new Background(new BackgroundFill(BG, CornerRadii.EMPTY, Insets.EMPTY)));
+        this.content = stageArea;
 
         statusBar.setTextFill(STATUS_FG);
         statusBar.setPadding(new Insets(6, 12, 8, 12));
@@ -182,8 +180,8 @@ public final class MirrorWindow {
         statusBar.setPrefHeight(32);
         // VBox 根：画面区 Vgrow ALWAYS 伸缩，状态栏固定 pref 高度永不裁切
         // （BorderPane 结构下窗口高度紧张时状态栏会被内容挤压裁切，白底后显眼）
-        VBox root = new VBox(content, statusBar);
-        VBox.setVgrow(content, Priority.ALWAYS);
+        VBox root = new VBox(stageArea, statusBar);
+        VBox.setVgrow(stageArea, Priority.ALWAYS);
         // 状态栏拉满整行（VBox 子节点默认拉宽；右缘对齐由 HBox 行为兜底）
         root.setBackground(new Background(new BackgroundFill(BG, CornerRadii.EMPTY, Insets.EMPTY)));
         statusBar.setMaxWidth(Double.MAX_VALUE);
@@ -191,15 +189,29 @@ public final class MirrorWindow {
         statusBar.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         statusBar.setBackground(new Background(new BackgroundFill(STATUS_BG, CornerRadii.EMPTY, Insets.EMPTY)));
 
-        Scene scene = new Scene(root, 520, 920);
-        scene.getStylesheets().add(getClass().getResource("/css/unified-theme.css").toExternalForm());
-        scene.getStylesheets().add(toolbarStylesheetUrl());
+        Scene scene = new Scene(root, 460, 920);
+        installAutoHideControls(scene);
+        if (appConfig != null) {
+            toolbarPosListener = newPos -> javafx.application.Platform.runLater(() -> {
+                if (windowClosed) {
+                    return;
+                }
+                this.currentDockPos = AppConfig.normalizeToolbarPosition(newPos);
+                this.toolbar.setDockPosition(this.currentDockPos);
+                applyChromeLayout();
+            });
+            appConfig.addToolbarPositionListener(toolbarPosListener);
+        }
+        String unifiedCss = getClass().getResource("/css/unified-theme.css").toExternalForm();
+        String toolbarCss = toolbarStylesheetUrl();
+        scene.getStylesheets().addAll(unifiedCss, toolbarCss);
+        initCompanionToolbarStage(unifiedCss, toolbarCss, toolbar);
         stage.getIcons().add(new javafx.scene.image.Image(
                 getClass().getResourceAsStream("/icon.png")));
         stage.setTitle("uniscrcpy — " + device.displayName()
                 + " [" + linkType(device) + "]");
-        stage.setMinWidth(360);
-        stage.setMinHeight(560);
+        stage.setMinWidth(220);
+        stage.setMinHeight(320);
         stage.setScene(scene);
         // onCloseRequest 仅拦截标题栏 ✕；工具条关闭走 stage.close() 不触发它。
         // 清理统一挂 setOnHidden（所有关闭路径必经），否则留下僵尸会话无限重连，
@@ -207,6 +219,7 @@ public final class MirrorWindow {
         stage.setOnCloseRequest(e -> closeSession());
         stage.setOnHidden(e -> closeSession());
         registerAccelerators(scene, toolbar);
+        registerAccelerators(toolbarScene, toolbar);
         // 语言跟随控制中心：只刷状态栏/工具条文字层，不触碰视频管线（零花屏风险）
         langListener = lang -> {
             if (windowClosed) {
@@ -228,6 +241,7 @@ public final class MirrorWindow {
         // 初始 920 逻辑高的窗口被系统默认定位顶出屏幕外、标题栏不可见（真机反馈
         // 2026-12-07）——show 后立即钳回所在屏幕可视区
         clampIntoVisualBounds(stage);
+        applyChromeLayout();
         rotateAnchorW = stage.getWidth();
         rotateAnchorH = stage.getHeight();
         windowLandscape = false;
@@ -530,7 +544,392 @@ public final class MirrorWindow {
      */
     static final double RATIO_REFIT_DELTA = 0.12;
     /** 中央内容区（画面+工具条），窗口贴合的 chrome 换算基准。 */
-    private HBox content;
+    private Region content;
+
+    private boolean isMaximizedView() {
+        return stage.isMaximized() || stage.isFullScreen();
+    }
+
+    /** 创建独立透明伴生控制栏窗口：紧贴主投屏窗口外侧，尺寸固定不随画面拉伸而变化。 */
+    private void initCompanionToolbarStage(String unifiedCss, String toolbarCss, SideToolbar toolbar) {
+        toolbarRoot = new StackPane();
+        toolbarRoot.setAlignment(Pos.CENTER);
+        toolbarRoot.setPadding(new Insets(TOOLBAR_SHADOW_PAD));
+        toolbarRoot.setStyle("-fx-background-color: transparent;");
+        toolbarRoot.setPickOnBounds(false);
+
+        toolbarScene = new Scene(toolbarRoot);
+        toolbarScene.setFill(Color.TRANSPARENT);
+        toolbarScene.getStylesheets().addAll(unifiedCss, toolbarCss);
+
+        toolbarStage = new Stage(StageStyle.TRANSPARENT);
+        toolbarStage.initOwner(stage);
+        toolbarStage.setResizable(false);
+        toolbarStage.setAlwaysOnTop(alwaysOnTop);
+        toolbarStage.setScene(toolbarScene);
+        toolbarStage.setOnCloseRequest(e -> {
+            e.consume();
+            closeSession();
+        });
+
+        // 快捷按钮增删/重排时自动重新适配伴生窗口尺寸与锚点位置
+        toolbar.getChildren().addListener((javafx.collections.ListChangeListener<javafx.scene.Node>) c -> {
+            if (!windowClosed && !isMaximizedView()) {
+                javafx.application.Platform.runLater(() -> {
+                    if (!windowClosed && !isMaximizedView()) {
+                        updateToolbarStageSize();
+                        positionToolbarStage();
+                    }
+                });
+            }
+        });
+
+        if (!toolbarListenersAttached) {
+            toolbarListenersAttached = true;
+            stage.xProperty().addListener((o, ov, nv) -> positionToolbarStage());
+            stage.yProperty().addListener((o, ov, nv) -> positionToolbarStage());
+            stage.widthProperty().addListener((o, ov, nv) -> {
+                positionToolbarStage();
+                onStageResized();
+            });
+            stage.heightProperty().addListener((o, ov, nv) -> {
+                positionToolbarStage();
+                onStageResized();
+            });
+            stage.iconifiedProperty().addListener((o, ov, nv) -> applyChromeLayout());
+        }
+    }
+
+    /**
+     * 等比缩放目标窗口尺寸（纯函数便于单测）：严格保持视频比例 r，并同时满足最小与屏幕可视区限制，
+     * 避免拉伸或触发最小/最大尺寸钳制时出现黑边。
+     */
+    static double[] aspectLockedStageSize(double reqW, double reqH, double r,
+                                          double chromeW, double chromeH,
+                                          double minW, double minH,
+                                          double maxW, double maxH,
+                                          boolean driveWidth) {
+        double safeR = Math.max(r, 0.05);
+        double minCW = Math.max(1, minW - chromeW);
+        double minCH = Math.max(1, minH - chromeH);
+        double maxCW = Math.max(minCW, maxW - chromeW);
+        double maxCH = Math.max(minCH, maxH - chromeH);
+        double loW = Math.max(minCW, minCH * safeR);
+        double hiW = Math.min(maxCW, maxCH * safeR);
+        if (loW > hiW) {
+            double fitW = Math.max(1, Math.min(maxCW, maxCH * safeR));
+            loW = fitW;
+            hiW = fitW;
+        }
+        double cw = driveWidth ? (reqW - chromeW) : (reqH - chromeH) * safeR;
+        cw = Math.min(Math.max(cw, loW), hiW);
+        double ch = cw / safeR;
+        return new double[]{Math.round(cw + chromeW), Math.round(ch + chromeH)};
+    }
+
+    private void setStageSizeLocked(double w, double h) {
+        resizingByRatio = true;
+        try {
+            stage.setWidth(w);
+            stage.setHeight(h);
+            lastLockedW = w;
+            lastLockedH = h;
+        } finally {
+            resizingByRatio = false;
+        }
+    }
+
+    private void onStageResized() {
+        if (resizingByRatio || windowClosed || isMaximizedView() || videoRatio <= 0 || content == null) {
+            return;
+        }
+        if (ratioResizeQueued) {
+            return;
+        }
+        ratioResizeQueued = true;
+        javafx.application.Platform.runLater(() -> {
+            ratioResizeQueued = false;
+            if (resizingByRatio || windowClosed || isMaximizedView() || videoRatio <= 0 || content == null) {
+                return;
+            }
+            double curW = stage.getWidth();
+            double curH = stage.getHeight();
+            double chromeW = curW - content.getWidth();
+            double chromeH = curH - content.getHeight();
+            if (chromeW < 0 || chromeH < 0 || content.getWidth() <= 0 || content.getHeight() <= 0) {
+                return;
+            }
+            double dw = lastLockedW > 0 ? Math.abs(curW - lastLockedW) / lastLockedW : 0;
+            double dh = lastLockedH > 0 ? Math.abs(curH - lastLockedH) / lastLockedH : 0;
+            boolean driveWidth = dw >= dh;
+            var screens = javafx.stage.Screen.getScreensForRectangle(stage.getX(), stage.getY(), curW, curH);
+            var vis = (screens.isEmpty() ? javafx.stage.Screen.getPrimary()
+                    : screens.get(0)).getVisualBounds();
+            double[] target = aspectLockedStageSize(curW, curH, videoRatio,
+                    chromeW, chromeH,
+                    stage.getMinWidth(), stage.getMinHeight(),
+                    vis.getWidth(), vis.getHeight(),
+                    driveWidth);
+            if (Math.abs(target[0] - curW) > 1.5 || Math.abs(target[1] - curH) > 1.5) {
+                setStageSizeLocked(target[0], target[1]);
+                positionToolbarStage();
+            } else {
+                lastLockedW = curW;
+                lastLockedH = curH;
+            }
+        });
+    }
+
+    /** 计算伴生控制栏窗口坐标（纯函数便于单测）：紧贴目标边外侧，越界时翻转到对侧并钳回屏幕可视区。 */
+    static double[] companionOrigin(String pos,
+                                    double sx, double sy, double sw, double sh,
+                                    double tw, double th,
+                                    double gap, double shadowPad,
+                                    double visX, double visY, double visW, double visH) {
+        String p = AppConfig.normalizeToolbarPosition(pos);
+        double visMaxX = visX + visW;
+        double visMaxY = visY + visH;
+        double tx;
+        double ty;
+        switch (p) {
+            case AppConfig.POS_LEFT -> {
+                tx = sx - tw - gap + shadowPad;
+                if (tx < visX && sx + sw + gap - shadowPad + tw <= visMaxX) {
+                    tx = sx + sw + gap - shadowPad;
+                }
+                ty = sy + (sh - th) / 2.0;
+            }
+            case AppConfig.POS_TOP -> {
+                tx = sx + (sw - tw) / 2.0;
+                ty = sy - th - gap + shadowPad;
+                if (ty < visY && sy + sh + gap - shadowPad + th <= visMaxY) {
+                    ty = sy + sh + gap - shadowPad;
+                }
+            }
+            case AppConfig.POS_BOTTOM -> {
+                tx = sx + (sw - tw) / 2.0;
+                ty = sy + sh + gap - shadowPad;
+                if (ty + th > visMaxY && sy - th - gap + shadowPad >= visY) {
+                    ty = sy - th - gap + shadowPad;
+                }
+            }
+            default -> { // POS_RIGHT
+                tx = sx + sw + gap - shadowPad;
+                if (tx + tw > visMaxX && sx - tw - gap + shadowPad >= visX) {
+                    tx = sx - tw - gap + shadowPad;
+                }
+                ty = sy + (sh - th) / 2.0;
+            }
+        }
+        double maxX = Math.max(visX, visMaxX - tw);
+        double maxY = Math.max(visY, visMaxY - th);
+        return new double[]{
+                Math.min(Math.max(tx, visX), maxX),
+                Math.min(Math.max(ty, visY), maxY)
+        };
+    }
+
+    private void updateToolbarStageSize() {
+        if (toolbarStage == null || toolbarRoot == null || toolbar == null) {
+            return;
+        }
+        toolbarRoot.applyCss();
+        toolbarRoot.layout();
+        double w = Math.ceil(toolbar.prefWidth(-1) + TOOLBAR_SHADOW_PAD * 2);
+        double h = Math.ceil(toolbar.prefHeight(-1) + TOOLBAR_SHADOW_PAD * 2);
+        toolbarStage.setWidth(w);
+        toolbarStage.setHeight(h);
+        toolbarStage.sizeToScene();
+    }
+
+    private void positionToolbarStage() {
+        if (windowClosed || toolbarStage == null || isMaximizedView() || stage.isIconified()) {
+            return;
+        }
+        double sx = stage.getX();
+        double sy = stage.getY();
+        double sw = stage.getWidth();
+        double sh = stage.getHeight();
+        double tw = toolbarStage.getWidth();
+        double th = toolbarStage.getHeight();
+        if (sw <= 0 || sh <= 0 || tw <= 0 || th <= 0
+                || Double.isNaN(sx) || Double.isNaN(sy)) {
+            return;
+        }
+        var screens = javafx.stage.Screen.getScreensForRectangle(sx, sy, sw, sh);
+        var vis = (screens.isEmpty() ? javafx.stage.Screen.getPrimary()
+                : screens.get(0)).getVisualBounds();
+        double[] xy = companionOrigin(currentDockPos,
+                sx, sy, sw, sh, tw, th,
+                PILL_GAP, TOOLBAR_SHADOW_PAD,
+                vis.getMinX(), vis.getMinY(), vis.getWidth(), vis.getHeight());
+        toolbarStage.setX(xy[0]);
+        toolbarStage.setY(xy[1]);
+    }
+
+    /** 按停靠位置（left/right/top/bottom）与最大化状态重排控制栏与画面留白。 */
+    private void applyChromeLayout() {
+        if (stageArea == null || screenHolder == null || toolbarHolder == null) {
+            return;
+        }
+        boolean max = isMaximizedView();
+        // 先解除旧父级挂载，避免 JavaFX duplicate children 异常
+        stageArea.getChildren().clear();
+        if (toolbarRoot != null) {
+            toolbarRoot.getChildren().clear();
+        }
+
+        if (max) {
+            // 最大化模式：画面 100% 铺满按真实比例延伸，控制栏移入画面边缘悬浮并可自动隐藏
+            if (toolbarStage != null && toolbarStage.isShowing()) {
+                toolbarStage.hide();
+            }
+            screenHolder.setPadding(Insets.EMPTY);
+            padLR.set(0);
+            padTB.set(0);
+            toolbarHolder.setMaxWidth(Region.USE_PREF_SIZE);
+            toolbarHolder.setMaxHeight(Region.USE_PREF_SIZE);
+            switch (currentDockPos) {
+                case AppConfig.POS_LEFT -> {
+                    toolbarHolder.setPadding(new Insets(0, 0, 0, 18));
+                    StackPane.setAlignment(toolbarHolder, Pos.CENTER_LEFT);
+                }
+                case AppConfig.POS_TOP -> {
+                    toolbarHolder.setPadding(new Insets(18, 0, 0, 0));
+                    StackPane.setAlignment(toolbarHolder, Pos.TOP_CENTER);
+                }
+                case AppConfig.POS_BOTTOM -> {
+                    toolbarHolder.setPadding(new Insets(0, 0, 18, 0));
+                    StackPane.setAlignment(toolbarHolder, Pos.BOTTOM_CENTER);
+                }
+                default -> {
+                    toolbarHolder.setPadding(new Insets(0, 18, 0, 0));
+                    StackPane.setAlignment(toolbarHolder, Pos.CENTER_RIGHT);
+                }
+            }
+            stageArea.getChildren().setAll(screenHolder, toolbarHolder);
+            showMaximizedChrome();
+            scheduleAutoHide();
+        } else {
+            // 普通窗口模式：画面独占主窗口，控制栏放入独立伴生悬浮窗贴合外侧（宽高恒定，跟随移动/缩放）
+            stopAutoHide();
+            maximizedChromeHidden = false;
+            screenHolder.setPadding(new Insets(OUTER_PAD));
+            padLR.set(OUTER_PAD * 2);
+            padTB.set(OUTER_PAD * 2);
+            statusBar.setVisible(true);
+            statusBar.setManaged(true);
+            stageArea.getChildren().setAll(screenHolder);
+
+            toolbarHolder.setOpacity(1.0);
+            toolbarHolder.setVisible(true);
+            toolbarHolder.setManaged(true);
+            toolbarHolder.setAlignment(Pos.CENTER);
+            toolbarHolder.setPadding(Insets.EMPTY);
+            toolbarHolder.setMaxWidth(Region.USE_PREF_SIZE);
+            toolbarHolder.setMaxHeight(Region.USE_PREF_SIZE);
+
+            if (toolbarStage != null && toolbarRoot != null) {
+                if (stage.isIconified() || windowClosed || !stage.isShowing()) {
+                    if (toolbarStage.isShowing()) {
+                        toolbarStage.hide();
+                    }
+                    return;
+                }
+                toolbarRoot.getChildren().setAll(toolbarHolder);
+                updateToolbarStageSize();
+                positionToolbarStage();
+                if (!toolbarStage.isShowing()) {
+                    toolbarStage.show();
+                    updateToolbarStageSize();
+                    positionToolbarStage();
+                }
+            }
+        }
+    }
+
+    private void installAutoHideControls(Scene scene) {
+        autoHideTimer = new PauseTransition(Duration.seconds(2.5));
+        autoHideTimer.setOnFinished(e -> {
+            if (!isMaximizedView() || windowClosed) {
+                return;
+            }
+            if ((toolbar != null && (toolbar.isHover() || toolbar.isMenuShowing()))
+                    || (toolbarHolder != null && toolbarHolder.isHover())) {
+                scheduleAutoHide();
+                return;
+            }
+            hideMaximizedChrome();
+        });
+        Runnable onUserActivity = () -> {
+            if (!isMaximizedView() || windowClosed) {
+                return;
+            }
+            showMaximizedChrome();
+            scheduleAutoHide();
+        };
+        scene.addEventFilter(MouseEvent.MOUSE_MOVED, e -> onUserActivity.run());
+        scene.addEventFilter(MouseEvent.MOUSE_PRESSED, e -> onUserActivity.run());
+        scene.addEventFilter(MouseEvent.MOUSE_DRAGGED, e -> onUserActivity.run());
+        scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> onUserActivity.run());
+        stage.maximizedProperty().addListener((obs, oldV, newV) -> applyChromeLayout());
+        stage.fullScreenProperty().addListener((obs, oldV, newV) -> applyChromeLayout());
+    }
+
+    private void scheduleAutoHide() {
+        if (autoHideTimer != null && isMaximizedView()) {
+            autoHideTimer.playFromStart();
+        }
+    }
+
+    private void stopAutoHide() {
+        if (autoHideTimer != null) {
+            autoHideTimer.stop();
+        }
+        if (toolbarFade != null) {
+            toolbarFade.stop();
+        }
+    }
+
+    private void showMaximizedChrome() {
+        if (toolbarHolder == null) {
+            return;
+        }
+        if (toolbarFade != null) {
+            toolbarFade.stop();
+        }
+        maximizedChromeHidden = false;
+        toolbarHolder.setVisible(true);
+        toolbarHolder.setManaged(true);
+        statusBar.setVisible(true);
+        statusBar.setManaged(true);
+        if (toolbarHolder.getOpacity() < 0.99) {
+            toolbarFade = new FadeTransition(Duration.millis(180), toolbarHolder);
+            toolbarFade.setToValue(1.0);
+            toolbarFade.play();
+        }
+    }
+
+    private void hideMaximizedChrome() {
+        if (toolbarHolder == null || maximizedChromeHidden) {
+            return;
+        }
+        if (toolbarFade != null) {
+            toolbarFade.stop();
+        }
+        maximizedChromeHidden = true;
+        // 隐藏底部状态栏使画面延伸按真实比例充满整屏
+        statusBar.setVisible(false);
+        statusBar.setManaged(false);
+        toolbarFade = new FadeTransition(Duration.millis(260), toolbarHolder);
+        toolbarFade.setToValue(0.0);
+        toolbarFade.setOnFinished(e -> {
+            if (maximizedChromeHidden && isMaximizedView()) {
+                toolbarHolder.setVisible(false);
+            }
+        });
+        toolbarFade.play();
+    }
 
     private void onRotate() {
         MirrorSession s = session;
@@ -676,7 +1075,7 @@ public final class MirrorWindow {
 
     private void fitWindowToRatio() {
         double r = videoRatio;
-        if (r <= 0 || windowClosed || content == null) {
+        if (r <= 0 || windowClosed || content == null || isMaximizedView()) {
             return;
         }
         var screen = javafx.stage.Screen.getPrimary().getVisualBounds();
@@ -685,9 +1084,9 @@ public final class MirrorWindow {
         double chromeW = stage.getWidth() - content.getWidth();
         double chromeH = stage.getHeight() - content.getHeight();
         boolean land = r > 1;
-        // 方向感知最小尺寸：横屏允许矮宽窗口（此前固定 minHeight=560 把横屏钳成竖屏形）
-        stage.setMinWidth(land ? 480 : 360);
-        stage.setMinHeight(land ? 300 : 560);
+        // 方向感知最小尺寸：伴生控制栏已独立在画面窗外，缩小下限避免 20:9 等细长竖屏被钳宽产生左右黑边
+        stage.setMinWidth(land ? 320 : 220);
+        stage.setMinHeight(land ? 220 : 360);
         // 长边取当前窗口较大维（旋转时体量守恒），按方向铺到长边
         double longSide = Math.max(stage.getWidth(), stage.getHeight());
         // iOS 首次贴合直通（2026-12-07）：内容区=设备逻辑尺寸 1:1，绕开 longSide→比例
@@ -705,8 +1104,7 @@ public final class MirrorWindow {
                 double ch0 = stage.getHeight() - content.getHeight();
                 double[] s1 = iosFirstFitStageSize(devW, devH, cw0, ch0,
                         screen.getWidth() - 60, screen.getHeight() - 60);
-                stage.setWidth(s1[0]);
-                stage.setHeight(s1[1]);
+                setStageSizeLocked(s1[0], s1[1]);
                 rotateAnchorW = s1[0];
                 rotateAnchorH = s1[1];
                 log.info("ios first fit: device {}x{} -> stage {}x{}", Math.round(devW),
@@ -721,8 +1119,7 @@ public final class MirrorWindow {
                             stage.getWidth() - content.getWidth(),
                             stage.getHeight() - content.getHeight(),
                             scr2.getWidth() - 60, scr2.getHeight() - 60);
-                    stage.setWidth(s2[0]);
-                    stage.setHeight(s2[1]);
+                    setStageSizeLocked(s2[0], s2[1]);
                     clampIntoVisualBounds(stage);
                 });
                 return;
@@ -736,35 +1133,37 @@ public final class MirrorWindow {
         // 卡片，卡片外观/留白/圆角/投影全部维持原样）。iOS/鸿蒙沿用旧式（禁改区）。
         boolean boxFit = session != null
                 && session.platform() == com.uniscrcpy.adapter.Platform.ANDROID;
-        double extraW = boxFit ? 64 + 18 + 24 : 0;   // 工具条列+列间距+卡片左右留白
-        double extraH = boxFit ? 20 + 28 : 0;        // 卡片上下留白
+        double extraW = boxFit ? OUTER_PAD * 2 : 0;
+        double extraH = boxFit ? OUTER_PAD * 2 : 0;
         if (land) {
             double cw = Math.min(Math.max(longSide, 720), availW) - chromeW - extraW;
-            double ch = cw / r + extraH;
+            double ch = cw / r;
             h = ch + extraH + chromeH;
             w = cw + extraW + chromeW;
             if (h > availH) {
                 ch = availH - chromeH - extraH;
-                cw = ch * r + extraW;
+                cw = ch * r;
                 h = ch + extraH + chromeH;
                 w = cw + extraW + chromeW;
             }
         } else {
             double ch = Math.min(Math.max(longSide, 760), availH) - chromeH - extraH;
-            double cw = ch * r + extraW;
+            double cw = ch * r;
             w = cw + extraW + chromeW;
             h = ch + extraH + chromeH;
             if (w > availW) {
                 cw = availW - chromeW - extraW;
-                ch = cw / r + extraH;
+                ch = cw / r;
                 w = cw + extraW + chromeW;
                 h = ch + extraH + chromeH;
             }
         }
-        w = Math.max(w, stage.getMinWidth());
-        h = Math.max(h, stage.getMinHeight());
-        stage.setWidth(w);
-        stage.setHeight(h);
+        double[] locked = aspectLockedStageSize(w, h, r, chromeW, chromeH,
+                stage.getMinWidth(), stage.getMinHeight(),
+                availW, availH, land);
+        w = locked[0];
+        h = locked[1];
+        setStageSizeLocked(w, h);
         // 旋转锚点同步为「比例匹配」尺寸
         rotateAnchorW = w;
         rotateAnchorH = h;
@@ -867,6 +1266,9 @@ public final class MirrorWindow {
     private void onToggleTop() {
         alwaysOnTop = !alwaysOnTop;
         stage.setAlwaysOnTop(alwaysOnTop);
+        if (toolbarStage != null) {
+            toolbarStage.setAlwaysOnTop(alwaysOnTop);
+        }
         if (toolbar != null) {
             toolbar.refreshToggles();
         }
@@ -914,17 +1316,17 @@ public final class MirrorWindow {
         return """
                 .tool-pill {
                     -fx-background-color: rgba(24, 28, 36, 0.88);
-                    -fx-background-radius: 18;
+                    -fx-background-radius: 14;
                     -fx-border-color: rgba(255, 255, 255, 0.10);
-                    -fx-border-radius: 18;
-                    -fx-padding: 5 7 5 7;
-                    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.55), 16, 0, 0, 4);
+                    -fx-border-radius: 14;
+                    -fx-padding: 4 5.5 4 5.5;
+                    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.55), 12.5, 0, 0, 3);
                 }
                 .tool-btn {
                     -fx-background-color: transparent;
-                    -fx-background-radius: 9;
+                    -fx-background-radius: 7;
                     -fx-cursor: hand;
-                    -fx-padding: 6;
+                    -fx-padding: 5;
                 }
                 .tool-btn .glyph, .tool-btn Label { -fx-text-fill: #c6cdd9; }
                 .tool-btn:hover { -fx-background-color: rgba(91, 140, 255, 0.18); }
@@ -995,8 +1397,12 @@ public final class MirrorWindow {
             return;
         }
         windowClosed = true;
+        stopAutoHide();
         if (langListener != null) {
             I18n.removeListener(langListener); // 语言监听随窗口销毁，防跨窗口泄漏
+        }
+        if (appConfig != null && toolbarPosListener != null) {
+            appConfig.removeToolbarPositionListener(toolbarPosListener);
         }
         SideToolbar tb = toolbar;
         if (tb != null) {
@@ -1019,7 +1425,12 @@ public final class MirrorWindow {
         // 直接调本方法时只清会话没人关窗，留下无会话残窗）。hide 对所有入口幂等安全：
         // 标题栏 ✕ 路径窗口已先由系统关闭（hide no-op）；本路径的 hide 触发 OnHidden
         // 链再入本方法，被上方入口守卫吸收
-        javafx.application.Platform.runLater(stage::hide);
+        javafx.application.Platform.runLater(() -> {
+            if (toolbarStage != null) {
+                toolbarStage.hide();
+            }
+            stage.hide();
+        });
     }
 
     /** 注册会话清理完成回调（App 据此维护 serial→窗口映射）。 */
@@ -1044,5 +1455,8 @@ public final class MirrorWindow {
         }
         stage.toFront();
         stage.requestFocus();
+        if (toolbarStage != null && toolbarStage.isShowing()) {
+            toolbarStage.toFront();
+        }
     }
 }
