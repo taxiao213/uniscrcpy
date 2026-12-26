@@ -1,4 +1,4 @@
-# 构建 Windows 产物，产物在 target/dist/。
+﻿# 构建 Windows 产物，产物在 target/dist/。
 # 默认只生成可直接运行的 app-image（uniscrcpy/uniscrcpy.exe，免安装）；
 # 设置环境变量 INSTALLER=1 时额外生成安装包（exe）。
 $ErrorActionPreference = "Stop"
@@ -15,6 +15,10 @@ mvn -q package -DskipTests
 Remove-Item -Recurse -Force target/libs -ErrorAction SilentlyContinue
 mvn -q dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/libs
 Copy-Item $JAR target/libs/
+# AirPlay FairPlay 解密库随包分发到 app/ 目录（PlayfairNative.besideMainJar 自动加载）
+if (Test-Path "installer/windows/uniscrcpy_playfair.dll") {
+  Copy-Item "installer/windows/uniscrcpy_playfair.dll" target/libs/
+}
 
 Remove-Item -Recurse -Force target/dist -ErrorAction SilentlyContinue
 

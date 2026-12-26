@@ -2,11 +2,11 @@
 <!--
   vendored from openjdk/jdk master: .../jdk.jpackage/windows/.../resources/main.wxs
   patched for uniscrcpy:
-    1. JP_UPGRADABLE_FOUND 检测集改为"≤当前版本"（原为严格低于）——配合既有的
-       RemoveExistingProducts Before="CostInitialize"，同版本覆盖安装自动卸旧装新（消 1638）
-    2. 降级保持阻断（JP_DOWNGRADABLE_FOUND only-detect），提示语见
+    1. JP_UPGRADABLE_FOUND 仅匹配"严格低于当前版本"——高版本安装低版本时自动卸旧装新
+    2. 同版本（JP_SAME_VERSION_FOUND only-detect）阻断并弹中文提示，引导先卸载旧版本再安装
+    3. 降级保持阻断（JP_DOWNGRADABLE_FOUND only-detect），提示语见
        MsiInstallerStrings_en.wxl 的中文 DowngradeErrorMessage
-    3. 删除 JpAllowUpgrades/JpAllowDowngrades 开关与 JpDisallowUpgrade 动作（策略恒定）
+    4. 删除 JpAllowUpgrades/JpAllowDowngrades 开关与 JpDisallowUpgrade 动作（策略恒定）
     JDK 升级时对照上游 main.wxs 重新合入
 -->
 
@@ -44,12 +44,20 @@
     <Media Id="1" Cabinet="Data.cab" EmbedCab="yes" />
 
     <Upgrade Id="$(var.JpProductUpgradeCode)">
-      <!-- 同版本与更老版本：纳入卸载集（OnlyDetect=no 才会被 RemoveExistingProducts 移除） -->
+      <!-- 更老版本：纳入卸载集（OnlyDetect=no 才会被 RemoveExistingProducts 自动升级） -->
       <UpgradeVersion
         OnlyDetect="no"
         Property="JP_UPGRADABLE_FOUND"
         Maximum="$(var.JpAppVersion)"
         MigrateFeatures="yes"
+        IncludeMaximum="no" />
+      <!-- 相同版本已装：阻断并弹中文提示，引导先卸载旧版本再安装 -->
+      <UpgradeVersion
+        OnlyDetect="yes"
+        Property="JP_SAME_VERSION_FOUND"
+        Minimum="$(var.JpAppVersion)"
+        Maximum="$(var.JpAppVersion)"
+        IncludeMinimum="yes"
         IncludeMaximum="yes" />
       <!-- 更新版本已装：阻断（降级保护，弹中文提示） -->
       <UpgradeVersion
@@ -59,6 +67,8 @@
         MigrateFeatures="yes"
         IncludeMinimum="no" />
     </Upgrade>
+
+    <CustomAction Id="JpDisallowSameVersion" Error="!(loc.SameVersionErrorMessage)" />
 
     <?ifndef JpAllowDowngrades ?>
     <CustomAction Id="JpDisallowDowngrade" Error="!(loc.DowngradeErrorMessage)" />
@@ -117,6 +127,7 @@
         <Custom Action="JpSetARPURLUPDATEINFO" After="CostFinalize">Not Installed</Custom>
       <?endif?>
 
+      <Custom Action="JpDisallowSameVersion" After="JpFindRelatedProducts">JP_SAME_VERSION_FOUND</Custom>
       <?ifndef JpAllowDowngrades ?>
       <Custom Action="JpDisallowDowngrade" After="JpFindRelatedProducts">JP_DOWNGRADABLE_FOUND</Custom>
       <?endif?>
@@ -127,6 +138,7 @@
 
     <InstallUISequence>
       <Custom Action="JpFindRelatedProducts" After="FindRelatedProducts"/>
+      <Custom Action="JpDisallowSameVersion" After="JpFindRelatedProducts">JP_SAME_VERSION_FOUND</Custom>
     </InstallUISequence>
 
   </Product>

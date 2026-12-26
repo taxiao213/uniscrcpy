@@ -35,19 +35,20 @@ public final class DnsPacket {
         out.write(0x00); // flags: QR|AA
         out.write(0x00);
         out.write(0x00); // QDCOUNT=0
-        out.write(0x00);
         out.write((answers.size() >> 8) & 0xFF);
         out.write(answers.size() & 0xFF); // ANCOUNT
         out.write(0x00);
+        out.write(0x00); // NSCOUNT=0
         out.write(0x00);
-        out.write(0x00);
-        out.write(0x00);
+        out.write(0x00); // ARCOUNT=0
         for (Record r : answers) {
             writeName(out, r.name());
             out.write((r.type() >> 8) & 0xFF);
             out.write(r.type() & 0xFF);
-            out.write(0x80);
-            out.write(0x01); // class IN + cache-flush
+            // RFC 6762 §10.2：PTR 为共享记录不得置 cache-flush 位（0x8000）；
+            // 仅唯一记录（SRV/TXT/A）置 cache-flush（0x8001）。
+            out.write(r.type() == TYPE_PTR ? 0x00 : 0x80);
+            out.write(0x01); // class IN
             out.write((r.ttl() >> 24) & 0xFF);
             out.write((r.ttl() >> 16) & 0xFF);
             out.write((r.ttl() >> 8) & 0xFF);

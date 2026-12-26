@@ -167,6 +167,9 @@ public final class DnsResponder implements AutoCloseable {
         }
     }
 
+    private final AtomicBoolean firstAnnounceLogged = new AtomicBoolean(false);
+    private final AtomicBoolean announceFailLogged = new AtomicBoolean(false);
+
     private void sendAnnounce() {
         List<DnsPacket.Record> recs = this.announceRecords;
         if (!running.get() || socket == null || recs.isEmpty()) {
@@ -176,8 +179,15 @@ public final class DnsResponder implements AutoCloseable {
             byte[] resp = DnsPacket.encodeResponse(recs);
             socket.send(new DatagramPacket(resp, resp.length,
                     InetAddress.getByName(MDNS_GROUP), MDNS_PORT));
+            if (firstAnnounceLogged.compareAndSet(false, true)) {
+                log.info("mDNS 主动宣告已发送（组播 {}B，每 10s 补发）", resp.length);
+            }
         } catch (IOException e) {
-            log.debug("mDNS 宣告失败: {}", e.getMessage());
+            if (announceFailLogged.compareAndSet(false, true)) {
+                log.warn("mDNS 宣告失败: {}", e.toString());
+            } else {
+                log.debug("mDNS 宣告失败: {}", e.getMessage());
+            }
         }
     }
 

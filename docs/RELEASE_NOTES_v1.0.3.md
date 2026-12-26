@@ -42,11 +42,14 @@ iOS 27+ USB 原生通道），新增投屏窗口右侧 **快捷按钮自定义**
     macOS 26+/27 默认恢复 GPU 硬件渲染（如需回退软件管线可传 `-Duniscrcpy.prism.sw=true`）
   - 修复 `IosConnection.start()` 重连未重置 `closed` 状态的问题；macOS 优先接入系统 Bonjour 注册（`BonjourRegistrar`）；
     `FrameRenderer` 对 AirPlay 渐进刷新首 GOP 增加暗绿残帧门控
-  - **Windows / Linux mDNS 发现修复**：`DnsResponder` 修复同包查询 `_raop` + `_airplay` 时漏答 `_airplay` 的问题，
-    绑定真实 IPv4 局域网网卡（跳过虚拟网卡与 `169.254.x.x`）、开启 `setReuseAddress(true)` 并每 10s 周期补发宣告
-  - **Windows 前置包补充**：`installer/windows/` 新增 `uniscrcpy_playfair.dll`（GPL-3.0，仅依赖系统 `api-ms-win-crt-math-l1-1-0.dll`），
-    `install-prereq.ps1` 自动部署至 `%USERPROFILE%\.uniscrcpy\lib\` 并放行 `UDP 5353` / `TCP 7100` / `uniscrcpy.exe` 入站防火墙规则；
-    `native/ios-playfair/build.sh` Windows 输出名修正为 `uniscrcpy_playfair.dll`（不带 `lib` 前缀）
+  - **Windows / Linux mDNS 发现修复**：
+    - `DnsResponder` 修复同包查询 `_raop` + `_airplay` 时漏答 `_airplay` 的问题，绑定真实 IPv4 局域网网卡（跳过虚拟网卡与 `169.254.x.x`）、开启 `setReuseAddress(true)` 并每 10s 周期补发宣告
+    - `DnsPacket` 修复 **致命 13 字节 DNS 头错位 bug**（`encodeResponse` 多写了一个 `0x00`，导致 Windows / Linux 发出的全部 mDNS 报文 `ANCOUNT=0` 且记录错位 1 字节，iPhone 永远无法识别）
+    - `DnsPacket` 修复 **RFC 6762 §10.2** 违规：共享记录 `TYPE_PTR` 不再错误设置 `cache-flush` 位（`0x8001` → `0x0001`），仅 `SRV`/`TXT`/`A` 保留 `0x8001`
+  - **Windows `uniscrcpy_playfair.dll` 随包内置与前置脚本**：
+    - `scripts/build-package.ps1` 自动将 `installer/windows/uniscrcpy_playfair.dll`（GPL-3.0，仅依赖系统 `api-ms-win-crt-math-l1-1-0.dll`）打进安装包 `app/` 目录，运行时 `PlayfairNative` 自动加载，**无需手工拷贝 DLL**
+    - `installer/windows/install-prereq.ps1`（随 `windows-prereq.tar.gz` 提供）除安装 AMDS + VC++ 运行库外，同时部署 DLL 至 `%USERPROFILE%\.uniscrcpy\lib\` 并自动放行 Windows 防火墙入站规则（`UDP 5353` / `TCP 7100` / `uniscrcpy.exe`）
+    - `native/ios-playfair/build.sh` Windows 输出名修正为 `uniscrcpy_playfair.dll`（不带 `lib` 前缀）
 - **Android 14 中文输入丢字与粘贴失效**：
   - `ScrcpyTextChannel` 之前统一走 `TYPE_INJECT_TEXT`（`KeyCharacterMap` 仅支持 ASCII，直接丢弃中文/emoji/全角符号）
   - 现改为：粘贴按钮固定走 `TYPE_SET_CLIPBOARD(paste=true)`；含非 ASCII 或换行符的输入（输入文本弹窗与窗口内直接打字）
@@ -82,5 +85,10 @@ iOS 27+ USB 原生通道），新增投屏窗口右侧 **快捷按钮自定义**
 
 - 从 v1.0.0 / v1.0.1 / v1.0.2 升级：Windows 直接运行 setup.exe（版本递增自动卸旧装新）；
   macOS 覆盖拖入；Linux `sudo dpkg -i`
+- **Windows 控制 iPhone 与 AirPlay 使用说明**：
+  - **USB 控制**：首次使用请解压 `uniscrcpy-v1.0.3-windows-prereq.tar.gz`，管理员 PowerShell 运行 `install-prereq.ps1` 安装 AMDS + VC++ 运行库并放行 AirPlay 防火墙端口（`UDP 5353` / `TCP 7100`）
+  - **AirPlay 镜像解密**：新版 Windows 安装包已内置 `uniscrcpy_playfair.dll`（`app\` 目录，自动加载）；使用便携版或手动覆盖时也可通过 `install-prereq.ps1` 自动部署到 `%USERPROFILE%\.uniscrcpy\lib\`
+  - **Windows 防火墙**：若 iPhone 屏幕镜像搜不到 `uniscrcpy`，请确认 Wi-Fi 与 iPhone 在同一局域网、运行过 `install-prereq.ps1` 放行规则（或手动放行 `uniscrcpy.exe`、`UDP 5353`、`TCP 7100`）
+- **同版本重装提示**：Windows 安装包检测到已安装相同版本时会弹出中文提示，请先在「设置 → 应用 → 已安装的应用」卸载旧版本后再运行新安装程序（更高版本仍支持自动升级安装）
 - 校验：`shasum -a 256 -c uniscrcpy-v1.0.3-*.sha256`；macOS 首次打开右键→打开；
   Windows SmartScreen 选"仍要运行"
