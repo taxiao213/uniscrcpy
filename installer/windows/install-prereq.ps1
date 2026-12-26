@@ -1,4 +1,4 @@
-# uniscrcpy Windows 前置环境一键安装（需管理员 PowerShell 运行）
+﻿# uniscrcpy Windows 前置环境一键安装（需管理员 PowerShell 运行）
 # 内容：Apple Mobile Device Support（AMDS，x64 MSI，官方原始包）+ VC++ 2015-2022 x64 运行库
 # 用法：右键「以管理员身份运行 PowerShell」→ cd 到本目录 → .\install-prereq.ps1
 $ErrorActionPreference = "Continue"
@@ -46,7 +46,37 @@ if ($vs -and $vs.CurrentVersion) {
     else { Write-Host "❌ VC++ 安装失败 exit=$($p.ExitCode)" -ForegroundColor Red }
 }
 
-Write-Host "`n== 4) 服务与验证 =="
+Write-Host "`n== 4) 安装 AirPlay FairPlay 解密库 (uniscrcpy_playfair.dll) =="
+$pfSrc = Join-Path $PSScriptRoot "uniscrcpy_playfair.dll"
+$pfDir = Join-Path $env:USERPROFILE ".uniscrcpy\lib"
+if (Test-Path $pfSrc) {
+    New-Item -ItemType Directory -Force -Path $pfDir | Out-Null
+    Copy-Item -Force $pfSrc (Join-Path $pfDir "uniscrcpy_playfair.dll")
+    Write-Host "OK 已部署到 $pfDir\uniscrcpy_playfair.dll"
+} else {
+    Write-Host "跳过：当前目录未包含 uniscrcpy_playfair.dll"
+}
+
+Write-Host "`n== 5) 防火墙放行 AirPlay（UDP 5353 / TCP 7100 / uniscrcpy.exe） =="
+$fwRules = @(
+    @{ Name = "uniscrcpy AirPlay (TCP-In 7100)"; Protocol = "TCP"; LocalPort = 7100 },
+    @{ Name = "uniscrcpy AirPlay mDNS (UDP-In 5353)"; Protocol = "UDP"; LocalPort = 5353 }
+)
+foreach ($r in $fwRules) {
+    if (-not (Get-NetFirewallRule -DisplayName $r.Name -ErrorAction SilentlyContinue)) {
+        New-NetFirewallRule -DisplayName $r.Name -Direction Inbound -Action Allow -Protocol $r.Protocol -LocalPort $r.LocalPort -Profile Any | Out-Null
+        Write-Host "OK 已添加规则: $($r.Name)"
+    } else {
+        Write-Host "已存在规则: $($r.Name)"
+    }
+}
+$appExe = "C:\Program Files\uniscrcpy\uniscrcpy.exe"
+if ((Test-Path $appExe) -and -not (Get-NetFirewallRule -DisplayName "uniscrcpy AirPlay (App-In)" -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -DisplayName "uniscrcpy AirPlay (App-In)" -Direction Inbound -Action Allow -Program $appExe -Profile Any | Out-Null
+    Write-Host "OK 已添加程序放行: $appExe"
+}
+
+Write-Host "`n== 6) 服务与验证 =="
 $svc = Get-Service "Apple Mobile Device Service" -ErrorAction SilentlyContinue
 if ($svc) {
     if ($svc.Status -ne "Running") { Start-Service "Apple Mobile Device Service"; Start-Sleep 3 }

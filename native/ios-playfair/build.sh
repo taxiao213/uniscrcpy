@@ -27,11 +27,10 @@ fi
 
 mkdir -p "$OUT"
 case "$(uname -s)" in
-  Darwin) EXT=dylib ;;
-  Linux)  EXT=so ;;
-  *)      EXT=dll ;;
+  Darwin) LIB="$OUT/libuniscrcpy_playfair.dylib" ;;
+  Linux)  LIB="$OUT/libuniscrcpy_playfair.so" ;;
+  *)      LIB="$OUT/uniscrcpy_playfair.dll" ;;
 esac
-LIB="$OUT/libuniscrcpy_playfair.$EXT"
 
 CC="${CC:-cc}"
 "$CC" -O2 -shared -fPIC \

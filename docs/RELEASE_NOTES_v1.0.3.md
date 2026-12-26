@@ -42,6 +42,11 @@ iOS 27+ USB 原生通道），新增投屏窗口右侧 **快捷按钮自定义**
     macOS 26+/27 默认恢复 GPU 硬件渲染（如需回退软件管线可传 `-Duniscrcpy.prism.sw=true`）
   - 修复 `IosConnection.start()` 重连未重置 `closed` 状态的问题；macOS 优先接入系统 Bonjour 注册（`BonjourRegistrar`）；
     `FrameRenderer` 对 AirPlay 渐进刷新首 GOP 增加暗绿残帧门控
+  - **Windows / Linux mDNS 发现修复**：`DnsResponder` 修复同包查询 `_raop` + `_airplay` 时漏答 `_airplay` 的问题，
+    绑定真实 IPv4 局域网网卡（跳过虚拟网卡与 `169.254.x.x`）、开启 `setReuseAddress(true)` 并每 10s 周期补发宣告
+  - **Windows 前置包补充**：`installer/windows/` 新增 `uniscrcpy_playfair.dll`（GPL-3.0，仅依赖系统 `api-ms-win-crt-math-l1-1-0.dll`），
+    `install-prereq.ps1` 自动部署至 `%USERPROFILE%\.uniscrcpy\lib\` 并放行 `UDP 5353` / `TCP 7100` / `uniscrcpy.exe` 入站防火墙规则；
+    `native/ios-playfair/build.sh` Windows 输出名修正为 `uniscrcpy_playfair.dll`（不带 `lib` 前缀）
 - **Android 14 中文输入丢字与粘贴失效**：
   - `ScrcpyTextChannel` 之前统一走 `TYPE_INJECT_TEXT`（`KeyCharacterMap` 仅支持 ASCII，直接丢弃中文/emoji/全角符号）
   - 现改为：粘贴按钮固定走 `TYPE_SET_CLIPBOARD(paste=true)`；含非 ASCII 或换行符的输入（输入文本弹窗与窗口内直接打字）

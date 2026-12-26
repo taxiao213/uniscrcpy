@@ -389,8 +389,9 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
                     deviceName, advertiser.deviceId() + "@" + deviceName, deviceId);
         } else {
             responder = new DnsResponder(query -> advertiser.answerRecords(
-                    query.contains("_airplay"), query.contains("_raop")));
-            responder.start();
+                    query.contains("_airplay") || query.contains("_raop"),
+                    query.contains("_raop") || query.contains("_airplay")));
+            responder.start(local);
             responder.announce(advertiser.answerRecords(true, true));
         }
         log.info("iOS AirPlay 服务就绪：port={} name={} deviceId={} playfair={}",
@@ -548,13 +549,13 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
         Inet4Address fallback = null;
         while (nis.hasMoreElements()) {
             NetworkInterface ni = nis.nextElement();
-            if (!ni.isUp() || ni.isLoopback()) {
+            if (!ni.isUp() || ni.isLoopback() || ni.isPointToPoint() || isVirtualInterface(ni)) {
                 continue;
             }
             Enumeration<InetAddress> addrs = ni.getInetAddresses();
             while (addrs.hasMoreElements()) {
                 InetAddress a = addrs.nextElement();
-                if (a instanceof Inet4Address v4) {
+                if (a instanceof Inet4Address v4 && !v4.isLinkLocalAddress()) {
                     if (a.isSiteLocalAddress()) {
                         return v4;
                     }
@@ -566,5 +567,14 @@ public final class IosAirPlayManager implements AirPlayReceiverService.Listener 
             throw new IOException("无可用 IPv4 网络接口（AirPlay 发现需要局域网）");
         }
         return fallback;
+    }
+
+    private static boolean isVirtualInterface(NetworkInterface ni) {
+        String s = (ni.getName() + " " + ni.getDisplayName()).toLowerCase(java.util.Locale.ROOT);
+        return s.contains("virtual") || s.contains("vmware") || s.contains("vbox")
+                || s.contains("hyper-v") || s.contains("vethernet") || s.contains("wsl")
+                || s.contains("docker") || s.contains("loopback") || s.contains("tun")
+                || s.contains("tap") || s.contains("bluetooth") || s.contains("teredo")
+                || s.contains("isatap") || s.contains("awdl") || s.contains("llw");
     }
 }
