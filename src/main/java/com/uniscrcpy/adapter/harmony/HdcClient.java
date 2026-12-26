@@ -141,6 +141,14 @@ public class HdcClient {
         return r.output().trim();
     }
 
+    /**
+     * 与 {@link #shell(String, String, long)} 相同，但返回完整执行结果（退出码/输出），
+     * 供需要区分成功失败的场景（如截图是否真正落盘）使用。
+     */
+    public ProcessRunner.Result shellResult(String sn, String command, long timeoutSec) {
+        return runner.run(List.of(hdc.toString(), "-t", sn, "shell", command), timeoutSec);
+    }
+
     /** 无线调试连接结果：ok 为 hdc 退出码，message 为输出或兜底提示。 */
     public record TconnResult(boolean ok, String message) { }
 
